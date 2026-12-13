@@ -112,7 +112,7 @@ internal static class MediaMutationGuard
         if (ids.Length > 0) {
             string idsJson = JsonSerializer.Serialize(ids);
             query.CommandText = "SELECT COUNT(*) FROM DeleteProtections WHERE MovieId IN (SELECT value FROM json_each($ids))";
-            query.Parameters.AddWithValue("$ids", idsJson);
+            query.Parameters.AddWithValueSafe("$ids", idsJson);
             if (Convert.ToInt64(await query.ExecuteScalarAsync(token)) > 0)
                 throw new MediaDeletionConflictException("影片存在未完成的删除任务，禁止修改；请继续或重试原删除任务。");
             query.CommandText = "SELECT COUNT(*) FROM Movies WHERE Id IN (SELECT value FROM json_each($ids))";
@@ -122,7 +122,7 @@ internal static class MediaMutationGuard
         foreach (string[] aliasChunk in paths.Where(p => !string.IsNullOrWhiteSpace(p)).SelectMany(p => Aliases(p!)).Distinct(StringComparer.Ordinal).Chunk(500)) {
             query.Parameters.Clear();
             query.CommandText = "SELECT COUNT(*) FROM DeleteProtectedPaths WHERE Path IN (SELECT value FROM json_each($paths))";
-            query.Parameters.AddWithValue("$paths", JsonSerializer.Serialize(aliasChunk));
+            query.Parameters.AddWithValueSafe("$paths", JsonSerializer.Serialize(aliasChunk));
             if (Convert.ToInt64(await query.ExecuteScalarAsync(token)) > 0)
                 throw new MediaDeletionConflictException("文件受删除任务保护，禁止新增引用、覆盖或移动。");
         }
@@ -138,7 +138,7 @@ internal static class MediaMutationGuard
             else return;
         }
         query.CommandText = "SELECT COUNT(*) FROM DeleteProtections WHERE MovieId=$movie";
-        query.Parameters.AddWithValue("$movie", movieId ?? -1);
+        query.Parameters.AddWithValueSafe("$movie", movieId ?? -1);
         if (Convert.ToInt64(await query.ExecuteScalarAsync(token)) > 0) throw new MediaDeletionConflictException("影片存在未完成的删除任务，禁止修改；请继续或重试原删除任务。");
         if (movieId is > 0) {
             query.CommandText = "SELECT COUNT(*) FROM Movies WHERE Id=$movie";
@@ -149,7 +149,7 @@ internal static class MediaMutationGuard
         if (aliases.Length > 0) {
             query.Parameters.Clear();
             query.CommandText = "SELECT COUNT(*) FROM DeleteProtectedPaths WHERE Path IN (SELECT value FROM json_each($paths))";
-            query.Parameters.AddWithValue("$paths", JsonSerializer.Serialize(aliases));
+            query.Parameters.AddWithValueSafe("$paths", JsonSerializer.Serialize(aliases));
             if (Convert.ToInt64(await query.ExecuteScalarAsync(token)) > 0) throw new MediaDeletionConflictException("文件受删除任务保护，禁止新增引用、覆盖或移动。");
         }
     }
@@ -202,7 +202,12 @@ internal static class MediaMutationGuard
 
     internal static async Task<IDisposable> AdmissionAsync(string database, bool exclusive, CancellationToken token, int waitMs = 30_000)
     {
-        var stream = new FileStream(Path.GetFullPath(database) + ".delete-admission", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite);
+        string admissionPath = Path.GetFullPath(database) + ".delete-admission";
+        // Program takes the startup admission before the migration layer has
+        // created the data directory on a fresh install. Never let a missing
+        // parent directory prevent the Bridge from booting.
+        Directory.CreateDirectory(Path.GetDirectoryName(admissionPath)!);
+        var stream = new FileStream(admissionPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite);
         try {
             long deadline = Environment.TickCount64 + waitMs;
             while (true) {

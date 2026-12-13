@@ -1,5 +1,5 @@
 import InboxRoundedIcon from '@mui/icons-material/InboxRounded'
-import { Box, Card, CardContent, LinearProgress, Paper, Typography } from '@mui/material'
+import { Box, Card, CardContent, LinearProgress, Paper, Stack, Typography } from '@mui/material'
 import { alpha, type Theme } from '@mui/material/styles'
 import type { ReactNode } from 'react'
 
@@ -53,8 +53,8 @@ export function SurfaceSection({ title, titleExtra, description, action, childre
   </Paper>
 }
 
-export function HealthMeter({ label, value, detail, tone = 'primary' }: { label: string; value: number; detail: string; tone?: 'primary' | 'success' | 'warning' | 'error' | 'neutral' }) {
-  return <Box><Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 2, mb: .75 }}><Typography variant="body2" sx={{ fontWeight: 700 }}>{label}</Typography><Typography variant="body2" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>{detail}</Typography></Box>
+export function HealthMeter({ label, value, detail, tone = 'primary', action, detailColor }: { label: string; value: number; detail: string; tone?: 'primary' | 'success' | 'warning' | 'error' | 'neutral'; action?: ReactNode; detailColor?: string }) {
+  return <Box><Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 2, mb: .75, flexWrap: 'wrap', alignItems: 'center' }}><Typography variant="body2" sx={{ fontWeight: 700 }}>{label}</Typography><Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', minWidth: 0 }}><Typography variant="body2" color={detailColor ?? 'text.secondary'} sx={{ fontVariantNumeric: 'tabular-nums', fontWeight: detailColor ? 700 : undefined }}>{detail}</Typography>{action}</Stack></Box>
     <LinearProgress
       color={tone === 'neutral' ? 'inherit' : tone}
       variant="determinate"

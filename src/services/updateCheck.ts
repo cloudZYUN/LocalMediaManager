@@ -2,6 +2,15 @@ import { bridge } from '@/services/bridge'
 import { clientCapabilities } from '@/services/clientPlatform'
 import { desktopPlatform } from '@/services/desktopPlatform'
 import type { UpdateCheckResult } from '@/types/settings'
+export {
+  DEFAULT_RELEASES_URL,
+  UPDATE_PROMPT_DISMISSED_STORAGE_KEY,
+  UPDATE_PROMPT_SNOOZED_STORAGE_KEY,
+  dismissUpdateDialogForVersion,
+  normalizeUpdateVersionKey,
+  shouldShowUpdateDialog,
+  snoozeUpdateDialogForSession,
+} from '@/services/updatePrompt'
 
 export const LMM_UPDATE_CHECK_EVENT = 'lmm:update-check-result'
 

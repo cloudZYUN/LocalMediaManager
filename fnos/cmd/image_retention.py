@@ -17,7 +17,7 @@ SERVICES = (
     "localmediamanager-remote-edge",
 )
 REF_RE = re.compile(
-    r"^" + re.escape(REGISTRY) + r"(localmediamanager-(?:server|gateway|remote-edge)):([0-9]\.[0-9]\.[0-9])$"
+    r"^" + re.escape(REGISTRY) + r"(localmediamanager-(?:server|gateway|remote-edge)):([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9]+)?)$"
 )
 
 

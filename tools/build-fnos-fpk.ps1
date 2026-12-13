@@ -1,4 +1,4 @@
-﻿param(
+param(
   [string]$Version = "",
   [string]$Fnpack = ".codex-temp\fnpack-1.2.3-linux-amd64",
   [string]$OutputDirectory = "artifacts\fnpack-installfix",
@@ -7,7 +7,7 @@
 
 $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($Version)) { $Version = (Get-Content -Raw 'VERSION').Trim() }
-if ($Version -notmatch '^[0-9]\.[0-9]\.[0-9]$') { throw "Invalid release version (must be x.y.z with single digits): $Version" }
+if ($Version -notmatch '^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(?:\.[0-9]{1,3})?$') { throw "Invalid release version (must be x.y.z with single digits): $Version" }
 $sourceWorktree = (Get-Location).Path
 if ([string]::IsNullOrWhiteSpace($SourceRevision)) { $SourceRevision = (git rev-parse HEAD).Trim() }
 if ($SourceRevision -notmatch '^[0-9a-f]{40}$') { throw "Invalid full source revision: $SourceRevision" }

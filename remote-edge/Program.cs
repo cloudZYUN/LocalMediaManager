@@ -13,6 +13,17 @@ string upstream = (Environment.GetEnvironmentVariable("LMM_EDGE_SERVER_ORIGIN") 
 string listen = Environment.GetEnvironmentVariable("LMM_EDGE_URL") ?? "https://0.0.0.0:47931";
 bool allowHttpTest = Environment.GetEnvironmentVariable("LMM_EDGE_ALLOW_HTTP_TEST") == "1";
 bool lanOnly = Environment.GetEnvironmentVariable("LMM_EDGE_LAN_ONLY") != "0";
+string bridgeTokenPath = Environment.GetEnvironmentVariable("LMM_BRIDGE_TOKEN_FILE") ?? "/run/localmediamanager/bridge-token";
+string? ReadBridgeToken()
+{
+    try
+    {
+        string value = File.ReadAllText(bridgeTokenPath).Trim();
+        return string.IsNullOrWhiteSpace(value) ? null : value;
+    }
+    catch (IOException) { return null; }
+    catch (UnauthorizedAccessException) { return null; }
+}
 if (listen.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !allowHttpTest)
     throw new InvalidOperationException("Remote Edge 必须使用 HTTPS；仅隔离测试可设置 LMM_EDGE_ALLOW_HTTP_TEST=1。");
 
@@ -178,7 +189,16 @@ app.Run(async context =>
             request.Content.Headers.TryAddWithoutValidation(pair.Key, pair.Value.ToArray());
     }
     if (lanOnly || EdgeLanAccess.IsAllowed(context.Connection.RemoteIpAddress))
+    {
         request.Headers.TryAddWithoutValidation("X-LMM-LAN-ACCESS", "1");
+        // LAN access is authenticated for this deployment boundary, but the
+        // internal Bridge session must still be present for host-only NAS
+        // endpoints. Read the token from the shared run volume, never from
+        // the browser request.
+        string? bridgeToken = ReadBridgeToken();
+        if (!string.IsNullOrWhiteSpace(bridgeToken))
+            request.Headers.TryAddWithoutValidation("X-LMM-Session", bridgeToken);
+    }
     TimeSpan? upstreamTimeout = UpstreamTimeoutForPath(context.Request.Path.Value);
     using CancellationTokenSource? timeoutCts = upstreamTimeout is { } limit
         ? CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted)
@@ -263,9 +283,11 @@ static TimeSpan? UpstreamTimeoutForPath(string? path)
 
 static bool IsVideoStreamPath(string? path) =>
     path is not null
-    && path.StartsWith("/api/videos/", StringComparison.OrdinalIgnoreCase)
-    && (path.EndsWith("/stream", StringComparison.OrdinalIgnoreCase)
-        || path.Contains("/stream/hls/", StringComparison.OrdinalIgnoreCase));
+    && ((path.StartsWith("/api/videos/", StringComparison.OrdinalIgnoreCase)
+            && (path.EndsWith("/stream", StringComparison.OrdinalIgnoreCase)
+                || path.Contains("/stream/hls/", StringComparison.OrdinalIgnoreCase)))
+        || (path.StartsWith("/api/media/", StringComparison.OrdinalIgnoreCase)
+            && path.EndsWith("/stream", StringComparison.OrdinalIgnoreCase)));
 
 static bool IsHopByHopHeader(string name) =>
     name.Equals("Connection", StringComparison.OrdinalIgnoreCase)

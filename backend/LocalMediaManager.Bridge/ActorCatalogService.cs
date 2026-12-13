@@ -400,7 +400,7 @@ public sealed class ActorCatalogService(
             await using var cmd = connection.CreateCommand();
             cmd.Transaction = (SqliteTransaction)tx;
             cmd.CommandText = "SELECT Id, Name, Alias, COALESCE(Source,'') FROM Actors WHERE Id=$id AND Id>0";
-            cmd.Parameters.AddWithValue("$id", id);
+            cmd.Parameters.AddWithValueSafe("$id", id);
             await using var r = await cmd.ExecuteReaderAsync();
             if (!await r.ReadAsync())
                 throw new KeyNotFoundException($"演员 {id} 不存在。");
@@ -440,7 +440,7 @@ public sealed class ActorCatalogService(
             await using (var tCmd = connection.CreateCommand()) {
                 tCmd.Transaction = (SqliteTransaction)tx;
                 tCmd.CommandText = "SELECT COALESCE(Alias,''), COALESCE(Source,''), CategoryId FROM Actors WHERE Id=$id";
-                tCmd.Parameters.AddWithValue("$id", targetId);
+                tCmd.Parameters.AddWithValueSafe("$id", targetId);
                 await using var tr = await tCmd.ExecuteReaderAsync();
                 if (await tr.ReadAsync()) {
                     targetAlias = tr.GetString(0);
@@ -561,7 +561,7 @@ public sealed class ActorCatalogService(
         await EnsureSchemaReadyAsync(connection);
         await using var cmd = connection.CreateCommand();
         cmd.CommandText = "SELECT Name, Source FROM Actors WHERE Id=$id AND Id>0";
-        cmd.Parameters.AddWithValue("$id", actorId);
+        cmd.Parameters.AddWithValueSafe("$id", actorId);
         await using var r = await cmd.ExecuteReaderAsync();
         if (!await r.ReadAsync()) throw new KeyNotFoundException("演员不存在。");
         string name = r.GetString(0);
@@ -582,7 +582,7 @@ public sealed class ActorCatalogService(
         await EnsureSchemaReadyAsync(connection);
         await using var cmd = connection.CreateCommand();
         cmd.CommandText = "SELECT Name, Source FROM Actors WHERE Id=$id AND Id>0";
-        cmd.Parameters.AddWithValue("$id", actorId);
+        cmd.Parameters.AddWithValueSafe("$id", actorId);
         await using var r = await cmd.ExecuteReaderAsync();
         if (!await r.ReadAsync()) throw new KeyNotFoundException("演员不存在。");
         string name = r.GetString(0);
@@ -601,7 +601,7 @@ public sealed class ActorCatalogService(
             await using (var q = connection.CreateCommand()) {
                 q.Transaction = (SqliteTransaction)tx;
                 q.CommandText = "SELECT DISTINCT MovieId FROM MovieActors WHERE ActorId=$id ORDER BY MovieId";
-                q.Parameters.AddWithValue("$id", actorId);
+                q.Parameters.AddWithValueSafe("$id", actorId);
                 await using var mr = await q.ExecuteReaderAsync();
                 while (await mr.ReadAsync()) unlinkedMovieIds.Add(mr.GetInt64(0));
             }
@@ -658,7 +658,7 @@ public sealed class ActorCatalogService(
                    AND {col} IS NOT NULL
                    AND trim({col}) <> ''
                 """;
-            cmd.Parameters.AddWithValue("$ids", idsJson);
+            cmd.Parameters.AddWithValueSafe("$ids", idsJson);
             await using var r = await cmd.ExecuteReaderAsync(token);
             while (await r.ReadAsync(token)) paths.Add(r.GetString(0));
         }
@@ -708,7 +708,7 @@ public sealed class ActorCatalogService(
                       WHERE ma.ActorId = a.Id
                    )
                 """;
-            cmd.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(idChunk));
+            cmd.Parameters.AddWithValueSafe("$ids", JsonSerializer.Serialize(idChunk));
             await using var r = await cmd.ExecuteReaderAsync(token);
             while (await r.ReadAsync(token)) {
                 string source = r.IsDBNull(1) ? "Scraper" : r.GetString(1);
@@ -814,7 +814,7 @@ public sealed class ActorCatalogService(
             foreach (long[] idChunk in eligibleIds.Chunk(400)) {
                 await using var imgCmd = connection.CreateCommand();
                 imgCmd.CommandText = "SELECT COUNT(DISTINCT FilePath) FROM Images WHERE ActorId IN (SELECT value FROM json_each($ids)) AND COALESCE(trim(FilePath),'')<>''";
-                imgCmd.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(idChunk));
+                imgCmd.Parameters.AddWithValueSafe("$ids", JsonSerializer.Serialize(idChunk));
                 avatarFileCount += Convert.ToInt32(await imgCmd.ExecuteScalarAsync(token) ?? 0);
             }
         }
@@ -874,7 +874,7 @@ public sealed class ActorCatalogService(
                    AND a.Id NOT IN (SELECT value FROM json_each($excluded))
                  ORDER BY a.Id
                 """;
-            q.Parameters.AddWithValue("$excluded", JsonSerializer.Serialize(excluded));
+            q.Parameters.AddWithValueSafe("$excluded", JsonSerializer.Serialize(excluded));
             await using var r = await q.ExecuteReaderAsync(token);
             while (await r.ReadAsync(token)) {
                 candidateRows.Add((
@@ -903,7 +903,7 @@ public sealed class ActorCatalogService(
                       FROM Actors a
                      WHERE a.Id > 0 AND a.Id IN (SELECT value FROM json_each($ids))
                     """;
-                q.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(idChunk));
+                q.Parameters.AddWithValueSafe("$ids", JsonSerializer.Serialize(idChunk));
                 await using var r = await q.ExecuteReaderAsync(token);
                 while (await r.ReadAsync(token)) {
                     candidateRows.Add((
@@ -1422,7 +1422,7 @@ public sealed class ActorCatalogService(
         string? alias = null;
         await using (var cmd = connection.CreateCommand()) {
             cmd.CommandText = "SELECT Name, COALESCE(Alias,'') FROM Actors WHERE Id=$id AND Id>0";
-            cmd.Parameters.AddWithValue("$id", actorId);
+            cmd.Parameters.AddWithValueSafe("$id", actorId);
             await using var r = await cmd.ExecuteReaderAsync();
             if (await r.ReadAsync()) {
                 name = r.GetString(0).Trim();
@@ -1602,7 +1602,7 @@ public sealed class ActorCatalogService(
                   LEFT JOIN Libraries l ON l.Id=f.LibraryId
                  WHERE m.Id=$id LIMIT 1
                 """;
-            cmd.Parameters.AddWithValue("$id", movieId);
+            cmd.Parameters.AddWithValueSafe("$id", movieId);
             await using var r = await cmd.ExecuteReaderAsync();
             if (!await r.ReadAsync()) return [];
             title = r.GetString(0).Trim();
@@ -1615,7 +1615,7 @@ public sealed class ActorCatalogService(
         var linkedIds = new HashSet<long>();
         await using (var linkedCmd = connection.CreateCommand()) {
             linkedCmd.CommandText = "SELECT ActorId FROM MovieActors WHERE MovieId=$id";
-            linkedCmd.Parameters.AddWithValue("$id", movieId);
+            linkedCmd.Parameters.AddWithValueSafe("$id", movieId);
             await using var r = await linkedCmd.ExecuteReaderAsync();
             while (await r.ReadAsync()) linkedIds.Add(r.GetInt64(0));
         }
@@ -2199,9 +2199,9 @@ public sealed class ActorCatalogService(
             await using var cmd = connection.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = "INSERT OR IGNORE INTO MovieActors(MovieId, ActorId, RoleName, SortOrder) VALUES($movie, $actor, '', $order)";
-            cmd.Parameters.AddWithValue("$movie", movieId);
-            cmd.Parameters.AddWithValue("$actor", actorId);
-            cmd.Parameters.AddWithValue("$order", nextOrder);
+            cmd.Parameters.AddWithValueSafe("$movie", movieId);
+            cmd.Parameters.AddWithValueSafe("$actor", actorId);
+            cmd.Parameters.AddWithValueSafe("$order", nextOrder);
             int rows = await cmd.ExecuteNonQueryAsync();
             if (rows > 0) {
                 linked++;
@@ -2217,7 +2217,7 @@ public sealed class ActorCatalogService(
         await using var cmd = connection.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = "SELECT ProfileFieldSourcesJson FROM Actors WHERE Id=$id";
-        cmd.Parameters.AddWithValue("$id", actorId);
+        cmd.Parameters.AddWithValueSafe("$id", actorId);
         object? value = await cmd.ExecuteScalarAsync();
         return value is null or DBNull ? null : Convert.ToString(value);
     }
@@ -2315,7 +2315,7 @@ public sealed class ActorCatalogService(
         if (!await SqlitePriority.TableExistsAsync(connection, "AppSettings")) return set;
         await using var cmd = connection.CreateCommand();
         cmd.CommandText = "SELECT ValueJson FROM AppSettings WHERE Key=$key";
-        cmd.Parameters.AddWithValue("$key", IgnoredRecommendationsKey);
+        cmd.Parameters.AddWithValueSafe("$key", IgnoredRecommendationsKey);
         string? raw = Convert.ToString(await cmd.ExecuteScalarAsync());
         if (string.IsNullOrWhiteSpace(raw)) return set;
         try {
@@ -2412,7 +2412,7 @@ public sealed class ActorCatalogService(
         await using var cmd = connection.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = $"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name=$col";
-        cmd.Parameters.AddWithValue("$col", column);
+        cmd.Parameters.AddWithValueSafe("$col", column);
         return Convert.ToInt64(await cmd.ExecuteScalarAsync() ?? 0L) > 0;
     }
 
@@ -2445,7 +2445,7 @@ public sealed class ActorCatalogService(
         await using var cmd = c.CreateCommand();
         cmd.Transaction = (SqliteTransaction?)tx;
         cmd.CommandText = sql;
-        foreach (var a in args) cmd.Parameters.AddWithValue(a.Name, a.Value ?? DBNull.Value);
+        foreach (var a in args) cmd.Parameters.AddWithValueSafe(a.Name, a.Value ?? DBNull.Value);
         return Convert.ToInt64(await cmd.ExecuteScalarAsync() ?? 0);
     }
 
@@ -2454,7 +2454,7 @@ public sealed class ActorCatalogService(
         await using var cmd = c.CreateCommand();
         cmd.Transaction = (SqliteTransaction?)tx;
         cmd.CommandText = sql;
-        foreach (var a in args) cmd.Parameters.AddWithValue(a.Name, a.Value ?? DBNull.Value);
+        foreach (var a in args) cmd.Parameters.AddWithValueSafe(a.Name, a.Value ?? DBNull.Value);
         return Convert.ToString(await cmd.ExecuteScalarAsync()) ?? string.Empty;
     }
 
@@ -2463,7 +2463,7 @@ public sealed class ActorCatalogService(
         await using var cmd = c.CreateCommand();
         cmd.Transaction = (SqliteTransaction?)tx;
         cmd.CommandText = sql;
-        foreach (var a in args) cmd.Parameters.AddWithValue(a.Name, a.Value ?? DBNull.Value);
+        foreach (var a in args) cmd.Parameters.AddWithValueSafe(a.Name, a.Value ?? DBNull.Value);
         await cmd.ExecuteNonQueryAsync();
     }
 

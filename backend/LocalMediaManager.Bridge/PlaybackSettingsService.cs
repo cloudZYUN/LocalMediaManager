@@ -78,7 +78,7 @@ public sealed class PlaybackSettingsService(string databasePath, string legacyCo
         SqliteParameter keyParam = command.Parameters.Add("$key", SqliteType.Text);
         SqliteParameter valueParam = command.Parameters.Add("$value", SqliteType.Text);
         SqliteParameter typeParam = command.Parameters.Add("$type", SqliteType.Text);
-        command.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O"));
+        command.Parameters.AddWithValueSafe("$at", DateTimeOffset.UtcNow.ToString("O"));
         foreach (var (key, value, type) in entries) {
             keyParam.Value = key;
             valueParam.Value = JsonSerializer.Serialize(value);

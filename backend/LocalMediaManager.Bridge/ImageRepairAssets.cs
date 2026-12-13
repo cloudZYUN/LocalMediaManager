@@ -11,7 +11,7 @@ public sealed partial class ImageWorkflowService
         await using var owned = borrowed is null ? await OpenAsync(SqliteOpenMode.ReadOnly, token) : null;
         await using var read = (borrowed ?? owned!).CreateCommand(); read.Transaction = tx;
         read.CommandText = "SELECT Id,ImageType,COALESCE(FilePath,''),IsLocked=1 OR Ownership='User',UpdatedAt FROM Images WHERE MovieId=$id AND ImageType IN ('Poster','Fanart','BigPic','Thumbnail','Preview','ExtraPic') ORDER BY Id";
-        read.Parameters.AddWithValue("$id", movieId);
+        read.Parameters.AddWithValueSafe("$id", movieId);
         var rows = new List<RepairImageRow>();
         await using var reader = await read.ExecuteReaderAsync(token);
         while (await reader.ReadAsync(token)) rows.Add(new(reader.GetInt64(0),
@@ -30,7 +30,7 @@ public sealed partial class ImageWorkflowService
         try {
             // Unlike File.Exists, distinguish denied access from a missing file.
             File.GetAttributes(path);
-            return (await ImageFileValidator.ValidateAsync(path, null, token)).Valid;
+            return (await ImageFileValidator.ValidateAsync(path, null, token, verifyDecode: true)).Valid;
         } catch (FileNotFoundException) { return false; }
         catch (DirectoryNotFoundException) { return false; }
     }
@@ -58,7 +58,7 @@ public sealed partial class ImageWorkflowService
         foreach (var row in before) if (await RepairFileValidAsync(row.Path, token)) return false;
         if (before.Any(row => row.Protected)) throw new IOException($"{normalizedType} 为用户指定或锁定图片，请先核实原图片。");
         // All stat/decode/hash work precedes the short SQL-only transaction.
-        var validation = await ImageFileValidator.ValidateAsync(path, null, token);
+        var validation = await ImageFileValidator.ValidateAsync(path, null, token, verifyDecode: true);
         if (!validation.Valid) throw new IOException(validation.Error ?? "图片不可用。");
         await using var db = await OpenAsync(SqliteOpenMode.ReadWrite, token);
         await using var tx = db.BeginTransaction(deferred: false);
@@ -67,7 +67,7 @@ public sealed partial class ImageWorkflowService
         await using (var shared = db.CreateCommand()) {
             shared.Transaction = tx;
             shared.CommandText = "SELECT COUNT(*) FROM Images WHERE MovieId<>$id AND FilePath=$path";
-            shared.Parameters.AddWithValue("$id", movieId); shared.Parameters.AddWithValue("$path", path);
+            shared.Parameters.AddWithValueSafe("$id", movieId); shared.Parameters.AddWithValueSafe("$path", path);
             if (Convert.ToInt64(await shared.ExecuteScalarAsync(token)) > 0) throw new IOException("图片已被其他影片引用，不自动重新关联。");
         }
         bool isPrimary = !normalizedType.Equals("Preview", StringComparison.OrdinalIgnoreCase);
@@ -109,7 +109,7 @@ public sealed partial class ImageWorkflowService
         await using var db = await OpenAsync(SqliteOpenMode.ReadOnly, token);
         await using (var read = db.CreateCommand()) {
             read.CommandText = "SELECT FilePath FROM MediaFiles WHERE MovieId=$id AND MediaType='Video'";
-            read.Parameters.AddWithValue("$id", movie.Id);
+            read.Parameters.AddWithValueSafe("$id", movie.Id);
             await using var reader = await read.ExecuteReaderAsync(token);
             while (await reader.ReadAsync(token)) media.Add(Path.GetFullPath(reader.GetString(0)));
         }

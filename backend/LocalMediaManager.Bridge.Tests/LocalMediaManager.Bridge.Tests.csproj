@@ -12,6 +12,7 @@
     <PackageReference Include="xunit" Version="2.9.2" />
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2"><PrivateAssets>all</PrivateAssets></PackageReference>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.11" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="8.0.11" />
     <ProjectReference Include="..\LocalMediaManager.Bridge\LocalMediaManager.Bridge.csproj" />
     <ProjectReference Include="..\LocalMediaManager.Migration\LocalMediaManager.Migration.csproj" />
     <Content Include="..\LocalMediaManager.Migration\migrations\0001_InitialSchema.sql" Link="migrations\0001_InitialSchema.sql" CopyToOutputDirectory="PreserveNewest" />

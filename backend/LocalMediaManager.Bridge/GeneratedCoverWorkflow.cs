@@ -17,7 +17,7 @@ public sealed class GeneratedCoverSettingsService(string databasePath)
         await using SqliteConnection connection = await OpenAsync(SqliteOpenMode.ReadOnly, token);
         await using SqliteCommand command = connection.CreateCommand();
         command.CommandText = "SELECT ValueJson FROM AppSettings WHERE Key=$key";
-        command.Parameters.AddWithValue("$key", Key);
+        command.Parameters.AddWithValueSafe("$key", Key);
         string? value = (await command.ExecuteScalarAsync(token))?.ToString();
         try { return Normalize(string.IsNullOrWhiteSpace(value) ? null : JsonSerializer.Deserialize<GeneratedCoverSettingsDto>(value)); }
         catch (JsonException) { return new(); }
@@ -28,7 +28,7 @@ public sealed class GeneratedCoverSettingsService(string databasePath)
         await using SqliteConnection connection = await OpenAsync(SqliteOpenMode.ReadWrite, token);
         await using SqliteCommand command = connection.CreateCommand();
         command.CommandText = "INSERT INTO AppSettings(Key,ValueJson,ValueType,UpdatedAt) VALUES($key,$value,'json',$at) ON CONFLICT(Key) DO UPDATE SET ValueJson=excluded.ValueJson,UpdatedAt=excluded.UpdatedAt";
-        command.Parameters.AddWithValue("$key", Key); command.Parameters.AddWithValue("$value", JsonSerializer.Serialize(clean)); command.Parameters.AddWithValue("$at", Now());
+        command.Parameters.AddWithValueSafe("$key", Key); command.Parameters.AddWithValueSafe("$value", JsonSerializer.Serialize(clean)); command.Parameters.AddWithValueSafe("$at", Now());
         await command.ExecuteNonQueryAsync(token); return clean;
     }
     private static GeneratedCoverSettingsDto Normalize(GeneratedCoverSettingsDto? value) => new(value?.Enabled ?? true, value?.CheckOnStartup ?? true, value?.BackgroundGeneration ?? true,
@@ -128,9 +128,9 @@ public sealed class GeneratedCoverTaskService(
                SET Status='Cancelled',Stage='Cancelled',CancellationRequested=1,CompletedAt=$at,UpdatedAt=$at
              WHERE Id=$id AND TaskType=$type
             """;
-        command.Parameters.AddWithValue("$id", taskId);
-        command.Parameters.AddWithValue("$type", TaskType);
-        command.Parameters.AddWithValue("$at", Now());
+        command.Parameters.AddWithValueSafe("$id", taskId);
+        command.Parameters.AddWithValueSafe("$type", TaskType);
+        command.Parameters.AddWithValueSafe("$at", Now());
         if (await command.ExecuteNonQueryAsync() == 0) throw new KeyNotFoundException("未找到备用封面生成任务。");
         await logs.WriteAsync(taskId, "Info", "备用封面生成任务已取消。");
         return new(taskId, "Cancelled", "备用封面生成任务已取消。");
@@ -263,7 +263,7 @@ public sealed class GeneratedCoverTaskService(
     {
         string? video = await TextAsync(connection, "SELECT FilePath FROM MediaFiles WHERE MovieId=$movie AND MediaType='Video' AND ExistsState<>'Missing' ORDER BY IsPrimary DESC,Id LIMIT 1", token, ("$movie", movieId));
         if (string.IsNullOrWhiteSpace(video) || !File.Exists(video)) return false;
-        FileInfo file = new(video); await using SqliteCommand command = connection.CreateCommand(); command.CommandText = "SELECT SourceVideoPath,SourceVideoSize,SourceVideoModifiedTime,GeneratedCoverPath FROM GeneratedCoverInfo WHERE MovieId=$movie"; command.Parameters.AddWithValue("$movie", movieId);
+        FileInfo file = new(video); await using SqliteCommand command = connection.CreateCommand(); command.CommandText = "SELECT SourceVideoPath,SourceVideoSize,SourceVideoModifiedTime,GeneratedCoverPath FROM GeneratedCoverInfo WHERE MovieId=$movie"; command.Parameters.AddWithValueSafe("$movie", movieId);
         await using SqliteDataReader reader = await command.ExecuteReaderAsync(token); if (!await reader.ReadAsync(token)) return true;
         return !string.Equals(Path.GetFullPath(video), Path.GetFullPath(reader.GetString(0)), StringComparison.OrdinalIgnoreCase) || file.Length != reader.GetInt64(1) || file.LastWriteTimeUtc.Ticks.ToString() != reader.GetString(2) || !File.Exists(reader.GetString(3));
     }
@@ -315,9 +315,9 @@ public sealed class GeneratedCoverTaskService(
     }
     private static async Task<TimeSpan?> ProbeDurationAsync(string? probe, string video, CancellationToken token) { if (string.IsNullOrWhiteSpace(probe) || !File.Exists(probe)) return null; using Process p = new() { StartInfo = new ProcessStartInfo { FileName = probe, RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true } }; foreach (string arg in new[] { "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", video }) p.StartInfo.ArgumentList.Add(arg); p.Start(); string value = await p.StandardOutput.ReadToEndAsync(token); await p.WaitForExitAsync(token); return double.TryParse(value.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds) && seconds > 0 ? TimeSpan.FromSeconds(seconds) : null; }
     private async Task<SqliteConnection> OpenAsync(SqliteOpenMode mode, CancellationToken token) { var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = databasePath, Mode = mode, Cache = SqliteCacheMode.Private }.ToString()); await c.OpenAsync(token); await SqlitePriority.ConfigureConnectionAsync(c, mode, token); return c; }
-    private static async Task ExecuteAsync(SqliteConnection c, string sql, CancellationToken token, params (string Name, object? Value)[] values) { await using SqliteCommand command = c.CreateCommand(); command.CommandText = sql; foreach ((string n, object? v) in values) command.Parameters.AddWithValue(n, v ?? DBNull.Value); await command.ExecuteNonQueryAsync(token); }
-    private static async Task<long> ScalarAsync(SqliteConnection c, string sql, CancellationToken token, params (string Name, object? Value)[] values) { await using SqliteCommand command = c.CreateCommand(); command.CommandText = sql; foreach ((string n, object? v) in values) command.Parameters.AddWithValue(n, v ?? DBNull.Value); return Convert.ToInt64(await command.ExecuteScalarAsync(token) ?? 0L); }
-    private static async Task<string?> TextAsync(SqliteConnection c, string sql, CancellationToken token, params (string Name, object? Value)[] values) { await using SqliteCommand command = c.CreateCommand(); command.CommandText = sql; foreach ((string n, object? v) in values) command.Parameters.AddWithValue(n, v ?? DBNull.Value); return (await command.ExecuteScalarAsync(token))?.ToString(); }
+    private static async Task ExecuteAsync(SqliteConnection c, string sql, CancellationToken token, params (string Name, object? Value)[] values) { await using SqliteCommand command = c.CreateCommand(); command.CommandText = sql; foreach ((string n, object? v) in values) command.Parameters.AddWithValueSafe(n, v ?? DBNull.Value); await command.ExecuteNonQueryAsync(token); }
+    private static async Task<long> ScalarAsync(SqliteConnection c, string sql, CancellationToken token, params (string Name, object? Value)[] values) { await using SqliteCommand command = c.CreateCommand(); command.CommandText = sql; foreach ((string n, object? v) in values) command.Parameters.AddWithValueSafe(n, v ?? DBNull.Value); return Convert.ToInt64(await command.ExecuteScalarAsync(token) ?? 0L); }
+    private static async Task<string?> TextAsync(SqliteConnection c, string sql, CancellationToken token, params (string Name, object? Value)[] values) { await using SqliteCommand command = c.CreateCommand(); command.CommandText = sql; foreach ((string n, object? v) in values) command.Parameters.AddWithValueSafe(n, v ?? DBNull.Value); return (await command.ExecuteScalarAsync(token))?.ToString(); }
     private static void TryDelete(string path) { try { if (File.Exists(path)) File.Delete(path); } catch { } }
     private static void ClearGeneratedOutput(string directory)
     {

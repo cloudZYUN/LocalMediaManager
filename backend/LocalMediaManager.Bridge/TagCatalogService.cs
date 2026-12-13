@@ -31,7 +31,7 @@ public sealed class TagCatalogService(string databasePath)
         string description = string.Empty;
         await using (var meta = connection.CreateCommand()) {
             meta.CommandText = "SELECT COALESCE(Title,''), COALESCE(Description,'') FROM Movies WHERE Id=$movie LIMIT 1";
-            meta.Parameters.AddWithValue("$movie", movieId);
+            meta.Parameters.AddWithValueSafe("$movie", movieId);
             await using var r = await meta.ExecuteReaderAsync();
             if (await r.ReadAsync()) {
                 title = r.GetString(0);
@@ -42,14 +42,14 @@ public sealed class TagCatalogService(string databasePath)
         var existingTagIds = new HashSet<long>();
         await using (var ownTags = connection.CreateCommand()) {
             ownTags.CommandText = "SELECT TagId FROM MovieTags WHERE MovieId=$movie";
-            ownTags.Parameters.AddWithValue("$movie", movieId);
+            ownTags.Parameters.AddWithValueSafe("$movie", movieId);
             await using var r = await ownTags.ExecuteReaderAsync();
             while (await r.ReadAsync()) existingTagIds.Add(r.GetInt64(0));
         }
         if (hasExclusions) {
             await using var excl = connection.CreateCommand();
             excl.CommandText = "SELECT TagId FROM MovieTagExclusions WHERE MovieId=$movie";
-            excl.Parameters.AddWithValue("$movie", movieId);
+            excl.Parameters.AddWithValueSafe("$movie", movieId);
             await using var r = await excl.ExecuteReaderAsync();
             while (await r.ReadAsync()) existingTagIds.Add(r.GetInt64(0));
         }
@@ -103,7 +103,7 @@ public sealed class TagCatalogService(string databasePath)
         var ownGenres = new List<string>();
         await using (var genreCmd = connection.CreateCommand()) {
             genreCmd.CommandText = "SELECT g.Name FROM MovieGenres mg JOIN Genres g ON g.Id=mg.GenreId WHERE mg.MovieId=$movie";
-            genreCmd.Parameters.AddWithValue("$movie", movieId);
+            genreCmd.Parameters.AddWithValueSafe("$movie", movieId);
             await using var r = await genreCmd.ExecuteReaderAsync();
             while (await r.ReadAsync()) ownGenres.Add(r.GetString(0).Trim());
         }
@@ -151,7 +151,7 @@ public sealed class TagCatalogService(string databasePath)
                  GROUP BY gt.GenreName, mts.TagId, gt.TaggedTotal
                 HAVING CoCount >= 2
                 """;
-            coCmd.Parameters.AddWithValue("$movie", movieId);
+            coCmd.Parameters.AddWithValueSafe("$movie", movieId);
             await using var r = await coCmd.ExecuteReaderAsync();
             while (await r.ReadAsync()) {
                 string genreName = r.GetString(0);
@@ -195,7 +195,7 @@ public sealed class TagCatalogService(string databasePath)
                  WHERE {eligibleTagPredicate}
                  GROUP BY r.Reason, mt.TagId, tot.Total
                 """;
-            peerCmd.Parameters.AddWithValue("$movie", movieId);
+            peerCmd.Parameters.AddWithValueSafe("$movie", movieId);
             await using var r = await peerCmd.ExecuteReaderAsync();
             while (await r.ReadAsync()) {
                 string kind = r.GetString(0);
@@ -278,7 +278,7 @@ public sealed class TagCatalogService(string databasePath)
                 WHERE t.Source IN ('User','LegacyLabel') AND t.Name NOT IN ('已收藏','我的收藏','新加入') AND t.CategoryId IS NOT NULL
                 GROUP BY t.Id,t.Name,t.CategoryId,c.MovieCount
                 """;
-            command.Parameters.AddWithValue("$date", today);
+            command.Parameters.AddWithValueSafe("$date", today);
             await using var reader = await command.ExecuteReaderAsync();
             while (await reader.ReadAsync())
             {
@@ -395,7 +395,7 @@ public sealed class TagCatalogService(string databasePath)
         {
             command.Transaction = (SqliteTransaction)tx;
             command.CommandText = "SELECT Id FROM Tags WHERE CategoryId=$category";
-            command.Parameters.AddWithValue("$category", categoryId);
+            command.Parameters.AddWithValueSafe("$category", categoryId);
             await using var reader = await command.ExecuteReaderAsync();
             while (await reader.ReadAsync()) validIds.Add(reader.GetInt64(0));
         }
@@ -485,7 +485,7 @@ public sealed class TagCatalogService(string databasePath)
         return c;
     }
     private static string Validate(string? value) { string result = value?.Trim() ?? ""; if (result.Length is < 1 or > 100) throw new ArgumentException("分类或标签名称不能为空且不能超过 100 个字符。"); return result; }
-    private static async Task<long> ScalarAsync(SqliteConnection c, System.Data.Common.DbTransaction? tx, string sql, params (string Name, object? Value)[] args) { await using var cmd = c.CreateCommand(); cmd.Transaction = (SqliteTransaction?)tx; cmd.CommandText = sql; foreach (var a in args) cmd.Parameters.AddWithValue(a.Name, a.Value ?? DBNull.Value); return Convert.ToInt64(await cmd.ExecuteScalarAsync() ?? 0); }
-    private static async Task<string> ScalarStringAsync(SqliteConnection c, System.Data.Common.DbTransaction? tx, string sql, params (string Name, object? Value)[] args) { await using var cmd = c.CreateCommand(); cmd.Transaction = (SqliteTransaction?)tx; cmd.CommandText = sql; foreach (var a in args) cmd.Parameters.AddWithValue(a.Name, a.Value ?? DBNull.Value); return Convert.ToString(await cmd.ExecuteScalarAsync()) ?? ""; }
-    private static async Task ExecuteAsync(SqliteConnection c, System.Data.Common.DbTransaction? tx, string sql, params (string Name, object? Value)[] args) { await using var cmd = c.CreateCommand(); cmd.Transaction = (SqliteTransaction?)tx; cmd.CommandText = sql; foreach (var a in args) cmd.Parameters.AddWithValue(a.Name, a.Value ?? DBNull.Value); await cmd.ExecuteNonQueryAsync(); }
+    private static async Task<long> ScalarAsync(SqliteConnection c, System.Data.Common.DbTransaction? tx, string sql, params (string Name, object? Value)[] args) { await using var cmd = c.CreateCommand(); cmd.Transaction = (SqliteTransaction?)tx; cmd.CommandText = sql; foreach (var a in args) cmd.Parameters.AddWithValueSafe(a.Name, a.Value ?? DBNull.Value); return Convert.ToInt64(await cmd.ExecuteScalarAsync() ?? 0); }
+    private static async Task<string> ScalarStringAsync(SqliteConnection c, System.Data.Common.DbTransaction? tx, string sql, params (string Name, object? Value)[] args) { await using var cmd = c.CreateCommand(); cmd.Transaction = (SqliteTransaction?)tx; cmd.CommandText = sql; foreach (var a in args) cmd.Parameters.AddWithValueSafe(a.Name, a.Value ?? DBNull.Value); return Convert.ToString(await cmd.ExecuteScalarAsync()) ?? ""; }
+    private static async Task ExecuteAsync(SqliteConnection c, System.Data.Common.DbTransaction? tx, string sql, params (string Name, object? Value)[] args) { await using var cmd = c.CreateCommand(); cmd.Transaction = (SqliteTransaction?)tx; cmd.CommandText = sql; foreach (var a in args) cmd.Parameters.AddWithValueSafe(a.Name, a.Value ?? DBNull.Value); await cmd.ExecuteNonQueryAsync(); }
 }

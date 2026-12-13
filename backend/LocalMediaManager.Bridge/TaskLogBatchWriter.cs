@@ -277,7 +277,7 @@ internal sealed class TaskLogBatchWriter : IAsyncDisposable
                 {
                     pTask.Value = entry.TaskId;
                     pLevel.Value = entry.Level;
-                    pMessage.Value = entry.Message;
+                    pMessage.Value = SensitiveUrlRedactor.Redact(entry.Message);
                     pAt.Value = entry.CreatedAt;
                     SqliteLockDiagnostics.RecordWrite("TaskLogBatchWriter", "TaskLogs");
                     try { await command.ExecuteNonQueryAsync().ConfigureAwait(false); }

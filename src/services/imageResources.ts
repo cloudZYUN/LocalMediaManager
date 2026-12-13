@@ -14,6 +14,13 @@ const noImageActors = new Map<string, number>()
 const missingActorRetryMs = 30_000
 const maxPrefetchedTickets = 1000
 
+export function clearImageTicketCaches() {
+  cache.clear()
+  prefetchedTickets.clear()
+  inflight.clear()
+  inflightPrefetch.clear()
+}
+
 function setPrefetchedTicket(key: string, value: { token: string; expiresAt: number }) {
   prefetchedTickets.delete(key)
   prefetchedTickets.set(key, value)

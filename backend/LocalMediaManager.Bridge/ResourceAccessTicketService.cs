@@ -46,6 +46,58 @@ public sealed class ResourceAccessTicketService : BackgroundService
             tickets.TryRemove(token, out _);
     }
 
+    public void InvalidateAll()
+    {
+        tickets.Clear();
+        activeImageTokens.Clear();
+    }
+
+    /// <summary>Validates a resource ticket strictly against the exact resource ID,
+    /// purpose, and resource type implied by the request path.</summary>
+    public bool ValidateForRequestPath(string token, string path)
+    {
+        if (string.IsNullOrWhiteSpace(token) || string.IsNullOrWhiteSpace(path))
+            return false;
+        string[] segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        return segments switch
+        {
+            ["api", "images", string movieId, "primary" or "frame"]
+                when long.TryParse(movieId, out long id)
+                => Validate(token, id, "image", "movie"),
+            ["api", "image-assets", string imageId, "content"]
+                when long.TryParse(imageId, out long id)
+                => Validate(token, id, "image", "asset"),
+            ["api", "actors", string actorId, "image"]
+                when long.TryParse(actorId, out long id)
+                => Validate(token, id, "image", "actor"),
+            ["api", "videos", string movieId, "seek-preview", "image"]
+                when long.TryParse(movieId, out long id)
+                => Validate(token, id, "image", "seek-preview"),
+            ["api", "videos", string movieId, "subtitles", _, "content"]
+                when long.TryParse(movieId, out long id)
+                => Validate(token, id, "subtitle", "subtitle"),
+            ["api", "media", string movieId, "cloud-subtitles", _, "content"]
+                when long.TryParse(movieId, out long id)
+                => Validate(token, id, "subtitle", "subtitle"),
+            ["api", "videos", string movieId, "stream"]
+                when long.TryParse(movieId, out long id)
+                => Validate(token, id, "stream", "video"),
+            ["api", "videos", string movieId, "stream", "hls", _]
+                when long.TryParse(movieId, out long id)
+                => Validate(token, id, "stream", "video"),
+            ["api", "videos", _, "media-files", string mediaFileId, "stream"]
+                when long.TryParse(mediaFileId, out long id)
+                => Validate(token, id, "stream", "video"),
+            ["api", "videos", _, "media-files", string mediaFileId, "stream", "hls", _]
+                when long.TryParse(mediaFileId, out long id)
+                => Validate(token, id, "stream", "video"),
+            ["api", "media", string mediaId, "stream"]
+                when long.TryParse(mediaId, out long id)
+                => Validate(token, id, "stream", "video"),
+            _ => false,
+        };
+    }
+
     public ResourceAccessTicket Issue(long resourceId, string purpose = "stream", TimeSpan? lifetime = null, string resourceType = "video")
     {
         if (resourceId <= 0) throw new ArgumentOutOfRangeException(nameof(resourceId));

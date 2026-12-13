@@ -64,13 +64,13 @@ public sealed class RemoteDeviceAuthService
               (PairingId,DeviceCodeHash,UserCodeHash,ConfirmationCode,DeviceName,CreatedAt,ExpiresAt,Status)
             VALUES ($id,$device,$user,$code,$name,$created,$expires,'Pending');
             """;
-        command.Parameters.AddWithValue("$id", pairingId);
-        command.Parameters.AddWithValue("$device", Hash(deviceCode));
-        command.Parameters.AddWithValue("$user", Hash(userCode));
-        command.Parameters.AddWithValue("$code", userCode);
-        command.Parameters.AddWithValue("$name", normalizedName);
-        command.Parameters.AddWithValue("$created", now.ToString("O"));
-        command.Parameters.AddWithValue("$expires", expires.ToString("O"));
+        command.Parameters.AddWithValueSafe("$id", pairingId);
+        command.Parameters.AddWithValueSafe("$device", Hash(deviceCode));
+        command.Parameters.AddWithValueSafe("$user", Hash(userCode));
+        command.Parameters.AddWithValueSafe("$code", userCode);
+        command.Parameters.AddWithValueSafe("$name", normalizedName);
+        command.Parameters.AddWithValueSafe("$created", now.ToString("O"));
+        command.Parameters.AddWithValueSafe("$expires", expires.ToString("O"));
         await command.ExecuteNonQueryAsync(token);
         return new(pairingId, deviceCode, userCode, expires);
     }
@@ -80,8 +80,8 @@ public sealed class RemoteDeviceAuthService
         await using var connection = await OpenReadAsync(token);
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT PairingId,DeviceName,CASE WHEN Status='Pending' AND ExpiresAt<=$now THEN NULL ELSE ConfirmationCode END,CASE WHEN Status='Pending' AND ExpiresAt<=$now THEN 'Expired' ELSE Status END,CreatedAt,ExpiresAt FROM RemotePairingRequests ORDER BY CreatedAt DESC LIMIT $limit";
-        command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O"));
-        command.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, 200));
+        command.Parameters.AddWithValueSafe("$now", DateTimeOffset.UtcNow.ToString("O"));
+        command.Parameters.AddWithValueSafe("$limit", Math.Clamp(limit, 1, 200));
         await using var reader = await command.ExecuteReaderAsync(token);
         var result = new List<RemotePairingSummary>();
         while (await reader.ReadAsync(token))
@@ -113,7 +113,7 @@ public sealed class RemoteDeviceAuthService
         await using var command = connection.CreateCommand();
         command.Transaction = (SqliteTransaction)transaction;
         command.CommandText = "SELECT DeviceCodeHash,Status,ExpiresAt,DeviceName,DeviceId FROM RemotePairingRequests WHERE PairingId=$id";
-        command.Parameters.AddWithValue("$id", pairingId);
+        command.Parameters.AddWithValueSafe("$id", pairingId);
         await using var reader = await command.ExecuteReaderAsync(token);
         if (!await reader.ReadAsync(token)) throw InvalidCredentials();
         string hash = reader.GetString(0), status = reader.GetString(1), expiresRaw = reader.GetString(2), name = reader.GetString(3);
@@ -146,7 +146,7 @@ public sealed class RemoteDeviceAuthService
         await using var command = connection.CreateCommand();
         command.Transaction = (SqliteTransaction)transaction;
         command.CommandText = "SELECT r.TokenId,r.FamilyId,r.ExpiresAt,r.UsedAt,r.RevokedAt,f.DeviceId,d.Status FROM RemoteRefreshTokens r JOIN RemoteTokenFamilies f ON f.FamilyId=r.FamilyId JOIN RemoteDevices d ON d.DeviceId=f.DeviceId WHERE r.TokenHash=$hash";
-        command.Parameters.AddWithValue("$hash", Hash(refreshToken));
+        command.Parameters.AddWithValueSafe("$hash", Hash(refreshToken));
         await using var reader = await command.ExecuteReaderAsync(token);
         if (!await reader.ReadAsync(token)) throw InvalidCredentials();
         string tokenId = reader.GetString(0), familyId = reader.GetString(1), expires = reader.GetString(2), deviceId = reader.GetString(5);
@@ -170,8 +170,8 @@ public sealed class RemoteDeviceAuthService
         await using var connection = await OpenReadAsync(token);
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT d.DeviceId,d.DeviceName FROM RemoteAccessTokens a JOIN RemoteDevices d ON d.DeviceId=a.DeviceId JOIN RemoteTokenFamilies f ON f.FamilyId=a.FamilyId WHERE a.TokenHash=$hash AND a.RevokedAt IS NULL AND a.ExpiresAt>$now AND d.Status='Active' AND d.RevokedAt IS NULL AND f.RevokedAt IS NULL";
-        command.Parameters.AddWithValue("$hash", Hash(accessToken));
-        command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O"));
+        command.Parameters.AddWithValueSafe("$hash", Hash(accessToken));
+        command.Parameters.AddWithValueSafe("$now", DateTimeOffset.UtcNow.ToString("O"));
         await using var reader = await command.ExecuteReaderAsync(token);
         if (!await reader.ReadAsync(token)) return null;
         var principal = new RemoteDevicePrincipal(reader.GetString(0), reader.GetString(1));
@@ -228,7 +228,7 @@ public sealed class RemoteDeviceAuthService
         await using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = "SELECT Status,ExpiresAt FROM RemotePairingRequests WHERE PairingId=$id";
-        cmd.Parameters.AddWithValue("$id", id);
+        cmd.Parameters.AddWithValueSafe("$id", id);
         await using var reader = await cmd.ExecuteReaderAsync(token);
         if (!await reader.ReadAsync(token)) throw new RemoteAuthException(404, "PAIRING_NOT_FOUND", "配对请求不存在。");
         string status = reader.GetString(0);
@@ -243,7 +243,7 @@ public sealed class RemoteDeviceAuthService
 
     private async Task TouchDeviceAsync(string deviceId, CancellationToken token)
     {
-        await using var c = await OpenWriteAsync(token); await using var cmd = c.CreateCommand(); cmd.CommandText = "UPDATE RemoteDevices SET LastUsedAt=$now WHERE DeviceId=$id AND Status='Active'"; cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O")); cmd.Parameters.AddWithValue("$id", deviceId); await cmd.ExecuteNonQueryAsync(token);
+        await using var c = await OpenWriteAsync(token); await using var cmd = c.CreateCommand(); cmd.CommandText = "UPDATE RemoteDevices SET LastUsedAt=$now WHERE DeviceId=$id AND Status='Active'"; cmd.Parameters.AddWithValueSafe("$now", DateTimeOffset.UtcNow.ToString("O")); cmd.Parameters.AddWithValueSafe("$id", deviceId); await cmd.ExecuteNonQueryAsync(token);
     }
 
     private async Task TouchDeviceInBackgroundAsync(string deviceId)
@@ -261,7 +261,7 @@ public sealed class RemoteDeviceAuthService
 
     private static async Task ExecuteAsync(SqliteConnection c, SqliteTransaction tx, string sql, CancellationToken token, params (string, object)[] values)
     {
-        await using var cmd = c.CreateCommand(); cmd.Transaction = tx; cmd.CommandText = sql; foreach (var (name, value) in values) cmd.Parameters.AddWithValue(name, value); await cmd.ExecuteNonQueryAsync(token);
+        await using var cmd = c.CreateCommand(); cmd.Transaction = tx; cmd.CommandText = sql; foreach (var (name, value) in values) cmd.Parameters.AddWithValueSafe(name, value); await cmd.ExecuteNonQueryAsync(token);
     }
 
     private async Task<SqliteConnection> OpenWriteAsync(CancellationToken token) { var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = _databasePath, Mode = SqliteOpenMode.ReadWrite, Cache = SqliteCacheMode.Private, Pooling = true }.ToString()); await c.OpenAsync(token); await SqlitePriority.ConfigureForegroundConnectionAsync(c, SqliteOpenMode.ReadWrite, token); return c; }

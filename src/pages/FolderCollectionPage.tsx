@@ -316,7 +316,7 @@ export default function FolderCollectionPage() {
     if (screenshotBusy || total === 0) return
     if (!(await appConfirm({
       title: '整夹生成截图',
-      message: `将为当前合集范围内 ${total} 部视频创建截图任务，任务将在后台按顺序执行。`,
+      message: `将为当前合集范围内 ${total} 部视频创建截图任务，任务将在后台按顺序执行。若包含网盘视频，将自动切换为防风控低速模式（全局单并发、部间冷却 6 秒）。`,
       confirmText: '开始生成',
     }))) return
     setScreenshotBusy(true)
@@ -337,7 +337,7 @@ export default function FolderCollectionPage() {
           else failed += 1
         }
       }
-      setNotice(`已为当前合集创建 ${succeeded} 个截图任务${failed ? `（${failed} 个失败）` : ''}，可在任务中心查看进度。`)
+      setNotice(`已为当前合集创建 ${succeeded} 个截图任务${failed ? `（${failed} 个失败）` : ''}，可在任务中心查看进度。${succeeded > 0 ? '含网盘视频时将自动按低速单并发防风控模式执行。' : ''}`)
     } catch (reason) {
       setNotice((reason as Error).message)
     } finally {

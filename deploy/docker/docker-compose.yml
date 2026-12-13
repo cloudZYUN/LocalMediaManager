@@ -12,7 +12,7 @@
 
 services:
   localmediamanager-server:
-    image: ghcr.io/xiaoxuan19911030-commits/localmediamanager-server:${LMM_VERSION:-3.5.6}
+    image: ghcr.io/xiaoxuan19911030-commits/localmediamanager-server:${LMM_VERSION:-3.6.2}
     restart: unless-stopped
     stop_grace_period: 30s
     logging:
@@ -40,16 +40,19 @@ services:
       DOTNET_GCConserveMemory: "5"
       LMM_SQLITE_MMAP_BYTES: "268435456"
       # 默认跟随宿主机 /etc/localtime；如需手动覆盖时区可设置 TZ，例如 TZ: Asia/Shanghai
+      TZ: "${TZ:-Asia/Shanghai}"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
-      - ${LMM_DATA_DIR:-./data}:/data
-      - ${LMM_MEDIA_DIR:-./media}:/media-roots/media
+      - "${LMM_DATA_DIR:-./data}:/data"
+      - "${LMM_MEDIA_DIR:-./media}:/media-roots/media"
       # 如需挂载多个媒体目录，请取消注释或按以下格式继续添加（容器内必须放在 /media-roots/ 下）：
       # - /volume1/movies:/media-roots/movies
       # - /volume2/videos:/media-roots/videos
-      - lmm-run:/run/localmediamanager
-      - lmm-cache:/cache
-      - lmm-models:/models
-      - /etc/localtime:/etc/localtime:ro
+      - "lmm-run:/run/localmediamanager"
+      - "lmm-cache:/cache"
+      - "lmm-models:/models"
+      - "/etc/localtime:/etc/localtime:ro"
     healthcheck:
       test: ["CMD", "curl", "--fail", "--silent", "--show-error", "http://127.0.0.1:47831/health"]
       interval: 30s
@@ -58,7 +61,7 @@ services:
       start_period: 20s
 
   localmediamanager-web:
-    image: ghcr.io/xiaoxuan19911030-commits/localmediamanager-web:${LMM_VERSION:-3.5.6}
+    image: ghcr.io/xiaoxuan19911030-commits/localmediamanager-web:${LMM_VERSION:-3.6.2}
     restart: unless-stopped
     depends_on:
       localmediamanager-server:
@@ -73,9 +76,10 @@ services:
     environment:
       LMM_BRIDGE_TOKEN_FILE: /run/localmediamanager/bridge-token
       NGINX_ENVSUBST_VARS: LMM_BRIDGE_TOKEN
+      TZ: "${TZ:-Asia/Shanghai}"
     volumes:
-      - lmm-run:/run/localmediamanager:ro
-      - /etc/localtime:/etc/localtime:ro
+      - "lmm-run:/run/localmediamanager:ro"
+      - "/etc/localtime:/etc/localtime:ro"
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/health"]
       interval: 30s
@@ -84,7 +88,7 @@ services:
       start_period: 10s
 
   localmediamanager-remote-edge:
-    image: ghcr.io/xiaoxuan19911030-commits/localmediamanager-remote-edge:${LMM_VERSION:-3.5.6}
+    image: ghcr.io/xiaoxuan19911030-commits/localmediamanager-remote-edge:${LMM_VERSION:-3.6.2}
     restart: unless-stopped
     stop_grace_period: 15s
     depends_on:
@@ -99,6 +103,7 @@ services:
       - "${LMM_EDGE_PORT:-47931}:47931"
     environment:
       LMM_EDGE_SERVER_ORIGIN: http://localmediamanager-server:47831
+      LMM_BRIDGE_TOKEN_FILE: /run/localmediamanager/bridge-token
       LMM_EDGE_URL: https://0.0.0.0:47931
       LMM_EDGE_CERTIFICATE_HOSTNAMES: ${LMM_EDGE_CERTIFICATE_HOSTNAMES:-localmediamanager-remote-edge}
       LMM_EDGE_CA_CERTIFICATE_PATH: /certs/lmm-local-ca.crt
@@ -106,11 +111,15 @@ services:
       LMM_EDGE_CERTIFICATE_PATH: /certs/edge-ca.crt
       LMM_EDGE_CERTIFICATE_KEY_PATH: /certs/edge-ca.key
       LMM_EDGE_LAN_ONLY: "1"
+      TZ: "${TZ:-Asia/Shanghai}"
       DOTNET_gcServer: "0"
       DOTNET_GCConserveMemory: "5"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
-      - ${LMM_TLS_DIR:-./tls}:/certs
-      - /etc/localtime:/etc/localtime:ro
+      - "${LMM_TLS_DIR:-./tls}:/certs"
+      - "lmm-run:/run/localmediamanager:ro"
+      - "/etc/localtime:/etc/localtime:ro"
     healthcheck:
       test: ["CMD", "curl", "--insecure", "--fail", "--silent", "--show-error", "https://127.0.0.1:47931/health"]
       interval: 30s

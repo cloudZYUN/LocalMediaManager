@@ -42,6 +42,23 @@ server {
     rewrite ^/app/localmediamanager(/.*)$ $1 break;
     proxy_pass http://lmm_server;
   }
+  # Remote-cloud streams are proxied by the Bridge; never let nginx buffer
+  # them onto container disk or wait for a full upstream response.
+  location ~ ^/app/localmediamanager/api/media/[0-9]+/stream$ {
+    proxy_buffering off;
+    proxy_request_buffering off;
+    proxy_max_temp_file_size 0;
+    proxy_read_timeout 12h;
+    proxy_send_timeout 12h;
+    send_timeout 12h;
+    proxy_set_header X-LMM-Session "${LMM_BRIDGE_TOKEN}";
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    rewrite ^/app/localmediamanager(/.*)$ $1 break;
+    proxy_pass http://lmm_server;
+  }
   # Avoid staging large image responses to container temp disk.
   location ~ ^/app/localmediamanager/api/(?:images/|image-assets/|actors/[0-9]+/image$) {
     proxy_max_temp_file_size 0;

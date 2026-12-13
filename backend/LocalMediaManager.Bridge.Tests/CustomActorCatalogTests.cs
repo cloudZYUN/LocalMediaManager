@@ -491,7 +491,13 @@ public sealed class CustomActorCatalogTests : IAsyncLifetime
         await using var assetService = new ImageAssetService(Database, mediaStorageRoot);
 
         byte[] png1 = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
-        byte[] png2 = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR42mP8z8AARAwMjDAGACwBA/9fJ2+DAAAAAElFTkSuQmCC");
+        byte[] png2;
+        using (var bmp = new SkiaSharp.SKBitmap(2, 2)) {
+            bmp.Erase(SkiaSharp.SKColors.CornflowerBlue);
+            using var img = SkiaSharp.SKImage.FromBitmap(bmp);
+            using var encoded = img.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+            png2 = encoded.ToArray();
+        }
         string uploadFile1 = Path.Combine(root, "avatar1.png");
         string uploadFile2 = Path.Combine(root, "avatar2.png");
         await File.WriteAllBytesAsync(uploadFile1, png1);

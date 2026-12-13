@@ -4,7 +4,7 @@ namespace LocalMediaManager.Bridge;
 
 public sealed record ProviderDiagnosticResult(string Provider, bool Reachable, string Scope, string Recommendation,
     string Message, string TestedAt, long ElapsedMilliseconds, string Status = "Unavailable",
-    string? LastSuccessfulAt = null);
+    string? LastSuccessfulAt = null, string? DiagnosticCode = null);
 
 public sealed record ServiceDiagnosticCardDto(
     string Key,
@@ -20,7 +20,8 @@ public sealed record ServiceDiagnosticCardDto(
     string Message,
     long ElapsedMilliseconds,
     string TestedAt,
-    string? LastSuccessfulAt = null);
+    string? LastSuccessfulAt = null,
+    string? DiagnosticCode = null);
 
 public sealed record DiagnosticsOverviewDto(
     string CheckedAt,
@@ -38,7 +39,8 @@ public sealed class ProviderDiagnosticsService(
     WikipediaJpActorProfileProvider? wikipediaActors = null,
     FfmpegLocator? ffmpegLocator = null,
     FfmpegPluginSettingsService? ffmpegSettings = null,
-    JavinizerProvider? javinizerMovie = null) : BackgroundService
+    JavinizerProvider? javinizerMovie = null,
+    FnosScraperDeployService? fnosScraper = null) : BackgroundService
 {
     private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(10);
     private readonly ConcurrentDictionary<string, ProviderDiagnosticResult> cache = new(StringComparer.OrdinalIgnoreCase);
@@ -164,7 +166,7 @@ public sealed class ProviderDiagnosticsService(
         string cleanMsg = ProviderSecretRedactor.Redact(cached.Message ?? "");
         if (cached.Reachable) {
             return new(key, name, category, true, true, "Available", "正常可用", "success",
-                impactScope, "当前无需处理", cleanMsg, cached.ElapsedMilliseconds, cached.TestedAt, cached.LastSuccessfulAt);
+                impactScope, "当前无需处理", cleanMsg, cached.ElapsedMilliseconds, cached.TestedAt, cached.LastSuccessfulAt, cached.DiagnosticCode);
         }
 
         bool isVerification = cleanMsg.Contains("cloudflare", StringComparison.OrdinalIgnoreCase)
@@ -188,7 +190,7 @@ public sealed class ProviderDiagnosticsService(
                             : ("Unavailable", "暂不可用", "error", "服务当前不可达，请检查服务是否启动或网络代理");
 
         return new(key, name, category, true, false, status, label, tone,
-            impactScope, advice, cleanMsg, cached.ElapsedMilliseconds, cached.TestedAt, cached.LastSuccessfulAt);
+            impactScope, advice, cleanMsg, cached.ElapsedMilliseconds, cached.TestedAt, cached.LastSuccessfulAt, cached.DiagnosticCode);
     }
 
     private async Task<ServiceDiagnosticCardDto> BuildFfmpegCardAsync(string checkedAt, CancellationToken cancellationToken)
@@ -325,6 +327,25 @@ public sealed class ProviderDiagnosticsService(
                 && error is (HttpRequestException or TaskCanceledException));
     }
 
+    public void RecordManualTestSuccess(string provider)
+    {
+        if (string.IsNullOrWhiteSpace(provider)) return;
+        string now = DateTimeOffset.UtcNow.ToString("O");
+        ProviderDiagnosticResult current = cache.TryGetValue(provider, out ProviderDiagnosticResult? existing)
+            ? existing
+            : new(provider, true, "手动测试连接", "当前无需处理", "手动测试连接成功", now, 0);
+        cache[provider] = current with {
+            Reachable = true,
+            Status = "Available",
+            Recommendation = "当前无需处理",
+            TestedAt = now,
+            LastSuccessfulAt = now,
+        };
+        cooldowns.TryRemove(provider, out _);
+        timeoutWindows.TryRemove(provider, out _);
+        providerManager?.ReportHealth(provider, ProviderHealthStatus.Available);
+    }
+
     public Task ReportRuntimeSuccessAsync(string provider, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -359,12 +380,7 @@ public sealed class ProviderDiagnosticsService(
                 return;
 
             MetadataProviderContext rawContext = await settings.ReadAllContextAsync(cancellationToken);
-            MetadataProviderContext context = rawContext with {
-                MetaTube = rawContext.MetaTube with { TimeoutSeconds = Math.Clamp(rawContext.MetaTube.TimeoutSeconds, 5, 10) },
-                Javinizer = rawContext.Javinizer with { TimeoutSeconds = Math.Clamp(rawContext.Javinizer.TimeoutSeconds, 5, 10) },
-                JavBus = rawContext.JavBus with { TimeoutSeconds = Math.Clamp(rawContext.JavBus.TimeoutSeconds, 5, 10) },
-                Amane = rawContext.Amane with { TimeoutSeconds = Math.Clamp(rawContext.Amane.TimeoutSeconds, 5, 10) },
-            };
+            MetadataProviderContext context = rawContext with { DiagnosticDryRun = true };
 
             var probes = new List<(string Scope, Func<Task<ProviderConnectionResult>> Run)>();
             if (context.MetaTube.Enabled)
@@ -376,13 +392,13 @@ public sealed class ProviderDiagnosticsService(
             else
                 cache.TryRemove("JavBus", out _);
             if (javinizerMovie is not null && context.Javinizer.Enabled)
-                probes.Add(("Javinizer 影片资料 / 演员 / 图片", () => javinizerMovie.TestConnectionAsync(context, cancellationToken)));
+                probes.Add(("Javinizer 影片资料 / 演员 / 图片", () => ProbeJavinizerAsync(context, cancellationToken)));
             else
                 cache.TryRemove("Javinizer", out _);
             if (amaneMovie is not null && context.Amane.Enabled) {
                 probes.Add(("Amane 影片资料 / 图片", () => amaneMovie.TestConnectionAsync(context, cancellationToken)));
             } else if (amaneActors is not null && context.Amane.Enabled) {
-                var actorSettings = new WebMetadataSettingsDto(true, 1, context.Amane.BaseUrl, Math.Min(context.Amane.TimeoutSeconds, 35),
+                var actorSettings = new WebMetadataSettingsDto(true, 1, context.Amane.BaseUrl, Math.Clamp(context.Amane.TimeoutSeconds, 5, 180),
                     0, context.Amane.ApiToken, context.Amane.DownloadImages, context.Amane.FillMissingOnly);
                 probes.Add(("Amane 演员资料 / 别名 / 头像", () => amaneActors.TestConnectionAsync(actorSettings, cancellationToken)));
             } else {
@@ -395,12 +411,14 @@ public sealed class ProviderDiagnosticsService(
                 catch (Exception error) when (error is not OperationCanceledException || !cancellationToken.IsCancellationRequested) {
                     result = new(false, ProviderNameFromScope(probe.Scope), $"Probe failed: {error.Message}", 0);
                 }
-                return ToDiagnostic(probe.Scope, result);
+                return ToDiagnostic(probe.Scope, result, reportHealth: false);
             }));
 
             foreach (ProviderDiagnosticResult result in results) {
                 cache[result.Provider] = result;
-                if (result.Reachable) cooldowns.TryRemove(result.Provider, out _);
+                // Dry-run diagnostics must be observation-only. Only an explicit
+                // manual test is allowed to clear a business cooldown.
+                if (!context.DiagnosticDryRun && result.Reachable) cooldowns.TryRemove(result.Provider, out _);
             }
             refreshedAt = DateTimeOffset.UtcNow;
         } finally {
@@ -408,8 +426,56 @@ public sealed class ProviderDiagnosticsService(
         }
     }
 
+    public Task<ProviderConnectionResult> TestJavinizerConnectionAsync(MetadataProviderContext context, CancellationToken token) =>
+        ProbeJavinizerAsync(context, token);
+
+    private async Task<ProviderConnectionResult> ProbeJavinizerAsync(MetadataProviderContext context, CancellationToken token)
+    {
+        if (javinizerMovie is null)
+            return new(false, "Javinizer", "Javinizer 未注册。", 0, "NotConfigured");
+
+        // Always perform a real HTTP probe against the configured BaseUrl + ApiToken so:
+        // 1) manual/external Javinizer deployments work on fnOS without being blocked by managed container state, and
+        // 2) broken URLs (like container loopback 127.0.0.1:8765) or stale tokens are never reported as false-positive Available.
+        ProviderConnectionResult live = await javinizerMovie.TestConnectionAsync(context, token);
+        if (live.Success || fnosScraper?.IsSupported != true)
+            return live;
+
+        try {
+            FnosScraperDeployStatusDto status = await fnosScraper.GetStatusAsync(false, token);
+            bool targetsManagedOrLoopback = Uri.TryCreate(context.Javinizer.BaseUrl, UriKind.Absolute, out Uri? configuredUri)
+                && (configuredUri.IsLoopback
+                    || (!string.IsNullOrWhiteSpace(status.JavinizerUrl)
+                        && Uri.TryCreate(status.JavinizerUrl, UriKind.Absolute, out Uri? managedUri)
+                        && string.Equals(configuredUri.Host, managedUri.Host, StringComparison.OrdinalIgnoreCase)
+                        && configuredUri.Port == managedUri.Port));
+            if (targetsManagedOrLoopback) {
+                if (!status.JavinizerRunning) {
+                    return new(false, "Javinizer",
+                        string.IsNullOrWhiteSpace(status.JavinizerError)
+                            ? $"NAS 端 Javinizer 容器未运行（状态：{status.JavinizerStatus}），且实测不可达（{live.Message}）。"
+                            : $"{status.JavinizerError}（{live.Message}）",
+                        live.ElapsedMilliseconds, "ContainerNotRunning");
+                }
+                if (configuredUri!.IsLoopback && !string.IsNullOrWhiteSpace(status.JavinizerUrl)) {
+                    return new(false, "Javinizer",
+                        $"当前地址指向容器回环 {context.Javinizer.BaseUrl}（不可达）；NAS 端容器运行于 {status.JavinizerUrl}，请点击「同步地址与 Token」更新。",
+                        live.ElapsedMilliseconds, live.DiagnosticCode ?? "ConfigurationError");
+                }
+                if (!status.JavinizerInitialized || !status.JavinizerTokenReady) {
+                    return new(false, "Javinizer",
+                        "NAS 端 Javinizer 容器正在首次初始化或尚未生成 Token；请稍候重试或重新同步 Token。",
+                        live.ElapsedMilliseconds, "Initializing");
+                }
+            }
+        } catch {
+            // Fall back to the real HTTP probe result if reading fnOS status fails.
+        }
+        return live;
+    }
+
     private ProviderDiagnosticResult ToDiagnostic(string scope, ProviderConnectionResult result,
-        ConcurrentDictionary<string, ProviderDiagnosticResult>? targetCache = null)
+        ConcurrentDictionary<string, ProviderDiagnosticResult>? targetCache = null, bool reportHealth = true)
     {
         string status = ReadinessStatus(result);
         var lookupCache = targetCache ?? cache;
@@ -423,10 +489,10 @@ public sealed class ProviderDiagnosticsService(
             "ConfigurationError" => "检查 Provider 地址和配置",
             _ => "当前不可用；正式同步会暂时跳过该来源",
         };
-        if (targetCache is null)
+        if (targetCache is null && reportHealth)
             providerManager?.ReportHealth(result.Provider, ToEngineStatus(status));
         return new(result.Provider, result.Success, scope, recommendation, result.Message,
-            DateTimeOffset.UtcNow.ToString("O"), result.ElapsedMilliseconds, status, lastSuccess);
+            DateTimeOffset.UtcNow.ToString("O"), result.ElapsedMilliseconds, status, lastSuccess, result.DiagnosticCode);
     }
 
     internal static string ReadinessStatus(ProviderConnectionResult result)

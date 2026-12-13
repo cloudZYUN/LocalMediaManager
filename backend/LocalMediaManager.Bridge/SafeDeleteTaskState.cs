@@ -14,7 +14,7 @@ public sealed partial class SafeDeleteWorkflowService
         await using var db = await OpenAsync(SqliteOpenMode.ReadOnly,token);
         await using var read=db.CreateCommand();
         read.CommandText="SELECT Status,PayloadJson,ResultJson FROM Tasks WHERE Id=$id AND TaskType IN ('DeleteMedia','DeleteMetadata')";
-        read.Parameters.AddWithValue("$id",taskId);
+        read.Parameters.AddWithValueSafe("$id",taskId);
         await using var row=await read.ExecuteReaderAsync(token);
         if(!await row.ReadAsync(token)) throw new KeyNotFoundException("删除任务记录不存在。");
         var payload=JsonSerializer.Deserialize<SafeDeleteTaskPayload>(row.GetString(1))!;

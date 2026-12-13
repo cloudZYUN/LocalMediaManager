@@ -125,3 +125,48 @@ export function launchExternalWebPlayer(player: ExternalWebPlayerKind, streamUrl
   const href = buildExternalPlayerHref(player, streamUrl)
   triggerPlayerHref(player === 'native' ? 'native' : 'scheme', href)
 }
+
+export function isMacOsClient(): boolean {
+  if (typeof navigator === 'undefined') return false
+  const platform = `${navigator.platform ?? ''} ${navigator.userAgent ?? ''}`
+  return /macintosh|mac os x|macintel|macppc|mac68k/i.test(platform) && !/iphone|ipad|ipod/i.test(platform)
+}
+
+export function buildM3uPlaylistContent(streamUrl: string, title?: string): string {
+  const cleanUrl = streamUrl.trim()
+  const cleanTitle = (title ?? '').replace(/[\r\n]+/g, ' ').trim() || 'LocalMediaManager Video'
+  return `#EXTM3U\n#EXTINF:-1,${cleanTitle}\n${cleanUrl}\n`
+}
+
+export function sanitizeM3uFilename(title?: string): string {
+  const base = (title ?? '')
+    .replace(/[<>:"/\\|?*\u0000-\u001f]+/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80)
+  return `${base || 'playback'}.m3u`
+}
+
+export function downloadM3uPlaylist(streamUrl: string, title?: string): boolean {
+  if (typeof document === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined') return false
+  const url = streamUrl.trim()
+  if (!url) return false
+  try {
+    const content = buildM3uPlaylistContent(url, title)
+    const blob = new Blob([content], { type: 'audio/x-mpegurl;charset=utf-8' })
+    const objectUrl = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = objectUrl
+    link.download = sanitizeM3uFilename(title)
+    link.style.display = 'none'
+    document.body.appendChild(link)
+    link.click()
+    window.setTimeout(() => {
+      link.remove()
+      URL.revokeObjectURL(objectUrl)
+    }, 15_000)
+    return true
+  } catch {
+    return false
+  }
+}

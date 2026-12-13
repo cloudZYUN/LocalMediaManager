@@ -10,7 +10,7 @@ param(
 # release commit, alongside the Server and Remote Edge release builds.
 $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($Version)) { $Version = (Get-Content -Raw 'VERSION').Trim() }
-if ($Version -notmatch '^[0-9]\.[0-9]\.[0-9]$') { throw "Invalid release version: $Version" }
+if ($Version -notmatch '^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(?:\.[0-9]{1,3})?$') { throw "Invalid release version: $Version" }
 if ($Version -ne (Get-Content -Raw 'VERSION').Trim()) { throw "Gateway version must equal VERSION: $Version" }
 $revision = (git rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0 -or $revision -notmatch '^[0-9a-f]{40}$') { throw 'Cannot identify source revision.' }

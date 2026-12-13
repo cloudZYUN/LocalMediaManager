@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using Microsoft.Data.Sqlite;
 using SkiaSharp;
@@ -18,8 +19,8 @@ public sealed class ImageValidationMemo
     private readonly Dictionary<string,(ImageValidationResult Value,long Expires)> values = new(StringComparer.OrdinalIgnoreCase);
     private readonly int capacity; private readonly long lifetimeMs;
     public ImageValidationMemo(int capacity = 512, TimeSpan? lifetime = null) { this.capacity=Math.Max(1,capacity); lifetimeMs=(long)(lifetime??TimeSpan.FromSeconds(2)).TotalMilliseconds; }
-    public bool TryGet(string path,string? declaredContentType,out ImageValidationResult result) { var key=ImageFileValidator.Identity(path,declaredContentType); lock(gate) { if(values.TryGetValue(key,out var item)&&item.Expires>Environment.TickCount64){result=item.Value;return true;} values.Remove(key); result=null!; return false; } }
-    public void Set(string path,string? declaredContentType,ImageValidationResult result) { if(!result.Valid)return; var key=ImageFileValidator.Identity(path,declaredContentType); lock(gate){long now=Environment.TickCount64;if(!values.ContainsKey(key)&&values.Count>=capacity){foreach(var expired in values.Where(x=>x.Value.Expires<=now).Select(x=>x.Key).ToArray())values.Remove(expired);if(values.Count>=capacity)values.Remove(values.MinBy(x=>x.Value.Expires).Key);}values[key]=(result,now+lifetimeMs);} }
+    public bool TryGet(string path,string? declaredContentType,out ImageValidationResult result,bool verifyDecode=false) { var key=ImageFileValidator.Identity(path,declaredContentType,verifyDecode); lock(gate) { if(values.TryGetValue(key,out var item)&&item.Expires>Environment.TickCount64){result=item.Value;return true;} values.Remove(key); result=null!; return false; } }
+    public void Set(string path,string? declaredContentType,ImageValidationResult result,bool verifyDecode=false) { if(!result.Valid)return; var key=ImageFileValidator.Identity(path,declaredContentType,verifyDecode); lock(gate){long now=Environment.TickCount64;if(!values.ContainsKey(key)&&values.Count>=capacity){foreach(var expired in values.Where(x=>x.Value.Expires<=now).Select(x=>x.Key).ToArray())values.Remove(expired);if(values.Count>=capacity)values.Remove(values.MinBy(x=>x.Value.Expires).Key);}values[key]=(result,now+lifetimeMs);} }
 }
 
 public sealed record ImageAssetDto(long Id, string Type, string? Url, string Ownership, bool Locked, bool Derived,
@@ -54,9 +55,9 @@ public static class ImageFileValidator
 
     public static async Task<ImageValidationResult> ValidateAsync(string path, string? declaredContentType = null,
         CancellationToken cancellationToken = default, ImageValidationMemo? memo = null, string? precomputedSha256 = null,
-        bool allowCdnImageMimeMismatch = false)
+        bool allowCdnImageMimeMismatch = false, bool verifyDecode = false)
     {
-        if (memo is not null && memo.TryGet(path, declaredContentType, out ImageValidationResult cached)) {
+        if (memo is not null && memo.TryGet(path, declaredContentType, out ImageValidationResult cached, verifyDecode)) {
             PerformanceDiagnosticsRuntime.Service?.Record("Image", "Validate", "IMAGE_VALIDATION_MEMO_HIT", 0, "Reused");
             return cached;
         }
@@ -115,6 +116,43 @@ public static class ImageFileValidator
             return Store(new(false, "Corrupt", normalizedDeclared, codec.Info.Width, codec.Info.Height, file.Length, null,
                 $"MIME 与文件头不一致：{normalizedDeclared} / {detected}"));
 
+        if (verifyDecode) {
+            long pixels = (long)codec.Info.Width * codec.Info.Height;
+            if (pixels > 64_000_000)
+                return Store(new(false, "Unsupported", normalizedDeclared, codec.Info.Width, codec.Info.Height, file.Length, null,
+                    "图片分辨率超过安全解码上限。"));
+            var decodeInfo = new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
+            if (pixels <= 25_000_000) {
+                using var bitmap = new SKBitmap(decodeInfo);
+                SKCodecResult decodeResult = codec.GetPixels(decodeInfo, bitmap.GetPixels());
+                if (decodeResult != SKCodecResult.Success)
+                    return Store(new(false, "Corrupt", normalizedDeclared, codec.Info.Width, codec.Info.Height, file.Length, null,
+                        $"图片像素解码不完整或已损坏：{decodeResult}"));
+            } else {
+                SKCodecResult scanlineStart = codec.StartScanlineDecode(decodeInfo);
+                if (scanlineStart == SKCodecResult.Unimplemented) {
+                    using var bitmap = new SKBitmap(decodeInfo);
+                    SKCodecResult decodeResult = codec.GetPixels(decodeInfo, bitmap.GetPixels());
+                    if (decodeResult != SKCodecResult.Success)
+                        return Store(new(false, "Corrupt", normalizedDeclared, codec.Info.Width, codec.Info.Height, file.Length, null,
+                            $"图片像素解码不完整或已损坏：{decodeResult}"));
+                } else if (scanlineStart != SKCodecResult.Success) {
+                    return Store(new(false, "Corrupt", normalizedDeclared, codec.Info.Width, codec.Info.Height, file.Length, null,
+                        $"图片像素解码不完整或已损坏：{scanlineStart}"));
+                } else {
+                    IntPtr row = Marshal.AllocHGlobal(decodeInfo.RowBytes);
+                    try {
+                        for (int y = 0; y < decodeInfo.Height; y++) {
+                            int decodedLines = codec.GetScanlines(row, 1, decodeInfo.RowBytes);
+                            if (decodedLines != 1)
+                                return Store(new(false, "Corrupt", normalizedDeclared, codec.Info.Width, codec.Info.Height, file.Length, null,
+                                    $"图片像素解码不完整或已损坏（第 {y + 1}/{decodeInfo.Height} 行失败）。"));
+                        }
+                    } finally { Marshal.FreeHGlobal(row); }
+                }
+            }
+        }
+
         string hash;
         if (!string.IsNullOrWhiteSpace(precomputedSha256)) {
             hash = precomputedSha256;
@@ -125,14 +163,15 @@ public static class ImageFileValidator
         }
         return Store(new(true, "Valid", detected, codec.Info.Width, codec.Info.Height, file.Length, hash, null));
 
-        ImageValidationResult Store(ImageValidationResult value) { memo?.Set(path, declaredContentType, value); return value; }
+        ImageValidationResult Store(ImageValidationResult value) { memo?.Set(path, declaredContentType, value, verifyDecode); return value; }
     }
 
-    internal static string Identity(string path, string? declaredContentType)
+    internal static string Identity(string path, string? declaredContentType, bool verifyDecode = false)
     {
         string full = Path.GetFullPath(path ?? string.Empty);
-        try { FileInfo file = new(full); return $"{full}|{file.Length}|{file.LastWriteTimeUtc.Ticks}|{declaredContentType}"; }
-        catch { return $"{full}|missing|{declaredContentType}"; }
+        string mode = verifyDecode ? "|decode" : string.Empty;
+        try { FileInfo file = new(full); return $"{full}|{file.Length}|{file.LastWriteTimeUtc.Ticks}|{declaredContentType}{mode}"; }
+        catch { return $"{full}|missing|{declaredContentType}{mode}"; }
     }
 
     internal static string DiagnosticPathKey(string path)
@@ -254,7 +293,7 @@ public sealed class ImageAssetService(string databasePath, string imageRoot, Cov
                       IsLocked DESC,IsPrimary DESC,
                       CASE WHEN ImageType='Screenshot' AND (IsLocked=1 OR Ownership='User') THEN -Id ELSE Id END
             """;
-        command.Parameters.AddWithValue("$movie", movieId);
+        command.Parameters.AddWithValueSafe("$movie", movieId);
         var items = new List<ImageAssetDto>();
         var assetFiles = new List<(string Type, string? FilePath, string? Provider)>();
         await using (SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken)) {
@@ -278,24 +317,39 @@ public sealed class ImageAssetService(string databasePath, string imageRoot, Cov
         }
         // Validate current files only after closing the reader: a NAS/bind
         // mount probe must not hold a SQLite read snapshot across file IO.
+        var evaluated = new List<(ImageAssetDto Item, bool IsUsable, bool IsLegacy)>(items.Count);
         var usableCurrentTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach ((string type, string? filePath, string? provider) in assetFiles)
-            if (filePath is not null
-                && !string.Equals(provider, "LegacyFile", StringComparison.OrdinalIgnoreCase)
-                && MediaStoragePathCompatibility.Exists(filePath, imageRoot))
-                usableCurrentTypes.Add(type);
-        var legacyTypes = items
-            .Where(item => string.Equals(item.Provider, "LegacyFile", StringComparison.OrdinalIgnoreCase))
-            .Select(item => item.Type)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return items.Where(item => {
-            bool legacy = string.Equals(item.Provider, "LegacyFile", StringComparison.OrdinalIgnoreCase);
-            if (legacy) return !usableCurrentTypes.Contains(item.Type);
-            // A broken current-provider row must not shadow a usable historical
-            // file in the display list. If there is no legacy fallback, keep it
-            // visible so the user can still inspect or replace it.
-            return usableCurrentTypes.Contains(item.Type) || !legacyTypes.Contains(item.Type);
-        }).ToArray();
+        var usableLegacyTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var legacyTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < items.Count; i++) {
+            ImageAssetDto item = items[i];
+            string? filePath = assetFiles[i].FilePath;
+            string? provider = assetFiles[i].Provider;
+            bool isLegacy = string.Equals(provider, "LegacyFile", StringComparison.OrdinalIgnoreCase);
+            bool fileExists = filePath is not null && MediaStoragePathCompatibility.Exists(filePath, imageRoot);
+            // A row whose file disappeared must never keep claiming "Valid" to the UI.
+            string effectiveStatus = !fileExists ? "Missing" : item.ValidationStatus;
+            bool isUsable = fileExists
+                && !effectiveStatus.Equals("Corrupt", StringComparison.OrdinalIgnoreCase)
+                && !effectiveStatus.Equals("Unsupported", StringComparison.OrdinalIgnoreCase)
+                && !effectiveStatus.Equals("Missing", StringComparison.OrdinalIgnoreCase);
+            ImageAssetDto dto = item with { ValidationStatus = effectiveStatus };
+            if (isLegacy) {
+                legacyTypes.Add(dto.Type);
+                if (isUsable) usableLegacyTypes.Add(dto.Type);
+            } else if (isUsable) {
+                usableCurrentTypes.Add(dto.Type);
+            }
+            evaluated.Add((dto, isUsable, isLegacy));
+        }
+        return evaluated.Where(entry => {
+            if (entry.IsLegacy) return !usableCurrentTypes.Contains(entry.Item.Type);
+            if (entry.IsUsable) return true;
+            // A broken/missing current-provider row must not shadow a usable
+            // current-provider row or a legacy fallback of the same type. Keep
+            // it visible with its honest status only when nothing better exists.
+            return !usableCurrentTypes.Contains(entry.Item.Type) && !legacyTypes.Contains(entry.Item.Type);
+        }).Select(entry => entry.Item).ToArray();
     }
 
     public async Task<ImageCenterStatusDto> ReadMovieStatusAsync(long movieId, string bridgeUrl,
@@ -312,7 +366,7 @@ public sealed class ImageAssetService(string databasePath, string imageRoot, Cov
                           IsLocked DESC,IsPrimary DESC,
                           CASE WHEN ImageType='Screenshot' AND (IsLocked=1 OR Ownership='User') THEN -Id ELSE Id END
                 """;
-            command.Parameters.AddWithValue("$movie", movieId);
+            command.Parameters.AddWithValueSafe("$movie", movieId);
             await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken)) {
                 long id = reader.GetInt64(0);
@@ -328,7 +382,7 @@ public sealed class ImageAssetService(string databasePath, string imageRoot, Cov
         long invalidCache = 0;
         await using (SqliteCommand cache = connection.CreateCommand()) {
             cache.CommandText = $"SELECT CachePath FROM ImageCacheEntries WHERE MovieId=$movie AND {ActiveCachePredicate}";
-            cache.Parameters.AddWithValue("$movie", movieId);
+            cache.Parameters.AddWithValueSafe("$movie", movieId);
             await using SqliteDataReader reader = await cache.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken)) {
                 string path = reader.GetString(0);
@@ -439,7 +493,7 @@ public sealed class ImageAssetService(string databasePath, string imageRoot, Cov
                   FROM Images i
                  WHERE i.Id=$id AND {DisplayImagePredicate}
                 """;
-            command.Parameters.AddWithValue("$id", imageId);
+            command.Parameters.AddWithValueSafe("$id", imageId);
             await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
             if (await reader.ReadAsync(cancellationToken)) {
                 path = reader.IsDBNull(0) ? null : reader.GetString(0);
@@ -498,7 +552,7 @@ public sealed class ImageAssetService(string databasePath, string imageRoot, Cov
                 string typePredicate = hasImageType ? "ImageType='ActorAvatar'" : "1=1";
                 string extraCols = hasValidation ? ", COALESCE(ValidationStatus,''), COALESCE(FileSize,0), COALESCE(ContentType,'')" : ", '', 0, ''";
                 command.CommandText = $"SELECT Id,FilePath{extraCols} FROM Images WHERE ActorId=$id AND {typePredicate} AND FilePath IS NOT NULL AND {ActiveActorImagePredicate} ORDER BY IsLocked DESC,IsPrimary DESC,Id LIMIT 1";
-                command.Parameters.AddWithValue("$id", actorId);
+                command.Parameters.AddWithValueSafe("$id", actorId);
                 await using SqliteDataReader reader = await command.ExecuteReaderAsync(token);
                 (long Id, string Path, string ValidationStatus, long FileSize, string ContentType)? result = await reader.ReadAsync(token)
                     ? (reader.GetInt64(0), reader.GetString(1), reader.GetString(2), reader.GetInt64(3), reader.GetString(4))
@@ -560,7 +614,7 @@ public sealed class ImageAssetService(string databasePath, string imageRoot, Cov
                    AND {ActiveActorImagePredicate}
                  ORDER BY ActorId, IsLocked DESC, IsPrimary DESC, Id
                 """;
-            command.Parameters.AddWithValue("$ids", System.Text.Json.JsonSerializer.Serialize(ids));
+            command.Parameters.AddWithValueSafe("$ids", System.Text.Json.JsonSerializer.Serialize(ids));
             await using SqliteDataReader reader = await command.ExecuteReaderAsync(token);
             while (await reader.ReadAsync(token)) list.Add((reader.GetInt64(0), reader.GetString(1)));
             return list;
@@ -578,9 +632,9 @@ public sealed class ImageAssetService(string databasePath, string imageRoot, Cov
         await using SqliteConnection connection = await OpenAsync(SqliteOpenMode.ReadWrite, cancellationToken);
         await using SqliteCommand command = connection.CreateCommand();
         command.CommandText = "UPDATE Images SET IsLocked=$locked,Ownership=CASE WHEN $locked=1 THEN 'User' ELSE Ownership END,UpdatedAt=$at WHERE Id=$id";
-        command.Parameters.AddWithValue("$locked", locked ? 1 : 0);
-        command.Parameters.AddWithValue("$at", Now());
-        command.Parameters.AddWithValue("$id", imageId);
+        command.Parameters.AddWithValueSafe("$locked", locked ? 1 : 0);
+        command.Parameters.AddWithValueSafe("$at", Now());
+        command.Parameters.AddWithValueSafe("$id", imageId);
         int changed = await command.ExecuteNonQueryAsync(cancellationToken);
         if (changed == 0) throw new KeyNotFoundException("图片不存在。");
         return new(true, locked ? "已锁定用户图片，自动同步和缓存重建不会覆盖。" : "已解除图片锁定。");
@@ -657,7 +711,7 @@ public sealed class ImageAssetService(string databasePath, string imageRoot, Cov
                 await using SqliteCommand del = connection.CreateCommand();
                 del.Transaction = tx;
                 del.CommandText = "DELETE FROM ImageCacheEntries WHERE Id IN (SELECT value FROM json_each($ids))";
-                del.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(idChunk));
+                del.Parameters.AddWithValueSafe("$ids", JsonSerializer.Serialize(idChunk));
                 await del.ExecuteNonQueryAsync(cancellationToken);
             }
             await tx.CommitAsync(cancellationToken);
@@ -720,8 +774,8 @@ public sealed class ImageAssetService(string databasePath, string imageRoot, Cov
             var rows = new List<(long Id, string Path)>();
             await using (SqliteCommand command = connection.CreateCommand()) {
                 command.CommandText = "SELECT Id,CachePath FROM ImageCacheEntries WHERE MovieId=$movie AND CacheKind=$kind";
-                command.Parameters.AddWithValue("$movie", movieId);
-                command.Parameters.AddWithValue("$kind", CardThumbnailCacheKind);
+                command.Parameters.AddWithValueSafe("$movie", movieId);
+                command.Parameters.AddWithValueSafe("$kind", CardThumbnailCacheKind);
                 await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
                 while (await reader.ReadAsync(cancellationToken)) rows.Add((reader.GetInt64(0), reader.GetString(1)));
             }
@@ -765,11 +819,11 @@ public sealed class ImageAssetService(string databasePath, string imageRoot, Cov
                 INSERT OR IGNORE INTO Images(MovieId,ActorId,ImageType,FilePath,Width,Height,FileSize,FileHash,IsPrimary,SourceProvider,Ownership,IsLocked,IsDerived,ContentType,ValidationStatus,ValidatedAt,CreatedAt,UpdatedAt)
                 VALUES(NULL,$actor,'ActorAvatar',$path,$width,$height,$size,$hash,$primary,'LegacyFile','Legacy',0,0,$content,'Valid',$at,$at,$at)
                 """;
-            insert.Parameters.AddWithValue("$actor", actorId); insert.Parameters.AddWithValue("$path", path);
-            insert.Parameters.AddWithValue("$width", validation.Width); insert.Parameters.AddWithValue("$height", validation.Height);
-            insert.Parameters.AddWithValue("$size", validation.FileSize); insert.Parameters.AddWithValue("$hash", validation.Sha256 ?? "");
-            insert.Parameters.AddWithValue("$primary", hasProtectedAvatar ? 0 : 1);
-            insert.Parameters.AddWithValue("$content", validation.ContentType ?? "application/octet-stream"); insert.Parameters.AddWithValue("$at", Now());
+            insert.Parameters.AddWithValueSafe("$actor", actorId); insert.Parameters.AddWithValueSafe("$path", path);
+            insert.Parameters.AddWithValueSafe("$width", validation.Width); insert.Parameters.AddWithValueSafe("$height", validation.Height);
+            insert.Parameters.AddWithValueSafe("$size", validation.FileSize); insert.Parameters.AddWithValueSafe("$hash", validation.Sha256 ?? "");
+            insert.Parameters.AddWithValueSafe("$primary", hasProtectedAvatar ? 0 : 1);
+            insert.Parameters.AddWithValueSafe("$content", validation.ContentType ?? "application/octet-stream"); insert.Parameters.AddWithValueSafe("$at", Now());
             imported += await insert.ExecuteNonQueryAsync(cancellationToken);
         }
         return imported;
@@ -800,9 +854,9 @@ public sealed class ImageAssetService(string databasePath, string imageRoot, Cov
             await using (SqliteConnection connection = await OpenAsync(SqliteOpenMode.ReadOnly, token)) {
                 await using SqliteCommand command = connection.CreateCommand();
                 command.CommandText = "SELECT Id,CachePath FROM ImageCacheEntries WHERE MovieId=$movie AND CacheKind=$kind AND SourceImagePath=$source ORDER BY Id DESC LIMIT 1";
-                command.Parameters.AddWithValue("$movie", movieId);
-                command.Parameters.AddWithValue("$kind", CardThumbnailCacheKind);
-                command.Parameters.AddWithValue("$source", resolved.Path);
+                command.Parameters.AddWithValueSafe("$movie", movieId);
+                command.Parameters.AddWithValueSafe("$kind", CardThumbnailCacheKind);
+                command.Parameters.AddWithValueSafe("$source", resolved.Path);
                 await using SqliteDataReader reader = await command.ExecuteReaderAsync(token);
                 if (!await reader.ReadAsync(token)) return null;
                 id = reader.GetInt64(0); path = reader.GetString(1);
@@ -851,12 +905,13 @@ public sealed class ImageAssetService(string databasePath, string imageRoot, Cov
                AND ($source<>'poster' OR ImageType IN ('Poster','GeneratedCard','Thumbnail','Preview','Screenshot'))
              ORDER BY
                CASE WHEN $source='thumbnail' THEN
-                  CASE WHEN ImageType='Screenshot' AND IsPrimary=1 THEN 0
+                  CASE WHEN ImageType='Screenshot' AND IsPrimary=1 AND (COALESCE(IsLocked,0)=1 OR COALESCE(Ownership,'')='User') THEN 0
                        WHEN ImageType='GeneratedCard' THEN 1
                        WHEN ImageType='Poster' THEN 2
                        WHEN ImageType='Thumbnail' THEN 3
                        WHEN ImageType='Fanart' THEN 4
-                       WHEN ImageType='Screenshot' THEN 5
+                       WHEN ImageType='Screenshot' AND IsPrimary=1 THEN 5
+                       WHEN ImageType='Screenshot' THEN 6
                        ELSE 9 END
                WHEN $source='fanart' THEN
                  CASE WHEN ImageType='Fanart' AND SourceProvider='ManualDisplay' THEN 0
@@ -882,7 +937,7 @@ public sealed class ImageAssetService(string databasePath, string imageRoot, Cov
                  END
                END, IsLocked DESC, IsPrimary DESC, Id DESC LIMIT 1
             """;
-        command.Parameters.AddWithValue("$movie", movieId); command.Parameters.AddWithValue("$variant", variant); command.Parameters.AddWithValue("$source", source);
+        command.Parameters.AddWithValueSafe("$movie", movieId); command.Parameters.AddWithValueSafe("$variant", variant); command.Parameters.AddWithValueSafe("$source", source);
         await using SqliteDataReader reader = await command.ExecuteReaderAsync(token);
         if (!await reader.ReadAsync(token)) return null;
         return (reader.GetInt64(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2),
@@ -1039,9 +1094,9 @@ public sealed class ImageAssetService(string databasePath, string imageRoot, Cov
             await using SqliteConnection connection = await OpenAsync(SqliteOpenMode.ReadWrite, workerToken);
             await using SqliteCommand command = connection.CreateCommand();
             command.CommandText = "DELETE FROM ImageCacheEntries WHERE Id=$id AND MovieId=$movie AND CachePath=$path";
-            command.Parameters.AddWithValue("$id", id);
-            command.Parameters.AddWithValue("$movie", movieId);
-            command.Parameters.AddWithValue("$path", path);
+            command.Parameters.AddWithValueSafe("$id", id);
+            command.Parameters.AddWithValueSafe("$movie", movieId);
+            command.Parameters.AddWithValueSafe("$path", path);
             await command.ExecuteNonQueryAsync(workerToken);
         });
         RecordThumbnailIssue(movieId, reason, "cache-reference-invalidated-rebuild-scheduled", "cache-validation");
@@ -1178,11 +1233,11 @@ public sealed class ImageAssetService(string databasePath, string imageRoot, Cov
                             VALUES($movie,NULL,$source,$path,$kind,$width,$height,$size,$hash,$at,$at)
                             ON CONFLICT(CachePath) DO UPDATE SET LastAccessedAt=excluded.LastAccessedAt
                             """;
-                        insert.Parameters.AddWithValue("$movie", item.MovieId); insert.Parameters.AddWithValue("$source", item.SourcePath);
-                        insert.Parameters.AddWithValue("$kind", CardThumbnailCacheKind); insert.Parameters.AddWithValue("$path", item.Target);
-                        insert.Parameters.AddWithValue("$width", item.Result.Width); insert.Parameters.AddWithValue("$height", item.Result.Height);
-                        insert.Parameters.AddWithValue("$size", item.Result.FileSize); insert.Parameters.AddWithValue("$hash", item.Result.Sha256 ?? "");
-                        insert.Parameters.AddWithValue("$at", Now()); await insert.ExecuteNonQueryAsync(token);
+                        insert.Parameters.AddWithValueSafe("$movie", item.MovieId); insert.Parameters.AddWithValueSafe("$source", item.SourcePath);
+                        insert.Parameters.AddWithValueSafe("$kind", CardThumbnailCacheKind); insert.Parameters.AddWithValueSafe("$path", item.Target);
+                        insert.Parameters.AddWithValueSafe("$width", item.Result.Width); insert.Parameters.AddWithValueSafe("$height", item.Result.Height);
+                        insert.Parameters.AddWithValueSafe("$size", item.Result.FileSize); insert.Parameters.AddWithValueSafe("$hash", item.Result.Sha256 ?? "");
+                        insert.Parameters.AddWithValueSafe("$at", Now()); await insert.ExecuteNonQueryAsync(token);
                     }
                     await transaction.CommitAsync(token);
                     lockDiagnostics?.Complete("commit");
@@ -1365,10 +1420,10 @@ public sealed class ImageAssetService(string databasePath, string imageRoot, Cov
                    ValidationStatus=$status,ValidatedAt=$at,LastAccessedAt=CASE WHEN $valid=1 THEN $at ELSE LastAccessedAt END,UpdatedAt=$at
              WHERE Id=$id
             """;
-        command.Parameters.AddWithValue("$width", result.Width); command.Parameters.AddWithValue("$height", result.Height);
-        command.Parameters.AddWithValue("$size", result.FileSize); command.Parameters.AddWithValue("$hash", (object?)result.Sha256 ?? DBNull.Value);
-        command.Parameters.AddWithValue("$content", (object?)result.ContentType ?? DBNull.Value); command.Parameters.AddWithValue("$status", result.Status);
-        command.Parameters.AddWithValue("$valid", result.Valid ? 1 : 0); command.Parameters.AddWithValue("$at", Now()); command.Parameters.AddWithValue("$id", id);
+        command.Parameters.AddWithValueSafe("$width", result.Width); command.Parameters.AddWithValueSafe("$height", result.Height);
+        command.Parameters.AddWithValueSafe("$size", result.FileSize); command.Parameters.AddWithValueSafe("$hash", (object?)result.Sha256 ?? DBNull.Value);
+        command.Parameters.AddWithValueSafe("$content", (object?)result.ContentType ?? DBNull.Value); command.Parameters.AddWithValueSafe("$status", result.Status);
+        command.Parameters.AddWithValueSafe("$valid", result.Valid ? 1 : 0); command.Parameters.AddWithValueSafe("$at", Now()); command.Parameters.AddWithValueSafe("$id", id);
         await command.ExecuteNonQueryAsync(token);
     }
 
@@ -1386,7 +1441,7 @@ public sealed class ImageAssetService(string databasePath, string imageRoot, Cov
             $"{file.FullName}:{file.Length}:{file.LastWriteTimeUtc.Ticks}"));
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("lmm-image-cache|" + dbState + "||" + extraState))).ToLowerInvariant();
     }
-    private static async Task DeleteCacheRowAsync(SqliteConnection connection, long id, CancellationToken token) { await using SqliteCommand command=connection.CreateCommand();command.CommandText="DELETE FROM ImageCacheEntries WHERE Id=$id";command.Parameters.AddWithValue("$id",id);await command.ExecuteNonQueryAsync(token); }
+    private static async Task DeleteCacheRowAsync(SqliteConnection connection, long id, CancellationToken token) { await using SqliteCommand command=connection.CreateCommand();command.CommandText="DELETE FROM ImageCacheEntries WHERE Id=$id";command.Parameters.AddWithValueSafe("$id",id);await command.ExecuteNonQueryAsync(token); }
     private async Task<SqliteConnection> OpenAsync(SqliteOpenMode mode, CancellationToken token)
     {
         using IDisposable diagnostics = PerformanceDiagnosticsRuntime.Service?.Enabled == true
@@ -1503,8 +1558,8 @@ public sealed class ImageAssetService(string databasePath, string imageRoot, Cov
     {
         await using SqliteCommand command = connection.CreateCommand();
         command.CommandText = "SELECT 1 FROM pragma_table_info($table) WHERE name=$column LIMIT 1";
-        command.Parameters.AddWithValue("$table", table);
-        command.Parameters.AddWithValue("$column", column);
+        command.Parameters.AddWithValueSafe("$table", table);
+        command.Parameters.AddWithValueSafe("$column", column);
         return await command.ExecuteScalarAsync(token) is not null;
     }
 }

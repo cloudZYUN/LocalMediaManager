@@ -417,7 +417,7 @@ public sealed class LocalSidecarImportService(
         await using SqliteConnection connection = await OpenAsync(SqliteOpenMode.ReadOnly, cancellationToken);
         await using SqliteCommand command = connection.CreateCommand();
         command.CommandText = "SELECT Status,Stage,Progress,TotalItems,CompletedItems,ResultJson,ResultSummary,ErrorMessage,CreatedAt,CompletedAt FROM Tasks WHERE Id=$id AND TaskType='SidecarImport'";
-        command.Parameters.AddWithValue("$id", taskId);
+        command.Parameters.AddWithValueSafe("$id", taskId);
         await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken))
             throw new KeyNotFoundException("未找到该目录资料导入任务。");
@@ -470,6 +470,7 @@ public sealed class LocalSidecarImportService(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var errorBackoff = new WorkerErrorBackoff("Sidecar import worker");
         try { await SqliteBusyRetry.ExecuteAsync(RecoverInterruptedAsync, stoppingToken); }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
         catch (Exception error) { Console.Error.WriteLine($"Sidecar import recovery skipped: {error.Message}"); }
@@ -479,6 +480,7 @@ public sealed class LocalSidecarImportService(
                 await SqlitePriority.WaitForBackgroundTurnAsync(stoppingToken);
                 long wakeVersion = TaskQueueWakeup.Capture(TaskQueueWakeup.SidecarImport);
                 long? taskId = await SqliteBusyRetry.ExecuteAsync(ClaimNextAsync, stoppingToken);
+                errorBackoff.Reset();
                 if (taskId is null) {
                     await TaskQueueWakeup.WaitAsync(TaskQueueWakeup.SidecarImport, wakeVersion, TimeSpan.FromSeconds(3), stoppingToken);
                     continue;
@@ -493,8 +495,7 @@ public sealed class LocalSidecarImportService(
                 }
             } catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception error) {
-                Console.Error.WriteLine($"Sidecar import worker error: {error.Message}");
-                await Task.Delay(750, stoppingToken);
+                await errorBackoff.DelayAfterFailureAsync(error, stoppingToken);
             }
         }
     }
@@ -807,7 +808,7 @@ public sealed class LocalSidecarImportService(
         await using SqliteConnection connection = await OpenAsync(SqliteOpenMode.ReadWrite, token);
         await using (SqliteCommand check = connection.CreateCommand()) {
             check.CommandText = "SELECT COALESCE(NfoPath,'') FROM Movies WHERE Id=$movie";
-            check.Parameters.AddWithValue("$movie", movieId);
+            check.Parameters.AddWithValueSafe("$movie", movieId);
             string currentNfo = (await check.ExecuteScalarAsync(token))?.ToString() ?? string.Empty;
             if (!string.IsNullOrWhiteSpace(currentNfo))
                 existingInsideStorage = await pathResolver.IsInsideMediaStorageAsync(currentNfo, token);
@@ -1070,8 +1071,8 @@ public sealed class LocalSidecarImportService(
              WHERE l.IsEnabled=1 AND ((l.LibraryType IN ('Standard','General'){folderClause}) OR ({readOnlyClause})){availClause}{libraryClause}{movieIdsClause}
              ORDER BY m.Id
             """;
-        if (options.LibraryId.HasValue) command.Parameters.AddWithValue("$libraryId", options.LibraryId.Value);
-        if (options.MovieIds is { Count: > 0 }) command.Parameters.AddWithValue("$movieIds", JsonSerializer.Serialize(options.MovieIds));
+        if (options.LibraryId.HasValue) command.Parameters.AddWithValueSafe("$libraryId", options.LibraryId.Value);
+        if (options.MovieIds is { Count: > 0 }) command.Parameters.AddWithValueSafe("$movieIds", JsonSerializer.Serialize(options.MovieIds));
 
         var list = new List<MovieScanRow>();
         await using SqliteDataReader reader = await command.ExecuteReaderAsync(token);
@@ -1250,7 +1251,7 @@ public sealed class LocalSidecarImportService(
         await using SqliteCommand command = connection.CreateCommand();
         command.Transaction = (SqliteTransaction?)tx;
         command.CommandText = sql;
-        foreach ((string name, object? value) in parameters) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        foreach ((string name, object? value) in parameters) command.Parameters.AddWithValueSafe(name, value ?? DBNull.Value);
         await command.ExecuteNonQueryAsync(token);
     }
 
@@ -1259,7 +1260,7 @@ public sealed class LocalSidecarImportService(
         await using SqliteCommand command = connection.CreateCommand();
         command.Transaction = (SqliteTransaction?)tx;
         command.CommandText = sql;
-        foreach ((string name, object? value) in parameters) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        foreach ((string name, object? value) in parameters) command.Parameters.AddWithValueSafe(name, value ?? DBNull.Value);
         return Convert.ToInt64(await command.ExecuteScalarAsync(token) ?? 0L, CultureInfo.InvariantCulture);
     }
 
@@ -1268,7 +1269,7 @@ public sealed class LocalSidecarImportService(
         await using SqliteCommand command = connection.CreateCommand();
         command.Transaction = (SqliteTransaction?)tx;
         command.CommandText = sql;
-        foreach ((string name, object? value) in parameters) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        foreach ((string name, object? value) in parameters) command.Parameters.AddWithValueSafe(name, value ?? DBNull.Value);
         return Convert.ToInt64(await command.ExecuteScalarAsync(token) ?? 0L, CultureInfo.InvariantCulture);
     }
 
@@ -1277,7 +1278,7 @@ public sealed class LocalSidecarImportService(
         await using SqliteCommand command = connection.CreateCommand();
         command.Transaction = (SqliteTransaction?)tx;
         command.CommandText = sql;
-        foreach ((string name, object? value) in parameters) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        foreach ((string name, object? value) in parameters) command.Parameters.AddWithValueSafe(name, value ?? DBNull.Value);
         return (await command.ExecuteScalarAsync(token))?.ToString();
     }
 

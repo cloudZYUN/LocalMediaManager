@@ -26,6 +26,7 @@ export interface PlayMovieMeta {
   queue?: WebPlaybackQueueItem[]
   queueIndex?: number
   forceWebPlayer?: boolean
+  sourceType?: string
 }
 
 export const LMM_ACTIVE_PLAYBACK_EVENT = 'lmm:active-playback-changed'
@@ -117,6 +118,7 @@ export interface WebPlaybackLaunchDetail {
   queue?: WebPlaybackQueueItem[]
   queueIndex?: number
   filters?: AdvancedSearchFilters
+  sourceType?: string
 }
 
 async function dispatchBuiltInPlayback(
@@ -168,8 +170,13 @@ async function dispatchBuiltInPlayback(
       queue: movieMeta?.queue,
       queueIndex: movieMeta?.queueIndex,
       filters,
+      sourceType: movieMeta?.sourceType,
     },
   }))
+}
+
+function isPreAuthorizedRemoteUrl(url: string): boolean {
+  return /^\/api\/media\/\d+\/stream\?ticket=/.test(url)
 }
 
 export async function resolveWebPlaybackStream(movieId: number, mediaFileId?: number): Promise<{
@@ -190,22 +197,28 @@ export async function resolveWebPlaybackStream(movieId: number, mediaFileId?: nu
   const resolved = resolvePlaybackSource(source, 'Web')
   if (resolved.type === 'Unavailable') throw new Error(resolved.message)
   if (resolved.type !== 'RemoteStream') throw new Error('服务端没有返回远程播放流。')
-  let ticket: Awaited<ReturnType<typeof bridge.streamTicket>>
-  try { ticket = mediaFileId ? await bridge.streamTicketFile(movieId, mediaFileId) : await bridge.streamTicket(movieId) } catch (error) {
-    if (isConnectivityError(error)) throw new Error('Server 不可达，无法取得播放授权。')
-    throw error
+  let ticket: Awaited<ReturnType<typeof bridge.streamTicket>> | undefined
+  const preAuthorizedUrl = resolved.type === 'RemoteStream' && isPreAuthorizedRemoteUrl(resolved.url) ? resolved.url : ''
+  const preAuthorized = preAuthorizedUrl !== ''
+  if (!preAuthorized) {
+    try { ticket = mediaFileId ? await bridge.streamTicketFile(movieId, mediaFileId) : await bridge.streamTicket(movieId) } catch (error) {
+      if (isConnectivityError(error)) throw new Error('Server 不可达，无法取得播放授权。')
+      throw error
+    }
   }
-  const url = resolvePlaybackUrl(ticket.url)
+  const url = resolvePlaybackUrl(preAuthorizedUrl || ticket!.url)
   if (!url) throw new Error('Server 没有返回合法的远程播放地址。')
+  if (!(ticket?.durationSeconds && ticket.durationSeconds > 0))
+    void bridge.probeMedia(movieId).catch(() => undefined)
   return {
     url,
     mediaFileId: resolved.mediaFileId || mediaFileId || 0,
     fnosHostPath: resolved.fnosHostPath,
-    playbackMode: ticket.playbackMode,
-    hlsUrl: ticket.hlsUrl ? resolvePlaybackUrl(ticket.hlsUrl) || undefined : undefined,
-    transcodeHlsUrl: ticket.transcodeHlsUrl ? resolvePlaybackUrl(ticket.transcodeHlsUrl) || undefined : undefined,
-    durationSeconds: ticket.durationSeconds,
-    repairReason: ticket.repairReason,
+    playbackMode: ticket?.playbackMode,
+    hlsUrl: ticket?.hlsUrl ? resolvePlaybackUrl(ticket.hlsUrl) || undefined : undefined,
+    transcodeHlsUrl: ticket?.transcodeHlsUrl ? resolvePlaybackUrl(ticket.transcodeHlsUrl) || undefined : undefined,
+    durationSeconds: ticket?.durationSeconds,
+    repairReason: ticket?.repairReason,
   }
 }
 
@@ -234,12 +247,16 @@ export async function playMovie(movieId: number, _filters: AdvancedSearchFilters
         return
       }
     }
-    let ticket: Awaited<ReturnType<typeof bridge.streamTicket>>
-    try { ticket = mediaFileId ? await bridge.streamTicketFile(movieId, mediaFileId) : await bridge.streamTicket(movieId) } catch (error) {
-      if (isConnectivityError(error)) throw new Error('Server 不可达，无法取得播放授权。')
-      throw error
+    let ticket: Awaited<ReturnType<typeof bridge.streamTicket>> | undefined
+    const preAuthorizedUrl = resolved.type === 'RemoteStream' && isPreAuthorizedRemoteUrl(resolved.url) ? resolved.url : ''
+  const preAuthorized = preAuthorizedUrl !== ''
+    if (!preAuthorized) {
+      try { ticket = mediaFileId ? await bridge.streamTicketFile(movieId, mediaFileId) : await bridge.streamTicket(movieId) } catch (error) {
+        if (isConnectivityError(error)) throw new Error('Server 不可达，无法取得播放授权。')
+        throw error
+      }
     }
-    const url = resolvePlaybackUrl(ticket.url)
+    const url = resolvePlaybackUrl(preAuthorizedUrl || ticket!.url)
     if (!url) throw new Error('Server 没有返回合法的远程播放地址。')
     if (!movieMeta?.forceWebPlayer && !isMobileWebViewport()) {
       const webPlayer = loadWebDesktopPlayerConfig()
@@ -259,14 +276,15 @@ export async function playMovie(movieId: number, _filters: AdvancedSearchFilters
     await dispatchBuiltInPlayback(movieId, resolvedMediaFileId, url, _filters, {
       ...movieMeta,
       isMultiFile: movieMeta?.isMultiFile ?? Boolean(mediaFileId),
+      sourceType: movieMeta?.sourceType ?? (preAuthorized ? 'RemoteCloud' : undefined),
     }, {
       fnosHostPath,
       extension: resolved.extension,
-      playbackMode: ticket.playbackMode,
-      hlsUrl: ticket.hlsUrl ? resolvePlaybackUrl(ticket.hlsUrl) || undefined : undefined,
-      transcodeHlsUrl: ticket.transcodeHlsUrl ? resolvePlaybackUrl(ticket.transcodeHlsUrl) || undefined : undefined,
-      durationSeconds: ticket.durationSeconds,
-      repairReason: ticket.repairReason,
+      playbackMode: ticket?.playbackMode,
+      hlsUrl: ticket?.hlsUrl ? resolvePlaybackUrl(ticket.hlsUrl) || undefined : undefined,
+      transcodeHlsUrl: ticket?.transcodeHlsUrl ? resolvePlaybackUrl(ticket.transcodeHlsUrl) || undefined : undefined,
+      durationSeconds: ticket?.durationSeconds,
+      repairReason: ticket?.repairReason,
     })
     return
   }
@@ -275,25 +293,30 @@ export async function playMovie(movieId: number, _filters: AdvancedSearchFilters
   const customPlayerPath = playback.useSystemDefault ? '' : playback.playerPath.trim()
   const useCustomExternalPlayer = !movieMeta?.forceWebPlayer && customPlayerPath.length > 0
   if (!useCustomExternalPlayer) {
-    let ticket: Awaited<ReturnType<typeof bridge.streamTicket>>
-    try { ticket = mediaFileId ? await bridge.streamTicketFile(movieId, mediaFileId) : await bridge.streamTicket(movieId) } catch (error) {
-      if (isConnectivityError(error)) throw new Error('Server 不可达，无法取得播放授权。')
-      throw error
+    let ticket: Awaited<ReturnType<typeof bridge.streamTicket>> | undefined
+    const preAuthorizedUrl = resolved.type === 'RemoteStream' && isPreAuthorizedRemoteUrl(resolved.url) ? resolved.url : ''
+  const preAuthorized = preAuthorizedUrl !== ''
+    if (!preAuthorized) {
+      try { ticket = mediaFileId ? await bridge.streamTicketFile(movieId, mediaFileId) : await bridge.streamTicket(movieId) } catch (error) {
+        if (isConnectivityError(error)) throw new Error('Server 不可达，无法取得播放授权。')
+        throw error
+      }
     }
-    const url = resolvePlaybackUrl(ticket.url)
+    const url = resolvePlaybackUrl(preAuthorizedUrl || ticket!.url)
     if (!url) throw new Error('Server 没有返回合法的播放流地址。')
     await dispatchBuiltInPlayback(movieId, resolvedMediaFileId, url, _filters, {
       ...movieMeta,
       isMultiFile: movieMeta?.isMultiFile ?? Boolean(mediaFileId),
+      sourceType: movieMeta?.sourceType ?? (preAuthorized ? 'RemoteCloud' : undefined),
     }, {
       fnosHostPath: resolved.type === 'RemoteStream' ? resolved.fnosHostPath : undefined,
       localFilePath: resolved.type === 'LocalFile' ? resolved.path : undefined,
       extension: resolved.extension,
-      playbackMode: ticket.playbackMode,
-      hlsUrl: ticket.hlsUrl ? resolvePlaybackUrl(ticket.hlsUrl) || undefined : undefined,
-      transcodeHlsUrl: ticket.transcodeHlsUrl ? resolvePlaybackUrl(ticket.transcodeHlsUrl) || undefined : undefined,
-      durationSeconds: ticket.durationSeconds,
-      repairReason: ticket.repairReason,
+      playbackMode: ticket?.playbackMode,
+      hlsUrl: ticket?.hlsUrl ? resolvePlaybackUrl(ticket.hlsUrl) || undefined : undefined,
+      transcodeHlsUrl: ticket?.transcodeHlsUrl ? resolvePlaybackUrl(ticket.transcodeHlsUrl) || undefined : undefined,
+      durationSeconds: ticket?.durationSeconds,
+      repairReason: ticket?.repairReason,
     })
     return
   }
@@ -310,19 +333,33 @@ export async function playMovie(movieId: number, _filters: AdvancedSearchFilters
     }).catch(() => undefined)
     return
   }
-  let ticket: Awaited<ReturnType<typeof bridge.streamTicket>>
-  try { ticket = mediaFileId ? await bridge.streamTicketFile(movieId, mediaFileId) : await bridge.streamTicket(movieId) } catch (error) {
-    if (isConnectivityError(error)) throw new Error('Server 不可达，无法取得播放授权。')
-    throw error
+  let ticket: Awaited<ReturnType<typeof bridge.streamTicket>> | undefined
+  const preAuthorizedUrl = resolved.type === 'RemoteStream' && isPreAuthorizedRemoteUrl(resolved.url) ? resolved.url : ''
+  const preAuthorized = preAuthorizedUrl !== ''
+  if (!preAuthorized) {
+    try { ticket = mediaFileId ? await bridge.streamTicketFile(movieId, mediaFileId) : await bridge.streamTicket(movieId) } catch (error) {
+      if (isConnectivityError(error)) throw new Error('Server 不可达，无法取得播放授权。')
+      throw error
+    }
   }
-  const url = resolvePlaybackUrl(ticket.url)
+  const url = resolvePlaybackUrl(preAuthorizedUrl || ticket!.url)
   if (!url) throw new Error('Server 没有返回合法的远程播放地址。')
   const extension = resolved.extension || '.mp4'
   await bridge.openMedia(customPlayerPath, url, extension, true)
   setActivePlayback({ movieId, mediaFileId: resolvedMediaFileId, mode: 'external' })
-  void recordRemotePlaybackAfterStream(movieId, mediaFileId ?? 0, resolved.mediaFileId ?? 0, ticket).catch(() => {
-    console.warn('远程播放器已读取视频，但播放记录写入失败。')
-  })
+  if (ticket) {
+    void recordRemotePlaybackAfterStream(movieId, mediaFileId ?? 0, resolved.mediaFileId ?? 0, ticket).catch(() => {
+      console.warn('远程播放器已读取视频，但播放记录写入失败。')
+    })
+  } else {
+    const playedAt = new Date().toISOString()
+    void bridge.recordPlayback(movieId, {
+      mediaFileId: resolvedMediaFileId,
+      startedAt: playedAt,
+      endedAt: playedAt,
+      playerName: 'windows-configured-player',
+    }).catch(() => undefined)
+  }
 }
 
 /** Play one explicitly selected file while retaining movie-level compatibility. */

@@ -106,6 +106,7 @@ export interface AmaneCookieTestResult {
 export interface AmaneSettings {
   enabled: boolean; baseUrl: string; apiToken: string; timeoutSeconds: number
   downloadImages: boolean; fillMissingOnly: boolean; actorProfilePriority: number
+  maxConcurrent?: number
   siteCookies?: AmaneSiteCookies
   siteCookiesUpdateRequested?: boolean
 }
@@ -123,10 +124,11 @@ export interface ProviderNetworkSettings {
   proxyUrl: string
   username: string
   password: string
+  directBypassDomains?: string
 }
 
-export interface ProviderConnectionResult { success: boolean; provider: string; message: string; elapsedMilliseconds: number }
-export interface ProviderDiagnosticResult { provider: string; reachable: boolean; scope: string; recommendation: string; message: string; testedAt: string; elapsedMilliseconds: number; status: 'Available' | 'Partial' | 'Unavailable' | 'AuthenticationRequired' | 'RateLimited' | 'PathMappingMissing' | 'ConfigurationError'; lastSuccessfulAt?: string }
+export interface ProviderConnectionResult { success: boolean; provider: string; message: string; elapsedMilliseconds: number; diagnosticCode?: string }
+export interface ProviderDiagnosticResult { provider: string; reachable: boolean; scope: string; recommendation: string; message: string; testedAt: string; elapsedMilliseconds: number; status: 'Available' | 'Partial' | 'Unavailable' | 'AuthenticationRequired' | 'RateLimited' | 'PathMappingMissing' | 'ConfigurationError'; lastSuccessfulAt?: string; diagnosticCode?: string }
 export interface NfoSettings { exportPolicy: 'SkipExisting' | 'SeparateFile'; outputDirectory: string; fillEmptyOnly: boolean; includeImages: boolean }
 export interface PlaybackSettings {
   playerPath: string; useSystemDefault: boolean
@@ -149,6 +151,8 @@ export interface MovieWallDisplaySettings {
   detailImageSource: 'poster' | 'thumbnail' | 'fanart'
   defaultViewMode: 'grid' | 'list'
   coverCropMode: 'AutoFace' | 'Left' | 'Center' | 'Right'
+  browseMode?: 'pagination' | 'waterfall'
+  cardScale?: number
 }
 export interface ScanSettings { minFileSizeMb: number }
 export interface SearchSettings { defaultSort: string; defaultFilter: 'all' }
@@ -349,6 +353,7 @@ export interface ServiceDiagnosticCard {
   elapsedMilliseconds: number
   testedAt: string
   lastSuccessfulAt?: string
+  diagnosticCode?: string
 }
 
 export interface DiagnosticsOverview {
@@ -391,10 +396,22 @@ export type AutomationCleanupItem = { key: string; name: string; content: string
 export type AutomationScheduleUpdate = { isEnabled: boolean; scheduleKind: 'interval' | 'daily' | 'weekly' | 'manual'; intervalMinutes?: number | null; runAt?: string | null; daysOfWeekMask: number }
 export type CustomAutomationPlanRequest = { planKey: string; name: string; description?: string | null; check: string; scheduleKind: 'interval' | 'daily' | 'weekly' | 'manual'; intervalMinutes?: number | null; runAt?: string | null; daysOfWeekMask: number; enabled: boolean }
 
+export type LocalDockerEnvironmentState = 'ready' | 'not_installed' | 'daemon_stopped' | 'permission_or_wsl_error' | 'compose_missing'
+export interface SwitchedScraperPort { service: 'amane' | 'metatube' | 'javinizer' | string; oldPort: number; newPort: number; reason: string }
+export interface ScraperPortCheck { port: number; status: 'free' | 'occupied' | 'reserved' | 'duplicate' | 'lmm_reserved' | 'invalid'; message: string }
+export interface ScraperPortCheckResult { amane: ScraperPortCheck; metaTube: ScraperPortCheck; javinizer: ScraperPortCheck; allValid: boolean }
+export interface LocalDockerScraperLogs { service: string; lines: string[]; message: string }
+
 export interface LocalDockerScrapersStatus {
   dockerInstalled: boolean
   dockerRunning: boolean
   dockerVersion: string
+  dockerDesktopInstalled: boolean
+  dockerComposeAvailable: boolean
+  dockerComposeVersion: string
+  environmentState: LocalDockerEnvironmentState
+  environmentReason: string
+  environmentHint: string
   stackDir: string
   composeExists: boolean
   amanePort: number
@@ -409,8 +426,55 @@ export interface LocalDockerScrapersStatus {
   metaTubeRunning: boolean
   metaTubeStatus: string
   metaTubeUrl: string
+  javinizerPort: number
+  javinizerExists: boolean
+  javinizerRunning: boolean
+  javinizerStatus: string
+  javinizerUrl: string
+  javinizerTokenReady: boolean
+  javinizerToken: string
+  javinizerError: string
+  amaneImageExists?: boolean
+  metaTubeImageExists?: boolean
+  javinizerImageExists?: boolean
+  missingImages?: string[]
   configuredProxy: string
+  switchedPorts: SwitchedScraperPort[]
   message: string
+}
+
+export interface RuntimeLogStatus {
+  mode: 'normal' | 'verbose' | string
+  verboseExpiresAt?: string | null
+  normalBytes: number
+  verboseBytes: number
+  totalBytes: number
+  recentErrorCount: number
+  logDirectory: string
+  recentErrors: string[]
+}
+
+export interface RuntimeLogCleanupResult {
+  deletedFiles: number
+  deletedDiagnosticSessions: number
+  freedBytes: number
+  logDirectory: string
+}
+
+export interface FrontendErrorEntry {
+  timestamp: string
+  type: 'window_error' | 'unhandled_rejection' | 'react_error' | 'api_error' | string
+  message: string
+  route?: string
+  viewport?: string
+  url?: string
+  status?: number
+}
+
+export interface DesktopLogSnapshot {
+  desktopLog: string
+  dockerScrapersReport: string
+  runtimeMode: string
 }
 
 export type FnosScraperDeployAction = 'deploy' | 'start' | 'stop' | 'restart' | 'pull' | 'remove' | 'status'
@@ -421,6 +485,17 @@ export interface FnosScraperDeployCommand {
   metaTubePort?: number
   proxyUrl?: string
   javinizerPort?: number
+}
+
+export interface FnosScraperFailure {
+  state: string
+  stage: string
+  message: string
+  error: string
+  action: string
+  requestId: string
+  updatedAt: number
+  serviceDiagnostics?: Record<string, string>
 }
 
 export interface FnosScraperDeployStatus {
@@ -442,7 +517,6 @@ export interface FnosScraperDeployStatus {
   amaneRunning: boolean
   amaneStatus: string
   amaneTokenReady: boolean
-  amaneToken: string
   metaTubeUrl: string
   metaTubeExists: boolean
   metaTubeRunning: boolean
@@ -464,7 +538,29 @@ export interface FnosScraperDeployStatus {
   missingServices?: string[]
   javinizerInitialized?: boolean
   javinizerTokenReady?: boolean
-  javinizerToken?: string
+  javinizerError?: string
+  amaneDiagnostic?: string
+  metaTubeDiagnostic?: string
+  javinizerDiagnostic?: string
+  lastFailure?: FnosScraperFailure
+}
+
+export interface FnosScraperSettingsSyncResult {
+  success: boolean
+  message: string
+  amaneUrl: string
+  metaTubeUrl: string
+  javinizerUrl: string
+  amaneTokenReady: boolean
+  javinizerTokenReady: boolean
+}
+
+export interface FnosScraperLogs {
+  service: string
+  container: string
+  lines: string[]
+  message: string
+  updatedAt: number
 }
 
 export interface AmaneWebSessionResult {
@@ -489,6 +585,7 @@ export interface ScraperVersionsOverview {
   checkedAt: string
   amane: ScraperServiceVersion
   metaTube: ScraperServiceVersion
+  javinizer?: ScraperServiceVersion
 }
 
 export interface AiProviderStatus {
@@ -769,6 +866,7 @@ export interface StorageLayoutMigrationItemPreview {
   hasConflict: boolean
   conflict?: string | null
   sampleMoves: string[]
+  autoMergedAssets?: number
 }
 
 export interface StorageLayoutMigrationPreview {
@@ -788,6 +886,7 @@ export interface StorageLayoutMigrationPreview {
   items: StorageLayoutMigrationItemPreview[]
   warnings: string[]
   confirmationToken: string
+  autoMergedAssets?: number
 }
 
 export interface StorageLayoutMigrationLaunchResult {

@@ -1,7 +1,8 @@
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded'
+import LockRoundedIcon from '@mui/icons-material/LockRounded'
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded'
 import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded'
-import { Alert, Badge, BottomNavigation, BottomNavigationAction, Box, Button, Chip, Divider, Drawer, IconButton, InputAdornment, List, ListItemButton, ListItemIcon, ListItemText, Menu, MenuItem, OutlinedInput, Paper, Typography, useMediaQuery } from '@mui/material'
+import { Alert, Badge, BottomNavigation, BottomNavigationAction, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider, Drawer, IconButton, InputAdornment, List, ListItemButton, ListItemIcon, ListItemText, Menu, MenuItem, OutlinedInput, Paper, Stack, Typography, useMediaQuery } from '@mui/material'
 import { alpha } from '@mui/material/styles'
 import { FormEvent, ReactNode, useEffect, useRef, useState } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router'
@@ -15,7 +16,7 @@ import { clearActivePlayback, playMovie, resolvePlaybackUrl, type WebPlaybackLau
 import { launchExternalWebPlayer, type ExternalWebPlayerKind } from '@/services/externalPlayerLinks'
 import { attachMediaSource } from '@/services/hlsPlayer'
 import { tryOpenInFnosNativePlayer } from '@/services/fnosHostPlayback'
-import { getCachedUpdateCheckResult, LMM_UPDATE_CHECK_EVENT, runStartupUpdateCheckOnce } from '@/services/updateCheck'
+import { DEFAULT_RELEASES_URL, dismissUpdateDialogForVersion, getCachedUpdateCheckResult, LMM_UPDATE_CHECK_EVENT, openExternalUrl, runStartupUpdateCheckOnce, shouldShowUpdateDialog, snoozeUpdateDialogForSession } from '@/services/updateCheck'
 import type { BridgeHealth, VideoSubtitleTrack } from '@/types/media'
 import type { PlaybackSettings, UpdateCheckResult } from '@/types/settings'
 import { clientCapabilities } from '@/services/clientPlatform'
@@ -25,6 +26,7 @@ import { copyTextToClipboard } from '@/utils/clipboard'
 import { ensureVisiblePathMappings } from '@/services/visiblePath'
 import { warmupFnosHostBridge } from '@/services/pathPicker'
 import { GlobalToastHost } from '@/services/toast'
+import { accessLock, ACCESS_LOCK_CHANGED_EVENT } from '@/services/accessLock'
 
 const defaultPlaybackSettings: PlaybackSettings = { playerPath: '', useSystemDefault: true, rememberPosition: true, rememberSize: true, defaultMode: 'floating', seekForwardSeconds: 30, seekBackwardSeconds: 5, rememberProgress: true, playbackRate: 1, autoPlayNext: false, rememberVolume: true, defaultMuted: false, volume: 1, windowX: 0, windowY: 0, windowWidth: 960, windowHeight: 540 }
 function clampPlayerRect(rect: PlayerWindowRect) { const minWidth=Math.min(360,Math.max(240,window.innerWidth-16));const minHeight=Math.min(240,Math.max(180,window.innerHeight-16));const width=Math.min(Math.max(rect.width,minWidth),Math.max(minWidth,window.innerWidth-16));const height=Math.min(Math.max(rect.height,minHeight),Math.max(minHeight,window.innerHeight-16));return {x:Math.min(Math.max(8,rect.x),Math.max(8,window.innerWidth-width-8)),y:Math.min(Math.max(8,rect.y),Math.max(8,window.innerHeight-height-8)),width,height} }
@@ -38,6 +40,7 @@ export default function AppShell(){
   const navigate=useNavigate();const{pathname,search:locationSearch}=useLocation();const routeKey=pathname+locationSearch;const[search,setSearch]=useState('');const[bridgeOnline,setBridgeOnline]=useState<boolean>();const[health,setHealth]=useState<BridgeHealth>()
   const [activeTaskCount, setActiveTaskCount] = useState(0)
   const [updateNotice, setUpdateNotice] = useState<UpdateCheckResult | undefined>(() => getCachedUpdateCheckResult())
+  const [updateDialogOpen, setUpdateDialogOpen] = useState(false)
   const [webPlayback, setWebPlayback] = useState<WebPlaybackLaunchDetail>()
   const [mobileExternalMenuAnchor, setMobileExternalMenuAnchor] = useState<HTMLElement | null>(null)
   const [mobileCompatMode, setMobileCompatMode] = useState(false)
@@ -63,7 +66,7 @@ export default function AppShell(){
   const lastPositionSave = useRef(0)
   const startupUpdateTimerRef = useRef<number | undefined>(undefined)
   const mobileFullscreenAttemptedRef = useRef(false)
-  const searchRef=useRef<HTMLInputElement|null>(null);const shortcutsEnabled=useRef(true);const minimizedAtStartup=useRef(false);const closeBehavior=useRef<'exit'|'minimizeToTray'>('exit');const pathRef=useRef(pathname)
+  const searchRef=useRef<HTMLInputElement|null>(null);const shortcutsEnabled=useRef(true);const minimizedAtStartup=useRef(false);const closeBehavior=useRef<'exit'|'minimizeToTray'>('exit');const pathRef=useRef(pathname);const quittingRef=useRef(false)
   useEffect(()=>{
     let active=true
     let consecutiveFailures=0
@@ -176,7 +179,11 @@ export default function AppShell(){
         setPlaybackSettingsLoaded(true)
       }
       if(settings.system?.autoCheckUpdates && startupUpdateTimerRef.current===undefined){
-        startupUpdateTimerRef.current=window.setTimeout(()=>{ void runStartupUpdateCheckOnce() }, 4000)
+        startupUpdateTimerRef.current=window.setTimeout(()=>{
+          void runStartupUpdateCheckOnce().then(result=>{
+            if(active && shouldShowUpdateDialog(result))setUpdateDialogOpen(true)
+          })
+        }, 4000)
       }
       if(clientCapabilities().isDesktop&&settings.system?.startMinimizedToTray&&!minimizedAtStartup.current){
         minimizedAtStartup.current=true
@@ -197,9 +204,23 @@ export default function AppShell(){
     let disposed=false
     let unlistenClose:(()=>void)|undefined
     let unlistenTray:(()=>void)|undefined
-    void import('@/services/desktopWindow').then(({ closeDesktopApp, hideDesktopWindow, onDesktopCloseRequested, onDesktopTrayQuit })=>{
+    void import('@/services/desktopWindow').then(({ cancelDesktopExitWatchdog, closeDesktopApp, hideDesktopWindow, onDesktopCloseRequested, onDesktopTrayQuit })=>{
       if(disposed)return
-      const quit=async()=>{if(await confirmExitIfTasksRunning()){await runAutoBackupIfDue();void closeDesktopApp()}}
+      const quit=async()=>{
+        if(quittingRef.current)return
+        quittingRef.current=true
+        if(!(await confirmExitIfTasksRunning())){
+          void cancelDesktopExitWatchdog()
+          quittingRef.current=false
+          return
+        }
+        try{
+          await runAutoBackupIfDue()
+          await closeDesktopApp()
+        }catch{
+          quittingRef.current=false
+        }
+      }
       onDesktopCloseRequested(async event=>{if(pathRef.current.startsWith('/settings'))return;event.preventDefault();if(closeBehavior.current==='minimizeToTray'){void hideDesktopWindow();return}await quit()}).then(value=>{if(disposed)value();else unlistenClose=value}).catch(()=>undefined)
       onDesktopTrayQuit(()=>{void quit()}).then(value=>{if(disposed)value();else unlistenTray=value}).catch(()=>undefined)
     }).catch(()=>undefined)
@@ -243,7 +264,7 @@ export default function AppShell(){
     return()=>{window.removeEventListener('lmm:playback-settings-updated',onSettings);window.removeEventListener('lmm:web-playback',onPlayback)}
   },[])
   useEffect(()=>{if(!webPlayback||!playbackSettingsLoaded){if(!webPlayback)playerInitializedRef.current=false;return}if(playerInitializedRef.current)return;playerInitializedRef.current=true;const settings=playbackSettings;const width=settings.rememberSize&&settings.windowWidth>=360?settings.windowWidth:960;const height=settings.rememberSize&&settings.windowHeight>=240?settings.windowHeight:Math.round(width/(16/9));const savedPosition=settings.rememberPosition&&(settings.windowX!==0||settings.windowY!==0);const x=savedPosition?settings.windowX:Math.max(16,(window.innerWidth-width)/2);const y=savedPosition?settings.windowY:Math.max(16,(window.innerHeight-height)/2);setPlayerRect(clampPlayerRect({x,y,width,height}))},[webPlayback,playbackSettingsLoaded])
-  useEffect(()=>{if(!isMobile||!webPlayback){setMobileSubtitles([]);return}const controller=new AbortController();void bridge.videoSubtitles(webPlayback.movieId,webPlayback.mediaFileId,controller.signal).then(res=>setMobileSubtitles(res?.items??[])).catch(()=>setMobileSubtitles([]));return()=>controller.abort()},[isMobile,webPlayback?.movieId,webPlayback?.mediaFileId])
+  useEffect(()=>{if(!isMobile||!webPlayback){setMobileSubtitles([]);return}const controller=new AbortController();const local=bridge.videoSubtitles(webPlayback.movieId,webPlayback.mediaFileId,controller.signal).then(res=>res?.items??[]).catch(()=>[]);const cloud=webPlayback.sourceType==='RemoteCloud'?bridge.cloudSubtitles(webPlayback.movieId,webPlayback.mediaFileId,controller.signal).then(res=>res?.items??[]).catch(()=>[]):Promise.resolve([]);void Promise.all([local,cloud]).then(([a,b])=>setMobileSubtitles([...a,...b])).catch(()=>setMobileSubtitles([]));return()=>controller.abort()},[isMobile,webPlayback?.movieId,webPlayback?.mediaFileId,webPlayback?.sourceType])
   useEffect(()=>()=>{if(saveRectTimer.current!==undefined)window.clearTimeout(saveRectTimer.current);if(saveVolumeTimer.current!==undefined)window.clearTimeout(saveVolumeTimer.current)},[])
   useEffect(()=>{const video=videoRef.current;const hlsOn=Boolean(webPlayback&&((mobileCompatMode&&webPlayback.transcodeHlsUrl)||(!mobileCompatMode&&webPlayback.hlsUrl&&webPlayback.playbackMode&&webPlayback.playbackMode!=='direct')));if(!isMobile||!webPlayback||!video||hlsOn||mobileCompatMode)return;if(webPlayback.isMultiFile||!playbackSettings.rememberProgress||resumePosition<=0)return;const restore=()=>{if(video.duration>0)video.currentTime=Math.min(resumePosition,Math.max(0,video.duration-1))};if(video.readyState>=1)restore();else{video.addEventListener('loadedmetadata',restore,{once:true});return()=>video.removeEventListener('loadedmetadata',restore)}},[isMobile,webPlayback?.url,webPlayback?.isMultiFile,webPlayback?.hlsUrl,webPlayback?.playbackMode,webPlayback?.transcodeHlsUrl,mobileCompatMode,resumePosition,playbackSettings.rememberProgress])
   const persistPlayerRect=(rect:PlayerWindowRect)=>{
@@ -318,8 +339,18 @@ export default function AppShell(){
   const searchInput=(placeholder:string,attachRef=true)=><Box component="form" onSubmit={submit} sx={{flex:1,minWidth:0}}><OutlinedInput inputRef={attachRef?searchRef:undefined} size="small" fullWidth value={search} onChange={(event)=>setSearch(event.target.value)} onKeyDown={(event)=>{if(event.key==='Escape'){event.preventDefault();if(search)setSearch('');else searchRef.current?.blur()}}} placeholder={placeholder} inputProps={{'aria-label':'全局搜索'}}
     startAdornment={<InputAdornment position="start"><SearchRoundedIcon fontSize="small"/></InputAdornment>}
     endAdornment={search ? <InputAdornment position="end"><IconButton size="small" edge="end" aria-label="清空搜索" onClick={()=>{setSearch('');searchRef.current?.focus()}}><CloseRoundedIcon sx={{fontSize:16}}/></IconButton></InputAdornment> : undefined}/></Box>
+  const [accessLockEnabled, setAccessLockEnabled] = useState(false)
+  useEffect(() => {
+    const refresh = () => accessLock.status().then(value => setAccessLockEnabled(value.enabled)).catch(() => setAccessLockEnabled(false))
+    void refresh()
+    window.addEventListener(ACCESS_LOCK_CHANGED_EVENT, refresh)
+    return () => window.removeEventListener(ACCESS_LOCK_CHANGED_EVENT, refresh)
+  }, [])
+  const lockNow = () => {
+    void accessLock.lock().finally(() => window.dispatchEvent(new Event(ACCESS_LOCK_CHANGED_EVENT)))
+  }
   const sidebarContent=<>
-    <Box sx={{px:1.5,py:1.75}}><BrandMark/></Box><Divider/>
+    <Box sx={{px:1.5,py:1.75,display:'flex',alignItems:'center',gap:1}}><Box sx={{flex:1,minWidth:0}}><BrandMark/></Box>{accessLockEnabled && <IconButton size="small" title="立即锁定" aria-label="立即锁定" onClick={lockNow}><LockRoundedIcon fontSize="small"/></IconButton>}</Box><Divider/>
     <Box sx={{px:1.25,pt:1.25}}>{searchInput('全局搜索 ( / )',!isMobile)}</Box>
     <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto' }}><List sx={{px:1.1,py:1}}>{nav(primary)}</List><Divider sx={{mx:1.25}}/><List sx={{px:1.1,py:1}}>{nav(visibleUtility)}</List></Box>
     <Box><Divider/><Box sx={{px:2,py:1.25}}>
@@ -335,7 +366,7 @@ export default function AppShell(){
           </>
         )}
       </Box>
-      {updateNotice?.status==='update-available'&&updateNotice.latestVersion&&<Chip size="small" color="warning" variant="outlined" label={`发现新版本 v${updateNotice.latestVersion}`} onClick={()=>{setMobileDrawerOpen(false);navigate('/settings?section=about')}} sx={{mt:.75,maxWidth:'100%',height:22,fontSize:'0.7rem',cursor:'pointer'}}/>}
+      {updateNotice?.status==='update-available'&&updateNotice.latestVersion&&<Chip size="small" color="warning" variant="outlined" label={`发现新版本 v${updateNotice.latestVersion}`} onClick={()=>{setMobileDrawerOpen(false);setUpdateDialogOpen(true)}} sx={{mt:.75,maxWidth:'100%',height:22,fontSize:'0.7rem',cursor:'pointer'}}/>}
     </Box></Box>
   </>
   const activeBottomTab = pathname === '/' ? '/' : (pathname.startsWith('/media') || pathname.startsWith('/movies/')) ? '/media' : pathname.startsWith('/actors') ? '/actors' : pathname.startsWith('/favorites') ? '/favorites' : 'more'
@@ -431,13 +462,32 @@ export default function AppShell(){
     return()=>detach()
   },[isMobile,webPlayback?.url,playbackSettingsLoaded,activeMobileSrc,activeMobileHls,resumePosition,mobileCompatMode,mobileReloadNonce])
   const videoElement = webPlayback && playbackSettingsLoaded ? (
-    <video ref={videoRef} key={webPlayback.url} preload={mobileCompatMode ? 'auto' : 'metadata'} controls autoPlay {...inlineAttrs} onPlay={recordWebPlayback} onPause={saveCurrentPosition} onCanPlay={event=>{if(mobileCompatMode&&event.currentTarget.paused)void event.currentTarget.play().catch(()=>undefined)}} onVolumeChange={onVideoVolumeChange} onError={event=>{const code=event.currentTarget.error?.code;if(!mobileCompatMode&&(code===3||code===4)&&!mobileAutoFallbackRef.current&&webPlayback.transcodeHlsUrl){mobileAutoFallbackRef.current=true;mobilePendingRestoreRef.current=event.currentTarget.currentTime||playbackPosition.current;setPlayerError('');setMobileCompatDeinterlace(false);setMobileCompatMode(true);return}setPlayerError(formatVideoError(event.currentTarget))}} onEnded={handleWebPlaybackEnded} onTimeUpdate={()=>{const video=videoRef.current;if(!video)return;playbackPosition.current=Math.floor(video.currentTime);if(Date.now()-lastPositionSave.current>10000){lastPositionSave.current=Date.now();saveCurrentPosition()}}} onLoadedMetadata={event=>{const video=event.currentTarget;video.playbackRate=playbackSettings.playbackRate;video.volume=playbackSettings.rememberVolume?playbackSettings.volume:1;video.muted=playbackSettings.defaultMuted;if(!activeMobileHls&&!mobileCompatMode&&!webPlayback.isMultiFile&&playbackSettings.rememberProgress&&resumePosition>0&&video.duration>0)video.currentTime=Math.min(resumePosition,Math.max(0,video.duration-1));if(isMobile&&!mobileFullscreenAttemptedRef.current){mobileFullscreenAttemptedRef.current=true;window.setTimeout(()=>enterMobileFullscreen(),50)}}} style={{width:'100%',minHeight:0,flex:1,background:'#000',objectFit:'contain'}}>
+    <video ref={videoRef} key={webPlayback.url} preload={mobileCompatMode ? 'auto' : 'metadata'} controls autoPlay {...inlineAttrs} onPlay={recordWebPlayback} onPause={saveCurrentPosition} onCanPlay={event=>{if(mobileCompatMode&&event.currentTarget.paused)void event.currentTarget.play().catch(()=>undefined)}} onVolumeChange={onVideoVolumeChange} onError={event=>{setPlayerError(formatVideoError(event.currentTarget))}} onEnded={handleWebPlaybackEnded} onTimeUpdate={()=>{const video=videoRef.current;if(!video)return;playbackPosition.current=Math.floor(video.currentTime);if(Date.now()-lastPositionSave.current>10000){lastPositionSave.current=Date.now();saveCurrentPosition()}}} onLoadedMetadata={event=>{const video=event.currentTarget;video.playbackRate=playbackSettings.playbackRate;video.volume=playbackSettings.rememberVolume?playbackSettings.volume:1;video.muted=playbackSettings.defaultMuted;if(!activeMobileHls&&!mobileCompatMode&&!webPlayback.isMultiFile&&playbackSettings.rememberProgress&&resumePosition>0&&video.duration>0)video.currentTime=Math.min(resumePosition,Math.max(0,video.duration-1));if(isMobile&&!mobileFullscreenAttemptedRef.current){mobileFullscreenAttemptedRef.current=true;window.setTimeout(()=>enterMobileFullscreen(),50)}}} style={{width:'100%',minHeight:0,flex:1,background:'#000',objectFit:'contain'}}>
       {mobileSubtitles.map((track, idx) => {
         const subSrc = resolvePlaybackUrl(track.url)
         return subSrc ? <track key={`${track.index}:${subSrc}`} kind="subtitles" label={track.label} srcLang={track.language} src={subSrc} default={idx === 0} /> : null
       })}
     </video>
   ) : null
+
+  const closeUpdateDialogLater = () => {
+    snoozeUpdateDialogForSession(updateNotice?.latestVersion)
+    setUpdateDialogOpen(false)
+  }
+  const ignoreCurrentUpdateVersion = () => {
+    dismissUpdateDialogForVersion(updateNotice?.latestVersion)
+    setUpdateDialogOpen(false)
+  }
+  const openUpdateAboutPage = () => {
+    snoozeUpdateDialogForSession(updateNotice?.latestVersion)
+    setUpdateDialogOpen(false)
+    navigate('/settings?section=about')
+  }
+  const openUpdateReleasePage = () => {
+    snoozeUpdateDialogForSession(updateNotice?.latestVersion)
+    setUpdateDialogOpen(false)
+    openExternalUrl(updateNotice?.releaseUrl || DEFAULT_RELEASES_URL)
+  }
 
   return <Box onContextMenu={(event) => {
     const target = event.target
@@ -526,6 +576,56 @@ export default function AppShell(){
         onEnded={handleWebPlaybackEnded}
       />
     ))}
+    <Dialog
+      open={Boolean(updateDialogOpen && updateNotice?.status === 'update-available' && updateNotice.latestVersion)}
+      onClose={closeUpdateDialogLater}
+      fullWidth
+      maxWidth="sm"
+    >
+      <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, flexWrap: 'wrap' }}>
+        <Typography variant="h6" component="span" sx={{ fontWeight: 700 }}>发现新版本</Typography>
+        {updateNotice?.latestVersion && <Chip size="small" color="warning" variant="outlined" label={`v${updateNotice.latestVersion}`} />}
+      </DialogTitle>
+      <DialogContent dividers>
+        <Stack spacing={1.5}>
+          <Typography variant="body2">
+            当前版本：<strong>v{updateNotice?.currentVersion}</strong> → 最新版本：<strong>v{updateNotice?.latestVersion}</strong>
+          </Typography>
+          {updateNotice?.releaseNotes?.trim() ? (
+            <Box
+              sx={{
+                p: 1.5,
+                borderRadius: 1.5,
+                border: 1,
+                borderColor: 'divider',
+                bgcolor: theme => theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.03)' : 'rgba(15,23,42,0.03)',
+                maxHeight: 240,
+                overflowY: 'auto',
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-word',
+                fontSize: '0.84rem',
+                lineHeight: 1.6,
+              }}
+            >
+              {updateNotice.releaseNotes.trim()}
+            </Box>
+          ) : (
+            <Typography variant="body2" color="text.secondary">
+              检测到新的正式版本已发布，可前往 GitHub 发布页查看完整变更并下载更新。
+            </Typography>
+          )}
+          <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+            当前仅跳转到官方发布页面，不会在后台静默下载或强制覆盖安装。
+          </Typography>
+        </Stack>
+      </DialogContent>
+      <DialogActions sx={{ px: 2.5, py: 1.5, flexWrap: 'wrap', gap: 1 }}>
+        <Button color="inherit" onClick={ignoreCurrentUpdateVersion} sx={{ mr: { xs: 0, sm: 'auto' } }}>忽略此版本</Button>
+        <Button color="inherit" onClick={closeUpdateDialogLater}>稍后提醒</Button>
+        <Button variant="outlined" onClick={openUpdateAboutPage}>查看详情</Button>
+        <Button variant="contained" endIcon={<OpenInNewRoundedIcon fontSize="small" />} onClick={openUpdateReleasePage}>前往下载</Button>
+      </DialogActions>
+    </Dialog>
   </Box>
 }
 
@@ -537,4 +637,3 @@ function isShortcutBlocked(event: KeyboardEvent) {
   const tag = target.tagName.toLowerCase()
   return tag === 'input' || tag === 'textarea' || tag === 'select' || Boolean(target.closest('[contenteditable="true"], input, textarea, select'))
 }
-

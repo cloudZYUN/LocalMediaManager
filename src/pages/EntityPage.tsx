@@ -827,7 +827,9 @@ export default function EntityPage({ type }: { type: EntityPageType }) {
   const [sort, setSort] = useState(savedBrowseState.sort ?? 'count')
   const [libraryId, setLibraryId] = useState(actorMode ? (savedBrowseState.libraryId ?? 0) : 0)
   const [actorCategoryId, setActorCategoryId] = useState(
-    actorMode && savedBrowseState.actorCategoryId === -1 ? -1 : 0,
+    actorMode && (savedBrowseState.actorCategoryId === -1 || savedBrowseState.actorCategoryId === -2)
+      ? savedBrowseState.actorCategoryId
+      : 0,
   )
   const [favoriteOnly, setFavoriteOnly] = useState(Boolean(favoriteEntityType && savedBrowseState.favoriteOnly))
   const [entityCtxMenu, setEntityCtxMenu] = useState<{ mouseX: number; mouseY: number; item: EntityCard } | null>(null)
@@ -1099,8 +1101,8 @@ export default function EntityPage({ type }: { type: EntityPageType }) {
       <ToggleButtonGroup
         exclusive
         size="small"
-        value={favoriteOnly ? 'favorites' : actorCategoryId === -1 ? 'custom' : 'all'}
-        onChange={(_, next: 'all' | 'favorites' | 'custom' | null) => {
+        value={favoriteOnly ? 'favorites' : actorCategoryId === -1 ? 'custom' : actorCategoryId === -2 ? 'synced' : 'all'}
+        onChange={(_, next: 'all' | 'synced' | 'favorites' | 'custom' | null) => {
           if (!next) return
           setPage(1)
           if (next === 'favorites') {
@@ -1109,6 +1111,9 @@ export default function EntityPage({ type }: { type: EntityPageType }) {
           } else if (next === 'custom') {
             setFavoriteOnly(false)
             setActorCategoryId(-1)
+          } else if (next === 'synced') {
+            setFavoriteOnly(false)
+            setActorCategoryId(-2)
           } else {
             setFavoriteOnly(false)
             setActorCategoryId(0)
@@ -1136,6 +1141,7 @@ export default function EntityPage({ type }: { type: EntityPageType }) {
         }}
       >
         <ToggleButton value="all">全部</ToggleButton>
+        <ToggleButton value="synced">同步</ToggleButton>
         <ToggleButton value="favorites">收藏</ToggleButton>
         <ToggleButton value="custom">自定义</ToggleButton>
       </ToggleButtonGroup>

@@ -741,7 +741,14 @@ public sealed partial class SafeDeleteWorkflowTests : IAsyncLifetime
             var deletion = new RootScopedPermanentFiles(root);
             using var service = PermanentService(deletion);
 
-            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.PreviewAsync(new([12], "permanent")));
+            SafeDeletePreview downgraded = await service.PreviewAsync(new([12], "permanent"));
+            Assert.True(downgraded.DowngradedToDatabaseOnly);
+            Assert.False(downgraded.DeletesOriginalMedia);
+            Assert.False(downgraded.RequiresStrongConfirmation);
+            SafeDeletePathPreview retainedVideo = Assert.Single(downgraded.Items[0].Files, f => f.Kind == "Video");
+            Assert.False(retainedVideo.WillDelete);
+            Assert.True(retainedVideo.Exists);
+            Assert.Equal("Downgraded", retainedVideo.Status);
 
             SafeDeletePreview preview = await service.PreviewAsync(new([11], "permanent"));
             Assert.Equal(1, preview.MovieCount);
@@ -751,13 +758,17 @@ public sealed partial class SafeDeleteWorkflowTests : IAsyncLifetime
             Assert.Equal("Missing", plannedVideo.Status);
 
             SafeDeleteLaunchResult task = await service.ExecuteAsync(new SafeDeletePreviewCommand([11], "permanent"), new(preview.ConfirmationToken, true, 1, true));
+            SafeDeleteLaunchResult downgradedTask = await service.ExecuteAsync(new SafeDeletePreviewCommand([12], "permanent"),
+                new(downgraded.ConfirmationToken, ConfirmOriginalMedia: false, ConfirmCount: 1, AllowPermanentDelete: true));
             await service.StartAsync(default);
             try {
                 Assert.Equal("Completed", await AwaitDelete(task.TaskId));
+                Assert.Equal("Completed", await AwaitDelete(downgradedTask.TaskId));
                 Assert.Empty(deletion.DeletedPaths);
                 await using var verify = await Open();
                 Assert.Equal(0, await Scalar(verify, "SELECT COUNT(*) FROM Movies WHERE Id=11"));
                 Assert.Equal(0, await Scalar(verify, "SELECT COUNT(*) FROM UserMovieState WHERE MovieId=11"));
+                Assert.Equal(0, await Scalar(verify, "SELECT COUNT(*) FROM Movies WHERE Id=12"));
                 Assert.True(File.Exists(unauthorizedExisting));
             } finally { await service.StopAsync(default); }
         } finally {

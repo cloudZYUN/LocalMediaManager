@@ -26,8 +26,10 @@ function Assert-LmmSourceRevisionIsHead([string]$SourceRevision) {
 }
 
 function ConvertTo-LmmVersionNumber([string]$Version) {
-  if ($Version -notmatch '^([0-9])\.([0-9])\.([0-9])$') { throw "Invalid version (must be x.y.z with single digits): $Version" }
-  return [int]$Matches[1] * 100 + [int]$Matches[2] * 10 + [int]$Matches[3]
+  if ($Version -notmatch '^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(?:\.[0-9]{1,3})?$') {
+    throw "Invalid version (must be x.y.z or x.y.z.w with numeric segments): $Version"
+  }
+  return [version]$Version
 }
 
 function Assert-LmmVersionUnused([string]$Version) {

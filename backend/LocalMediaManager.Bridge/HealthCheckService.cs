@@ -144,17 +144,17 @@ public sealed class HealthCheckService
     {
         await using SqliteConnection c = await OpenAsync(token); await using SqliteCommand q = c.CreateCommand();
         q.CommandText = "INSERT INTO HealthCheckSnapshots(StartedAt,IsFull,Status,TotalChecks) VALUES($started,$full,'Running',$total); SELECT last_insert_rowid();";
-        q.Parameters.AddWithValue("$started", started.ToString("O")); q.Parameters.AddWithValue("$full", full ? 1 : 0); q.Parameters.AddWithValue("$total", Keys.Length);
+        q.Parameters.AddWithValueSafe("$started", started.ToString("O")); q.Parameters.AddWithValueSafe("$full", full ? 1 : 0); q.Parameters.AddWithValueSafe("$total", Keys.Length);
         return Convert.ToInt64(await q.ExecuteScalarAsync(token));
     }
     private async Task UpdateProgressAsync(long id, string? current, int completed, IReadOnlyList<HealthCheckResultDto> results, CancellationToken token)
-    { await using SqliteConnection c=await OpenAsync(token); await using SqliteCommand q=c.CreateCommand(); q.CommandText="UPDATE HealthCheckSnapshots SET CurrentCheck=$current,CompletedChecks=$completed,ResultsJson=$results WHERE Id=$id"; q.Parameters.AddWithValue("$current",(object?)current??DBNull.Value); q.Parameters.AddWithValue("$completed",completed); q.Parameters.AddWithValue("$results",JsonSerializer.Serialize(results)); q.Parameters.AddWithValue("$id",id); await q.ExecuteNonQueryAsync(token); }
+    { await using SqliteConnection c=await OpenAsync(token); await using SqliteCommand q=c.CreateCommand(); q.CommandText="UPDATE HealthCheckSnapshots SET CurrentCheck=$current,CompletedChecks=$completed,ResultsJson=$results WHERE Id=$id"; q.Parameters.AddWithValueSafe("$current",(object?)current??DBNull.Value); q.Parameters.AddWithValueSafe("$completed",completed); q.Parameters.AddWithValueSafe("$results",JsonSerializer.Serialize(results)); q.Parameters.AddWithValueSafe("$id",id); await q.ExecuteNonQueryAsync(token); }
     private async Task FinishAsync(long id,string status,DateTimeOffset finished,IReadOnlyList<HealthCheckResultDto> results,string? error,CancellationToken token)
-    { await using SqliteConnection c=await OpenAsync(token); await using SqliteCommand q=c.CreateCommand(); q.CommandText="UPDATE HealthCheckSnapshots SET FinishedAt=$finished,Status=$status,CurrentCheck=NULL,CompletedChecks=$completed,ResultsJson=$results,ErrorMessage=$error WHERE Id=$id"; q.Parameters.AddWithValue("$finished",finished.ToString("O")); q.Parameters.AddWithValue("$status",status); q.Parameters.AddWithValue("$completed",results.Count); q.Parameters.AddWithValue("$results",JsonSerializer.Serialize(results)); q.Parameters.AddWithValue("$error",(object?)error??DBNull.Value); q.Parameters.AddWithValue("$id",id); await q.ExecuteNonQueryAsync(token); try { await PruneSnapshotsAsync(CancellationToken.None); } catch { /* 历史清理失败不覆盖已持久化的运行结果。 */ } }
+    { await using SqliteConnection c=await OpenAsync(token); await using SqliteCommand q=c.CreateCommand(); q.CommandText="UPDATE HealthCheckSnapshots SET FinishedAt=$finished,Status=$status,CurrentCheck=NULL,CompletedChecks=$completed,ResultsJson=$results,ErrorMessage=$error WHERE Id=$id"; q.Parameters.AddWithValueSafe("$finished",finished.ToString("O")); q.Parameters.AddWithValueSafe("$status",status); q.Parameters.AddWithValueSafe("$completed",results.Count); q.Parameters.AddWithValueSafe("$results",JsonSerializer.Serialize(results)); q.Parameters.AddWithValueSafe("$error",(object?)error??DBNull.Value); q.Parameters.AddWithValueSafe("$id",id); await q.ExecuteNonQueryAsync(token); try { await PruneSnapshotsAsync(CancellationToken.None); } catch { /* 历史清理失败不覆盖已持久化的运行结果。 */ } }
     private async Task PruneSnapshotsAsync(CancellationToken token)
     { await using SqliteConnection c=await OpenAsync(token); await using SqliteCommand q=c.CreateCommand(); q.CommandText="DELETE FROM HealthCheckSnapshots WHERE Status='Completed' AND Id NOT IN (SELECT Id FROM HealthCheckSnapshots ORDER BY Id DESC LIMIT 100)"; await q.ExecuteNonQueryAsync(token); }
     private static string LabelFor(string key) => key switch { "image-nfo-links" => "图片与 NFO 关联", "movie-files" => "影片文件异常", "nfo-content" => "NFO 内容异常", "database-links" => "数据库关联异常", "file-paths" => "文件路径异常", "preview-resources" => "预览资源异常", "technical-info" => "媒体技术信息异常", "missing-files" => "缺失文件", "orphan-resources" => "孤立资源", "duplicate-movies" => "重复影片", "metadata" => "资料不完整", "images" => "图片异常", "tasks" => "失败任务", _ => "检查" };
-    private async Task<HealthCheckSnapshotDto?> ReadByIdAsync(long id,CancellationToken token){await using var c=await OpenReadOnlyAsync(token);await using var q=c.CreateCommand();q.CommandText="SELECT Id,StartedAt,FinishedAt,IsFull,Status,CurrentCheck,CompletedChecks,TotalChecks,ResultsJson,ErrorMessage FROM HealthCheckSnapshots WHERE Id=$id";q.Parameters.AddWithValue("$id",id);await using var r=await q.ExecuteReaderAsync(token);return await r.ReadAsync(token)?Read(r):null;}
+    private async Task<HealthCheckSnapshotDto?> ReadByIdAsync(long id,CancellationToken token){await using var c=await OpenReadOnlyAsync(token);await using var q=c.CreateCommand();q.CommandText="SELECT Id,StartedAt,FinishedAt,IsFull,Status,CurrentCheck,CompletedChecks,TotalChecks,ResultsJson,ErrorMessage FROM HealthCheckSnapshots WHERE Id=$id";q.Parameters.AddWithValueSafe("$id",id);await using var r=await q.ExecuteReaderAsync(token);return await r.ReadAsync(token)?Read(r):null;}
     private static HealthCheckSnapshotDto Read(SqliteDataReader r){var results=JsonSerializer.Deserialize<List<HealthCheckResultDto>>(r.GetString(8))??[];return new(r.GetInt64(0),DateTimeOffset.Parse(r.GetString(1)),r.IsDBNull(2)?null:DateTimeOffset.Parse(r.GetString(2)),r.GetInt64(3)!=0,r.GetString(4),r.IsDBNull(5)?null:r.GetString(5),r.GetInt32(6),r.GetInt32(7),results,r.IsDBNull(9)?null:r.GetString(9));}
     private static async Task<long> ScalarAsync(SqliteConnection c,string sql,CancellationToken token){await using var q=c.CreateCommand();q.CommandText=sql;return Convert.ToInt64(await q.ExecuteScalarAsync(token));}
     private Task<SqliteConnection> OpenAsync(CancellationToken t) => SqlitePriority.OpenAsync(databasePath, SqliteOpenMode.ReadWrite, t, foreground: true, busyTimeoutOverrideMs: 750);
@@ -177,9 +177,9 @@ public sealed class HealthCheckService
             if (hasUpdated) { cols.Add("UpdatedAt"); vals.Add("$at"); }
             await using SqliteCommand q = c.CreateCommand();
             q.CommandText = $"INSERT INTO Tasks({string.Join(",", cols)}) VALUES({string.Join(",", vals)}); SELECT last_insert_rowid();";
-            q.Parameters.AddWithValue("$total", Keys.Length);
-            q.Parameters.AddWithValue("$at", at);
-            if (hasSummary) q.Parameters.AddWithValue("$summary", full ? "正在扫描全库数据问题…" : "正在执行增量问题检查…");
+            q.Parameters.AddWithValueSafe("$total", Keys.Length);
+            q.Parameters.AddWithValueSafe("$at", at);
+            if (hasSummary) q.Parameters.AddWithValueSafe("$summary", full ? "正在扫描全库数据问题…" : "正在执行增量问题检查…");
             return Convert.ToInt64(await q.ExecuteScalarAsync(token));
         }
         catch { return null; }
@@ -201,12 +201,12 @@ public sealed class HealthCheckService
             if (hasUpdated) sets.Add("UpdatedAt=$at");
             await using SqliteCommand q = c.CreateCommand();
             q.CommandText = $"UPDATE Tasks SET {string.Join(", ", sets)} WHERE Id=$id";
-            q.Parameters.AddWithValue("$p", pct);
-            q.Parameters.AddWithValue("$d", completed);
-            q.Parameters.AddWithValue("$id", taskId.Value);
-            if (hasStage && currentKey is not null) q.Parameters.AddWithValue("$s", LabelFor(currentKey));
-            if (hasSummary && currentKey is not null) q.Parameters.AddWithValue("$sum", $"正在检查：{LabelFor(currentKey)}（{completed}/{Keys.Length}）");
-            if (hasUpdated) q.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O"));
+            q.Parameters.AddWithValueSafe("$p", pct);
+            q.Parameters.AddWithValueSafe("$d", completed);
+            q.Parameters.AddWithValueSafe("$id", taskId.Value);
+            if (hasStage && currentKey is not null) q.Parameters.AddWithValueSafe("$s", LabelFor(currentKey));
+            if (hasSummary && currentKey is not null) q.Parameters.AddWithValueSafe("$sum", $"正在检查：{LabelFor(currentKey)}（{completed}/{Keys.Length}）");
+            if (hasUpdated) q.Parameters.AddWithValueSafe("$at", DateTimeOffset.UtcNow.ToString("O"));
             await q.ExecuteNonQueryAsync(token);
         }
         catch { }
@@ -228,13 +228,13 @@ public sealed class HealthCheckService
             if (hasUpdated) sets.Add("UpdatedAt=$at");
             await using SqliteCommand q = c.CreateCommand();
             q.CommandText = $"UPDATE Tasks SET {string.Join(", ", sets)} WHERE Id=$id";
-            q.Parameters.AddWithValue("$st", status);
-            q.Parameters.AddWithValue("$p", pct);
-            q.Parameters.AddWithValue("$d", completed);
-            q.Parameters.AddWithValue("$e", (object?)error ?? DBNull.Value);
-            q.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O"));
-            q.Parameters.AddWithValue("$id", taskId.Value);
-            if (hasSummary) q.Parameters.AddWithValue("$sum", summary);
+            q.Parameters.AddWithValueSafe("$st", status);
+            q.Parameters.AddWithValueSafe("$p", pct);
+            q.Parameters.AddWithValueSafe("$d", completed);
+            q.Parameters.AddWithValueSafe("$e", (object?)error ?? DBNull.Value);
+            q.Parameters.AddWithValueSafe("$at", DateTimeOffset.UtcNow.ToString("O"));
+            q.Parameters.AddWithValueSafe("$id", taskId.Value);
+            if (hasSummary) q.Parameters.AddWithValueSafe("$sum", summary);
             await q.ExecuteNonQueryAsync(CancellationToken.None);
         }
         catch { }

@@ -109,7 +109,7 @@ public sealed class RenameSettingsService(string databasePath)
         await using SqliteConnection connection = await OpenAsync(SqliteOpenMode.ReadOnly, token);
         await using SqliteCommand command = connection.CreateCommand();
         command.CommandText = "SELECT ValueJson FROM AppSettings WHERE Key=$key";
-        command.Parameters.AddWithValue("$key", Key);
+        command.Parameters.AddWithValueSafe("$key", Key);
         string? raw = Convert.ToString(await command.ExecuteScalarAsync(token));
         try {
             return Normalize(string.IsNullOrWhiteSpace(raw)
@@ -138,7 +138,7 @@ public sealed class RenameSettingsService(string databasePath)
         await using SqliteCommand read = connection.CreateCommand();
         read.Transaction = (SqliteTransaction)transaction;
         read.CommandText = "SELECT ValueJson FROM AppSettings WHERE Key=$key";
-        read.Parameters.AddWithValue("$key", Key);
+        read.Parameters.AddWithValueSafe("$key", Key);
         string? raw = Convert.ToString(await read.ExecuteScalarAsync(token));
         RenameSettingsDto current;
         try {
@@ -265,9 +265,9 @@ public sealed class RenameSettingsService(string databasePath)
             INSERT INTO AppSettings(Key,ValueJson,ValueType,UpdatedAt) VALUES($key,$value,'json',$at)
             ON CONFLICT(Key) DO UPDATE SET ValueJson=excluded.ValueJson,UpdatedAt=excluded.UpdatedAt
             """;
-        command.Parameters.AddWithValue("$key", Key);
-        command.Parameters.AddWithValue("$value", JsonSerializer.Serialize(clean));
-        command.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O"));
+        command.Parameters.AddWithValueSafe("$key", Key);
+        command.Parameters.AddWithValueSafe("$value", JsonSerializer.Serialize(clean));
+        command.Parameters.AddWithValueSafe("$at", DateTimeOffset.UtcNow.ToString("O"));
         await command.ExecuteNonQueryAsync(token);
     }
 

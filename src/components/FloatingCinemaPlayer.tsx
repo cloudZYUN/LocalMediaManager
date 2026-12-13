@@ -20,7 +20,8 @@ import { clearImageMemoryCacheForMovie } from '@/components/SmartImage'
 import { bridge } from '@/services/bridge'
 import { clientCapabilities } from '@/services/clientPlatform'
 import { resolvePlaybackUrl, type WebPlaybackLaunchDetail } from '@/services/desktopPlayback'
-import { launchExternalWebPlayer, type ExternalWebPlayerKind } from '@/services/externalPlayerLinks'
+import { downloadM3uPlaylist, isMacOsClient, launchExternalWebPlayer, type ExternalWebPlayerKind } from '@/services/externalPlayerLinks'
+import { isFnosIframeHost, isFnosMobileApp, tryOpenInFnosNativePlayer } from '@/services/fnosHostPlayback'
 import { attachMediaSource } from '@/services/hlsPlayer'
 import { invalidateMovieImages } from '@/services/imageResources'
 import type { SeekPreviewInfo, VideoSubtitleTrack } from '@/types/media'
@@ -386,20 +387,9 @@ export function FloatingCinemaPlayer({
       },
       onFatalError: (message) => {
         clearLoadingDebounce()
-        if (
-          streamMode === 'auto-hls'
-          && playback.playbackMode !== 'hls-transcode'
-          && !autoFallbackUsedRef.current
-          && playback.transcodeHlsUrl
-        ) {
-          autoFallbackUsedRef.current = true
-          pendingRestoreTimeRef.current = currentTimeRef.current
-          onPlayerError('')
-          scheduleLoadingIndicator(350)
-          setStreamMode('auto-fallback-hls')
-          showHud('无损流异常，正在自动切换至防抖兼容流…')
-          return
-        }
+        // No hidden FFmpeg remux/transcode fallback: a codec/container the
+        // native WebView cannot decode ends the loading state immediately and
+        // offers the external-player action instead of retrying forever.
         onPlayerError(message)
       },
     })
@@ -473,10 +463,13 @@ export function FloatingCinemaPlayer({
     let active = true
     const controller = new AbortController()
     const loadSubtitles = (preferFileName?: string) => {
-      void bridge.videoSubtitles(playback.movieId, playback.mediaFileId, controller.signal)
-        .then(result => {
+      const cloudRequest = playback.sourceType === 'RemoteCloud'
+        ? bridge.cloudSubtitles(playback.movieId, playback.mediaFileId, controller.signal).then(result => result?.items ?? []).catch(() => [])
+        : Promise.resolve([])
+      void Promise.all([bridge.videoSubtitles(playback.movieId, playback.mediaFileId, controller.signal).then(result => result?.items ?? []).catch(() => []), cloudRequest])
+        .then(([local, cloud]) => {
           if (!active) return
-          const list = result?.items ?? []
+          const list = [...local, ...cloud]
           setSubtitleTracks(list)
           if (preferFileName) {
             const matchedIdx = list.findIndex(item => item.fileName === preferFileName)
@@ -506,7 +499,7 @@ export function FloatingCinemaPlayer({
       controller.abort()
       window.removeEventListener('lmm:movie-subtitles-updated', onSubtitlesUpdated)
     }
-  }, [playback.mediaFileId, playback.movieId])
+  }, [playback.mediaFileId, playback.movieId, playback.sourceType])
 
   const handleSubtitleFileUpload = async (file: File) => {
     if (uploadingSubtitle) return
@@ -560,12 +553,12 @@ export function FloatingCinemaPlayer({
     if (loadingDelayTimerRef.current !== undefined) window.clearTimeout(loadingDelayTimerRef.current)
   }, [])
 
-  const showHud = useCallback((text: string, percent?: number) => {
+  const showHud = useCallback((text: string, percent?: number, durationMs = 1300) => {
     setHud({ text, percent, visible: true })
     if (hudTimerRef.current !== undefined) window.clearTimeout(hudTimerRef.current)
     hudTimerRef.current = window.setTimeout(() => {
       setHud(prev => ({ ...prev, visible: false }))
-    }, 1300)
+    }, durationMs)
   }, [])
 
   const controlsEngagedRef = useRef(false)
@@ -694,46 +687,6 @@ export function FloatingCinemaPlayer({
     showHud(`${deltaSeconds >= 0 ? '快进' : '快退'} ${sign}s · ${formatMediaTime(nextTime)}`)
     bumpIdle()
   }, [bumpIdle, compatSeek.start, isLegacyCompat, scheduleLoadingIndicator, showHud, syncTimelineDom])
-
-  const toggleCompatMode = useCallback((forceNext?: boolean) => {
-    const nextCompat = typeof forceNext === 'boolean' ? forceNext : !isCompatOrTranscode
-    const video = videoRef.current
-    if (video && Number.isFinite(video.duration) && video.duration > 0 && !isLegacyCompat) {
-      knownDurationRef.current = video.duration
-    }
-    const currentEffective = isLegacyCompat
-      ? compatSeek.start + (video && Number.isFinite(video.currentTime) ? video.currentTime : 0)
-      : (video && Number.isFinite(video.currentTime) ? video.currentTime : currentTimeRef.current)
-    onPlayerError('')
-    setPaused(false)
-    if (nextCompat) {
-      if (playback.transcodeHlsUrl) {
-        pendingRestoreTimeRef.current = currentEffective
-        scheduleLoadingIndicator(350)
-        setCompatSeek({ start: 0, nonce: 0 })
-        setStreamMode('manual-deinterlace-hls')
-        showHud('防抖兼容转码已开启（切片流 · 拖动无黑屏）')
-      } else {
-        const effectiveDur = knownDurationRef.current || durationRef.current
-        const maxStart = Number.isFinite(effectiveDur) && effectiveDur > 3 ? Math.floor(effectiveDur - 2) : Infinity
-        const startSec = Math.max(0, Math.min(Math.floor(currentEffective), maxStart))
-        pendingRestoreTimeRef.current = null
-        scheduleLoadingIndicator(250)
-        setCompatSeek(prev => ({ start: startSec, nonce: prev.nonce + 1 }))
-        setStreamMode('legacy-compat')
-        syncTimelineDom(startSec, effectiveDur, 0)
-        showHud('防抖兼容模式已开启（FFmpeg 实时反交错）')
-      }
-    } else {
-      clearLoadingDebounce()
-      pendingRestoreTimeRef.current = currentEffective
-      setCompatSeek({ start: 0, nonce: 0 })
-      const preferAutoLossless = Boolean(playback.hlsUrl && playback.playbackMode && playback.playbackMode !== 'direct' && playback.playbackMode !== 'hls-transcode')
-      setStreamMode(preferAutoLossless ? 'auto-hls' : 'direct')
-      showHud(preferAutoLossless ? '已切回无损自动修复流' : '已切回原画直出播放')
-    }
-    bumpIdle()
-  }, [bumpIdle, clearLoadingDebounce, compatSeek.start, isCompatOrTranscode, isLegacyCompat, onPlayerError, playback.hlsUrl, playback.playbackMode, playback.transcodeHlsUrl, scheduleLoadingIndicator, showHud, syncTimelineDom])
 
   const toggleFullscreen = useCallback(() => {
     const host = containerRef.current
@@ -1033,9 +986,43 @@ export function FloatingCinemaPlayer({
     }
   }
 
-  const openExternalWebChoice = (kind: ExternalWebPlayerKind) => {
+  const canOpenInFnosNative = Boolean(playback.fnosHostPath && (isFnosIframeHost() || isFnosMobileApp()))
+  const macClient = isMacOsClient()
+
+  const openWithFnosNativePlayer = () => {
+    setExternalMenuOpen(false)
+    if (!playback.fnosHostPath) return
+    void tryOpenInFnosNativePlayer(playback.fnosHostPath).then((opened) => {
+      if (opened) {
+        onClose()
+      } else {
+        showHud('未能直接唤起飞牛播放器，可改用「下载 .m3u 播放」或「复制视频直链」', undefined, 3600)
+      }
+    })
+  }
+
+  const downloadExternalM3u = () => {
+    setExternalMenuOpen(false)
+    const ok = downloadM3uPlaylist(playback.url, playback.displayName)
+    showHud(
+      ok
+        ? '已下载 .m3u 播放清单，双击即可用 PotPlayer / VLC 等本机播放器打开'
+        : '下载 .m3u 播放清单失败，请改用「复制视频直链」',
+      undefined,
+      3600,
+    )
+  }
+
+  const openExternalWebChoice = (kind: ExternalWebPlayerKind, label?: string) => {
     setExternalMenuOpen(false)
     launchExternalWebPlayer(kind, playback.url)
+    if (kind !== 'native') {
+      showHud(
+        `已尝试唤起 ${label ?? kind}；若未弹出请改用「下载 .m3u 播放」或「复制视频直链」`,
+        undefined,
+        3600,
+      )
+    }
   }
 
   const copyStreamUrl = () => {
@@ -1047,19 +1034,10 @@ export function FloatingCinemaPlayer({
 
   const formatVideoError = (video: HTMLVideoElement | null) => {
     const code = video?.error?.code
-    if (isCompatOrTranscode) {
-      return clientCapabilities().isDesktop
-        ? '防抖兼容转码流启动失败（请确认「设置 → 插件」已安装启用 FFmpeg），也可点击「外部打开」用本地播放器播放。'
-        : '防抖兼容转码流加载失败（请确认服务端 FFmpeg 就绪），可使用「外部打开」或复制直链播放。'
-    }
     if (code === 1) return '视频加载被中止，请点击重试。'
     if (code === 2) return '网络或连接中断，请检查网络后点击重试。'
-    if (code === 3 || code === 4) {
-      return clientCapabilities().isDesktop
-        ? '当前视频编码/封装触发硬件解码异常，可尝试开启「防抖兼容播放」或点击「外部打开」用系统/外部播放器。'
-        : '当前浏览器不直接兼容该视频编码或时间戳格式，可尝试开启「防抖兼容播放」或点「新窗口 / 外部打开」。'
-    }
-    return '视频播放中断，可尝试「防抖兼容播放」或改用外部播放器。'
+    if (code === 3 || code === 4) return '当前浏览器或 WebView 无法解码该视频封装/编码，请点击「改用本地播放器打开」。'
+    return '视频播放中断，请点击重试或「改用本地播放器打开」。'
   }
 
   const showOverlay = !controlsIdle || paused || scrubbing || speedMenuOpen || subtitleMenuOpen || externalMenuOpen || Boolean(playerError)
@@ -1231,18 +1209,7 @@ export function FloatingCinemaPlayer({
         }}
         onError={(event) => {
           clearLoadingDebounce()
-          const video = event.currentTarget
-          const code = video?.error?.code
-          if (streamMode === 'direct' && (code === 3 || code === 4) && !autoFallbackUsedRef.current && playback.transcodeHlsUrl) {
-            autoFallbackUsedRef.current = true
-            pendingRestoreTimeRef.current = currentTimeRef.current
-            onPlayerError('')
-            scheduleLoadingIndicator(350)
-            setStreamMode('auto-fallback-hls')
-            showHud('编码兼容切换中，正在启用无感兼容流…')
-            return
-          }
-          onPlayerError(formatVideoError(video))
+          onPlayerError(formatVideoError(event.currentTarget))
         }}
         onEnded={() => {
           setPaused(true)
@@ -1372,19 +1339,51 @@ export function FloatingCinemaPlayer({
                   border: '1px solid rgba(255,255,255,0.16)',
                   display: 'flex',
                   flexDirection: 'column',
-                  minWidth: 132,
+                  minWidth: 160,
                   boxShadow: '0 12px 28px rgba(0,0,0,0.45)',
                 }}
               >
+                {canOpenInFnosNative && (
+                  <ButtonBase
+                    onClick={openWithFnosNativePlayer}
+                    sx={{
+                      justifyContent: 'flex-start',
+                      px: 1.25,
+                      py: 0.65,
+                      borderRadius: '6px',
+                      fontSize: 12,
+                      fontWeight: 700,
+                      color: '#7dd3fc',
+                      '&:hover': { bgcolor: 'rgba(255,255,255,0.14)' },
+                    }}
+                  >
+                    飞牛播放器
+                  </ButtonBase>
+                )}
+                <ButtonBase
+                  onClick={downloadExternalM3u}
+                  sx={{
+                    justifyContent: 'flex-start',
+                    px: 1.25,
+                    py: 0.65,
+                    borderRadius: '6px',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    color: '#93c5fd',
+                    '&:hover': { bgcolor: 'rgba(255,255,255,0.14)' },
+                  }}
+                >
+                  下载 .m3u 播放（推荐）
+                </ButtonBase>
                 {([
                   ['native', '浏览器新窗口'],
-                  ['potplayer', 'PotPlayer'],
-                  ['vlc', 'VLC 播放器'],
-                  ['iina', 'IINA'],
+                  ['potplayer', 'PotPlayer（需已关联协议）'],
+                  ['vlc', 'VLC（需已关联协议）'],
+                  ...(macClient ? [['iina', 'IINA'] as const] : []),
                 ] as const).map(([kind, label]) => (
                   <ButtonBase
                     key={kind}
-                    onClick={() => openExternalWebChoice(kind)}
+                    onClick={() => openExternalWebChoice(kind, label.split('（')[0])}
                     sx={{
                       justifyContent: 'flex-start',
                       px: 1.25,
@@ -1515,7 +1514,7 @@ export function FloatingCinemaPlayer({
           }}
         >
           <CircularProgress size={16} color="inherit" />
-          <span>正在启动防抖兼容播放…</span>
+          <span>正在加载视频…</span>
         </Box>
       )}
 
@@ -1641,11 +1640,6 @@ export function FloatingCinemaPlayer({
             onClose={() => onPlayerError('')}
             action={
               <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
-                {!isCompatOrTranscode && (
-                  <Button color="inherit" size="small" onClick={() => toggleCompatMode(true)}>
-                    防抖兼容播放
-                  </Button>
-                )}
                 <Button
                   color="inherit"
                   size="small"
@@ -1664,12 +1658,22 @@ export function FloatingCinemaPlayer({
                 </Button>
                 {clientCapabilities().isDesktop ? (
                   <Button color="inherit" size="small" onClick={() => void openWithSystemDefaultFallback()}>
-                    系统播放器打开
+                    改用本地播放器打开
                   </Button>
                 ) : (
-                  <Button color="inherit" size="small" onClick={() => launchExternalWebPlayer('native', playback.url)}>
-                    新窗口
-                  </Button>
+                  <>
+                    {canOpenInFnosNative && (
+                      <Button color="inherit" size="small" onClick={openWithFnosNativePlayer}>
+                        飞牛播放器
+                      </Button>
+                    )}
+                    <Button color="inherit" size="small" onClick={downloadExternalM3u}>
+                      下载 .m3u 播放
+                    </Button>
+                    <Button color="inherit" size="small" onClick={copyStreamUrl}>
+                      复制直链
+                    </Button>
+                  </>
                 )}
               </Box>
             }
@@ -2369,7 +2373,7 @@ export function FloatingCinemaPlayer({
             backdropFilter: 'blur(4px)',
           }}
         >
-          {`${isCompatOrTranscode ? '防抖流' : isAutoLossless ? '原画无损' : '原画'} · ${activeSubtitleIndex >= 0 ? '字幕开' : subtitleTracks.length > 0 ? `外挂字幕 ${subtitleTracks.length}` : '无字幕'} · 移入显示控制栏`}
+          {`${isAutoLossless ? '原画无损' : '原画'} · ${activeSubtitleIndex >= 0 ? '字幕开' : subtitleTracks.length > 0 ? `外挂字幕 ${subtitleTracks.length}` : '无字幕'} · 移入显示控制栏`}
         </Box>
       )}
 

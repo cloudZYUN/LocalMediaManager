@@ -57,6 +57,7 @@ public static class MaintenanceReader
         var fileSystemBudget = Stopwatch.StartNew();
         await using (var connection = await OpenAsync(databasePath)) {
             bool hasFolderColumn = await ColumnExistsAsync(connection, "Libraries", "IsFolder");
+            bool hasStorageColumn = await ColumnExistsAsync(connection, "Libraries", "StorageType");
             excludeFolders = hasFolderColumn;
             hasNfoDocuments = await TableExistsAsync(connection, "NfoDocuments");
             string standardFilter = MetadataHealthDefinition.StandardMovie("m", hasFolderColumn);
@@ -65,7 +66,7 @@ public static class MaintenanceReader
             await AddMovieIssuesAsync(connection, issues, excludeFolders, hasFolderColumn);
             knownCodes = await ReadSetAsync(connection, "SELECT lower(Code) FROM Movies WHERE trim(COALESCE(Code,''))<>''");
             knownPaths = await ReadSetAsync(connection, "SELECT lower(FilePath) FROM MediaFiles");
-            candidateRoots = CandidateRoots(connection, imageRoot).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            candidateRoots = CandidateRoots(connection, imageRoot, hasStorageColumn).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             cachePaths = await ReadCachePathsAsync(connection, Math.Max(200, limit));
             missingMetadata = await ScalarAsync(connection, $"SELECT COUNT(*) FROM Movies m WHERE {standardFilter} AND (COALESCE(IsScraped,0)=0 OR trim(COALESCE(Description,''))='')");
             activeMovieIds = await ReadLongSetAsync(connection, $"SELECT Id FROM Movies m WHERE {ActiveMovieSql("m", excludeFolders)}");
@@ -405,6 +406,9 @@ public static class MaintenanceReader
 
     private static async Task AddMovieIssuesAsync(SqliteConnection connection, List<MaintenanceIssueDto> issues, bool excludeFolderLibraries, bool hasFolderColumn = true, bool includeActorProfiles = true)
     {
+        bool hasStorage = await ColumnExistsAsync(connection, "Libraries", "StorageType");
+        string storageExpr = hasStorage ? "COALESCE(l.StorageType,'local')" : "'local'";
+        string storageJoin = hasStorage ? " LEFT JOIN Libraries l ON l.Id=f.LibraryId" : "";
         string localOrFolderSql = MetadataHealthDefinition.LocalOrFolderOnlyMovie("m", hasFolderColumn);
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
@@ -415,8 +419,9 @@ public static class MaintenanceReader
                    EXISTS(SELECT 1 FROM Images i WHERE i.MovieId=m.Id AND {ActiveImageSql("i")} AND i.ImageType IN ('Preview','ExtraPic','Screenshot')),
                    EXISTS(SELECT 1 FROM MovieActors ma WHERE ma.MovieId=m.Id),
                    EXISTS(SELECT 1 FROM MovieTags mt WHERE mt.MovieId=m.Id),
-                   CASE WHEN {localOrFolderSql} THEN 1 ELSE 0 END
-              FROM Movies m LEFT JOIN MediaFiles f ON f.MovieId=m.Id AND f.IsPrimary=1 AND f.MediaType='Video'
+                   CASE WHEN {localOrFolderSql} THEN 1 ELSE 0 END,
+                   {storageExpr}
+              FROM Movies m LEFT JOIN MediaFiles f ON f.MovieId=m.Id AND f.IsPrimary=1 AND f.MediaType='Video'{storageJoin}
              WHERE {ActiveMovieSql("m", excludeFolderLibraries)}
              ORDER BY m.Id
             """;
@@ -426,8 +431,9 @@ public static class MaintenanceReader
             string name = reader.GetString(1); if (string.IsNullOrWhiteSpace(name)) name = reader.GetString(2);
             string path = reader.GetString(3);
             bool isLocalOrFolder = reader.GetInt64(13) == 1;
+            bool isRemoteCloud = reader.GetString(14) is "cloud_mount" or "remote_cloud";
             if (path.Length == 0) issues.Add(new("数据库记录不存在", "error", "缺少主视频文件记录", name, id, null));
-            else if (reader.GetString(4) == "Missing") issues.Add(new("视频文件不存在", "error", "视频文件不存在", name, id, path));
+            else if (!isRemoteCloud && reader.GetString(4) == "Missing") issues.Add(new("视频文件不存在", "error", "视频文件不存在", name, id, path));
             if (isLocalOrFolder) {
                 bool hasAnyVisual = reader.GetInt64(8) == 1 || reader.GetInt64(9) == 1 || reader.GetInt64(10) == 1;
                 if (!hasAnyVisual) issues.Add(new("封面缺失", "warning", "缺少截图或封面", name, id, path));
@@ -452,8 +458,8 @@ public static class MaintenanceReader
         var result = new List<MaintenanceIssueDto>();
         await using var command = connection.CreateCommand();
         command.CommandText = $"SELECT a.Id,a.Name FROM Actors a WHERE {ActorProfileProviderService.MissingActorPredicate} ORDER BY a.Name";
-        command.Parameters.AddWithValue("$search", "");
-        command.Parameters.AddWithValue("$like", "%");
+        command.Parameters.AddWithValueSafe("$search", "");
+        command.Parameters.AddWithValueSafe("$like", "%");
         await using var reader = await command.ExecuteReaderAsync();
         while (await reader.ReadAsync()) result.Add(new("演员资料缺失", "info", "演员资料缺失", reader.GetString(1), null, null, reader.GetInt64(0)));
         return result;
@@ -559,11 +565,13 @@ public static class MaintenanceReader
         }
     }
 
-    private static IEnumerable<string> CandidateRoots(SqliteConnection connection, string imageRoot)
+    private static IEnumerable<string> CandidateRoots(SqliteConnection connection, string imageRoot, bool hasStorageColumn = false)
     {
         if (!string.IsNullOrWhiteSpace(imageRoot)) yield return imageRoot;
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT FolderPath FROM LibraryFolders WHERE IsEnabled=1 LIMIT 16";
+        command.CommandText = hasStorageColumn
+            ? "SELECT lf.FolderPath FROM LibraryFolders lf JOIN Libraries l ON l.Id=lf.LibraryId WHERE lf.IsEnabled=1 AND COALESCE(l.StorageType,'local')='local' LIMIT 16"
+            : "SELECT FolderPath FROM LibraryFolders WHERE IsEnabled=1 LIMIT 16";
         using var reader = command.ExecuteReader();
         while (reader.Read()) yield return reader.GetString(0);
     }
@@ -573,7 +581,7 @@ public static class MaintenanceReader
         var paths = new List<string>();
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT CachePath FROM ImageCacheEntries LIMIT $limit";
-        command.Parameters.AddWithValue("$limit", limit);
+        command.Parameters.AddWithValueSafe("$limit", limit);
         await using var reader = await command.ExecuteReaderAsync();
         while (await reader.ReadAsync()) paths.Add(reader.GetString(0));
         return paths;

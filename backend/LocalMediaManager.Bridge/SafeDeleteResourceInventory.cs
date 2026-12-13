@@ -27,7 +27,7 @@ public sealed partial class SafeDeleteWorkflowService
             string owner = source.Item1 == "Movies" ? "Id" : "MovieId";
             string filter = source.Item1 == "MediaFiles" ? " AND MediaType<>'Video'" : "";
             read.CommandText = $"SELECT {source.Item2},{source.Item3},{source.Item4},{source.Item5} FROM {source.Item1} WHERE {owner}=$movie AND {source.Item2} IS NOT NULL AND {source.Item2}<>''{filter}";
-            read.Parameters.AddWithValue("$movie", movieId);
+            read.Parameters.AddWithValueSafe("$movie", movieId);
             var resources = new List<(string Path,string Kind,string? Hash,long Bytes)>();
             await using (var rows = await read.ExecuteReaderAsync(token))
                 while(await rows.ReadAsync(token)) resources.Add((rows.GetString(0), rows.GetString(1), rows.IsDBNull(2) ? null : rows.GetString(2), rows.GetInt64(3)));
@@ -74,7 +74,7 @@ public sealed partial class SafeDeleteWorkflowService
               SourceTaskId=COALESCE(excluded.SourceTaskId,RetainedResources.SourceTaskId),
               Classification='PendingScan',ScanTaskId=NULL,UpdatedAt=excluded.UpdatedAt
             """;
-        metadata.Parameters.AddWithValue("$movie", movieId); metadata.Parameters.AddWithValue("$task", taskParam); metadata.Parameters.AddWithValue("$at", Now());
+        metadata.Parameters.AddWithValueSafe("$movie", movieId); metadata.Parameters.AddWithValueSafe("$task", taskParam); metadata.Parameters.AddWithValueSafe("$at", Now());
         await metadata.ExecuteNonQueryAsync(token);
     }
 
@@ -92,13 +92,13 @@ public sealed partial class SafeDeleteWorkflowService
               Size=CASE WHEN excluded.Size>0 THEN excluded.Size ELSE RetainedResources.Size END,
               Classification='PendingScan',ScanTaskId=NULL,UpdatedAt=excluded.UpdatedAt
             """;
-        save.Parameters.AddWithValue("$movie", (object?)originalMovieId ?? DBNull.Value);
-        save.Parameters.AddWithValue("$kind", kind);
-        save.Parameters.AddWithValue("$path", path);
-        save.Parameters.AddWithValue("$key", ReferenceKey(path));
-        save.Parameters.AddWithValue("$hash", (object?)hash ?? DBNull.Value);
-        save.Parameters.AddWithValue("$size", Math.Max(0, size));
-        save.Parameters.AddWithValue("$at", Now());
+        save.Parameters.AddWithValueSafe("$movie", (object?)originalMovieId ?? DBNull.Value);
+        save.Parameters.AddWithValueSafe("$kind", kind);
+        save.Parameters.AddWithValueSafe("$path", path);
+        save.Parameters.AddWithValueSafe("$key", ReferenceKey(path));
+        save.Parameters.AddWithValueSafe("$hash", (object?)hash ?? DBNull.Value);
+        save.Parameters.AddWithValueSafe("$size", Math.Max(0, size));
+        save.Parameters.AddWithValueSafe("$at", Now());
         await save.ExecuteNonQueryAsync(token);
     }
 
@@ -126,7 +126,7 @@ public sealed partial class SafeDeleteWorkflowService
                    AND {source.Item2} IS NOT NULL
                    AND trim({source.Item2})<>''
                 """;
-            read.Parameters.AddWithValue("$ids", idsJson);
+            read.Parameters.AddWithValueSafe("$ids", idsJson);
             var resources = new List<(string Path, string Kind, string? Hash, long Bytes)>();
             await using (var rows = await read.ExecuteReaderAsync(token)) {
                 while (await rows.ReadAsync(token))

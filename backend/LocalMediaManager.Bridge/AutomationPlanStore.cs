@@ -55,13 +55,13 @@ public sealed class AutomationPlanStore
                     INSERT OR IGNORE INTO AutomationPlans(PlanKey,Name,Description,TaskType,IsBuiltIn,IsEnabled,SortOrder,PayloadJson,CreatedAt,UpdatedAt)
                     VALUES($key,$name,$desc,$type,1,$enabled,$sort,'{}',$at,$at)
                     """;
-                insertPlan.Parameters.AddWithValue("$key", plan.PlanKey);
-                insertPlan.Parameters.AddWithValue("$name", plan.Name);
-                insertPlan.Parameters.AddWithValue("$desc", plan.Description);
-                insertPlan.Parameters.AddWithValue("$type", plan.TaskType);
-                insertPlan.Parameters.AddWithValue("$enabled", plan.DefaultEnabled ? 1 : 0);
-                insertPlan.Parameters.AddWithValue("$sort", index + 1);
-                insertPlan.Parameters.AddWithValue("$at", at);
+                insertPlan.Parameters.AddWithValueSafe("$key", plan.PlanKey);
+                insertPlan.Parameters.AddWithValueSafe("$name", plan.Name);
+                insertPlan.Parameters.AddWithValueSafe("$desc", plan.Description);
+                insertPlan.Parameters.AddWithValueSafe("$type", plan.TaskType);
+                insertPlan.Parameters.AddWithValueSafe("$enabled", plan.DefaultEnabled ? 1 : 0);
+                insertPlan.Parameters.AddWithValueSafe("$sort", index + 1);
+                insertPlan.Parameters.AddWithValueSafe("$at", at);
                 await insertPlan.ExecuteNonQueryAsync(token);
             }
             long planId;
@@ -69,7 +69,7 @@ public sealed class AutomationPlanStore
             {
                 findPlan.Transaction = tx;
                 findPlan.CommandText = "SELECT Id FROM AutomationPlans WHERE PlanKey=$key LIMIT 1";
-                findPlan.Parameters.AddWithValue("$key", plan.PlanKey);
+                findPlan.Parameters.AddWithValueSafe("$key", plan.PlanKey);
                 planId = Convert.ToInt64(await findPlan.ExecuteScalarAsync(token) ?? 0L);
             }
             if (planId <= 0) continue;
@@ -92,18 +92,18 @@ public sealed class AutomationPlanStore
                     INSERT OR IGNORE INTO AutomationPlanSchedules(PlanId,ScheduleKey,Name,TaskType,IsEnabled,ScheduleKind,IntervalMinutes,RunAt,DaysOfWeekMask,PayloadJson,NextRunAt,SortOrder,CreatedAt,UpdatedAt)
                     VALUES($planId,$key,$name,$type,$enabled,$kind,$interval,$runAt,$days,'{}',$next,$sort,$at,$at)
                     """;
-                insertSched.Parameters.AddWithValue("$planId", planId);
-                insertSched.Parameters.AddWithValue("$key", s.ScheduleKey);
-                insertSched.Parameters.AddWithValue("$name", s.Name);
-                insertSched.Parameters.AddWithValue("$type", plan.TaskType);
-                insertSched.Parameters.AddWithValue("$enabled", plan.DefaultEnabled ? 1 : 0);
-                insertSched.Parameters.AddWithValue("$kind", kind);
-                insertSched.Parameters.AddWithValue("$interval", s.Interval is { } interval ? (int)interval.TotalMinutes : DBNull.Value);
-                insertSched.Parameters.AddWithValue("$runAt", s.RunAt is { } runAt ? runAt.ToString("HH:mm") : DBNull.Value);
-                insertSched.Parameters.AddWithValue("$days", s.DaysOfWeekMask);
-                insertSched.Parameters.AddWithValue("$next", (object?)initialNext?.ToString("O") ?? DBNull.Value);
-                insertSched.Parameters.AddWithValue("$sort", sIdx + 1);
-                insertSched.Parameters.AddWithValue("$at", at);
+                insertSched.Parameters.AddWithValueSafe("$planId", planId);
+                insertSched.Parameters.AddWithValueSafe("$key", s.ScheduleKey);
+                insertSched.Parameters.AddWithValueSafe("$name", s.Name);
+                insertSched.Parameters.AddWithValueSafe("$type", plan.TaskType);
+                insertSched.Parameters.AddWithValueSafe("$enabled", plan.DefaultEnabled ? 1 : 0);
+                insertSched.Parameters.AddWithValueSafe("$kind", kind);
+                insertSched.Parameters.AddWithValueSafe("$interval", s.Interval is { } interval ? (int)interval.TotalMinutes : DBNull.Value);
+                insertSched.Parameters.AddWithValueSafe("$runAt", s.RunAt is { } runAt ? runAt.ToString("HH:mm") : DBNull.Value);
+                insertSched.Parameters.AddWithValueSafe("$days", s.DaysOfWeekMask);
+                insertSched.Parameters.AddWithValueSafe("$next", (object?)initialNext?.ToString("O") ?? DBNull.Value);
+                insertSched.Parameters.AddWithValueSafe("$sort", sIdx + 1);
+                insertSched.Parameters.AddWithValueSafe("$at", at);
                 await insertSched.ExecuteNonQueryAsync(token);
             }
         }
@@ -132,15 +132,15 @@ public sealed class AutomationPlanStore
                    AND RunAt=$legacyRunAt
                    AND DaysOfWeekMask=$legacyMask
                 """;
-            reconcile.Parameters.AddWithValue("$newKind", newKind);
-            reconcile.Parameters.AddWithValue("$newInterval", target.Interval is { } interval ? (int)interval.TotalMinutes : DBNull.Value);
-            reconcile.Parameters.AddWithValue("$newRunAt", target.RunAt is { } runAt ? runAt.ToString("HH:mm") : DBNull.Value);
-            reconcile.Parameters.AddWithValue("$newDays", target.DaysOfWeekMask);
-            reconcile.Parameters.AddWithValue("$planKey", legacy.PlanKey);
-            reconcile.Parameters.AddWithValue("$scheduleKey", legacy.ScheduleKey);
-            reconcile.Parameters.AddWithValue("$legacyKind", legacy.LegacyKind);
-            reconcile.Parameters.AddWithValue("$legacyRunAt", legacy.LegacyRunAt);
-            reconcile.Parameters.AddWithValue("$legacyMask", legacy.LegacyMask);
+            reconcile.Parameters.AddWithValueSafe("$newKind", newKind);
+            reconcile.Parameters.AddWithValueSafe("$newInterval", target.Interval is { } interval ? (int)interval.TotalMinutes : DBNull.Value);
+            reconcile.Parameters.AddWithValueSafe("$newRunAt", target.RunAt is { } runAt ? runAt.ToString("HH:mm") : DBNull.Value);
+            reconcile.Parameters.AddWithValueSafe("$newDays", target.DaysOfWeekMask);
+            reconcile.Parameters.AddWithValueSafe("$planKey", legacy.PlanKey);
+            reconcile.Parameters.AddWithValueSafe("$scheduleKey", legacy.ScheduleKey);
+            reconcile.Parameters.AddWithValueSafe("$legacyKind", legacy.LegacyKind);
+            reconcile.Parameters.AddWithValueSafe("$legacyRunAt", legacy.LegacyRunAt);
+            reconcile.Parameters.AddWithValueSafe("$legacyMask", legacy.LegacyMask);
             await reconcile.ExecuteNonQueryAsync(token);
         }
         // Enable untouched built-in plans whose factory default is enabled (all except smart_auto_tag),
@@ -161,7 +161,7 @@ public sealed class AutomationPlanStore
                        )
                      LIMIT 1
                     """;
-                findUntouched.Parameters.AddWithValue("$key", plan.PlanKey);
+                findUntouched.Parameters.AddWithValueSafe("$key", plan.PlanKey);
                 untouchedPlanId = Convert.ToInt64(await findUntouched.ExecuteScalarAsync(token) ?? 0L);
             }
             if (untouchedPlanId <= 0) continue;
@@ -170,8 +170,8 @@ public sealed class AutomationPlanStore
             {
                 enablePlan.Transaction = tx;
                 enablePlan.CommandText = "UPDATE AutomationPlans SET IsEnabled=1, UpdatedAt=$at WHERE Id=$id";
-                enablePlan.Parameters.AddWithValue("$at", at);
-                enablePlan.Parameters.AddWithValue("$id", untouchedPlanId);
+                enablePlan.Parameters.AddWithValueSafe("$at", at);
+                enablePlan.Parameters.AddWithValueSafe("$id", untouchedPlanId);
                 await enablePlan.ExecuteNonQueryAsync(token);
             }
 
@@ -180,7 +180,7 @@ public sealed class AutomationPlanStore
             {
                 listSched.Transaction = tx;
                 listSched.CommandText = "SELECT Id, ScheduleKey, Name, ScheduleKind, IntervalMinutes, RunAt, DaysOfWeekMask FROM AutomationPlanSchedules WHERE PlanId=$planId";
-                listSched.Parameters.AddWithValue("$planId", untouchedPlanId);
+                listSched.Parameters.AddWithValueSafe("$planId", untouchedPlanId);
                 await using SqliteDataReader sr = await listSched.ExecuteReaderAsync(token);
                 while (await sr.ReadAsync(token))
                 {
@@ -216,9 +216,9 @@ public sealed class AutomationPlanStore
                 await using SqliteCommand enableSched = c.CreateCommand();
                 enableSched.Transaction = tx;
                 enableSched.CommandText = "UPDATE AutomationPlanSchedules SET IsEnabled=1, NextRunAt=$next, UpdatedAt=$at WHERE Id=$id";
-                enableSched.Parameters.AddWithValue("$next", (object?)next?.ToString("O") ?? DBNull.Value);
-                enableSched.Parameters.AddWithValue("$at", at);
-                enableSched.Parameters.AddWithValue("$id", s.Id);
+                enableSched.Parameters.AddWithValueSafe("$next", (object?)next?.ToString("O") ?? DBNull.Value);
+                enableSched.Parameters.AddWithValueSafe("$at", at);
+                enableSched.Parameters.AddWithValueSafe("$id", s.Id);
                 await enableSched.ExecuteNonQueryAsync(token);
             }
         }
@@ -263,7 +263,7 @@ public sealed class AutomationPlanStore
         await using SqliteConnection c = await OpenAsync(token);
         await using SqliteCommand q = c.CreateCommand();
         q.CommandText = "UPDATE AutomationPlans SET IsEnabled=$enabled,UpdatedAt=$at WHERE Id=$id";
-        q.Parameters.AddWithValue("$enabled", enabled ? 1 : 0); q.Parameters.AddWithValue("$at", Now()); q.Parameters.AddWithValue("$id", id);
+        q.Parameters.AddWithValueSafe("$enabled", enabled ? 1 : 0); q.Parameters.AddWithValueSafe("$at", Now()); q.Parameters.AddWithValueSafe("$id", id);
         if (await q.ExecuteNonQueryAsync(token) == 0) throw new KeyNotFoundException("自动化计划不存在。");
         if (enabled) await InitializeNextRunsAsync(id, token);
     }
@@ -276,10 +276,10 @@ public sealed class AutomationPlanStore
         DateTimeOffset now = DateTimeOffset.UtcNow;
         DateTimeOffset? next = input.IsEnabled ? AutomationSchedulerCore.GetNextOccurrence(ToDefinition(input), now) : null;
         q.CommandText = "UPDATE AutomationPlanSchedules SET IsEnabled=$enabled,ScheduleKind=$kind,IntervalMinutes=$interval,RunAt=$runAt,DaysOfWeekMask=$days,PayloadJson=COALESCE($payload,PayloadJson),NextRunAt=$next,UpdatedAt=$at WHERE Id=$id";
-        q.Parameters.AddWithValue("$enabled", input.IsEnabled ? 1 : 0); q.Parameters.AddWithValue("$kind", input.ScheduleKind);
-        q.Parameters.AddWithValue("$interval", (object?)input.IntervalMinutes ?? DBNull.Value); q.Parameters.AddWithValue("$runAt", (object?)input.RunAt ?? DBNull.Value);
-        q.Parameters.AddWithValue("$days", input.DaysOfWeekMask); q.Parameters.AddWithValue("$payload", (object?)input.PayloadJson ?? DBNull.Value); q.Parameters.AddWithValue("$next", (object?)next?.ToString("O") ?? DBNull.Value);
-        q.Parameters.AddWithValue("$at", Now()); q.Parameters.AddWithValue("$id", scheduleId);
+        q.Parameters.AddWithValueSafe("$enabled", input.IsEnabled ? 1 : 0); q.Parameters.AddWithValueSafe("$kind", input.ScheduleKind);
+        q.Parameters.AddWithValueSafe("$interval", (object?)input.IntervalMinutes ?? DBNull.Value); q.Parameters.AddWithValueSafe("$runAt", (object?)input.RunAt ?? DBNull.Value);
+        q.Parameters.AddWithValueSafe("$days", input.DaysOfWeekMask); q.Parameters.AddWithValueSafe("$payload", (object?)input.PayloadJson ?? DBNull.Value); q.Parameters.AddWithValueSafe("$next", (object?)next?.ToString("O") ?? DBNull.Value);
+        q.Parameters.AddWithValueSafe("$at", Now()); q.Parameters.AddWithValueSafe("$id", scheduleId);
         if (await q.ExecuteNonQueryAsync(token) == 0) throw new KeyNotFoundException("自动化子调度不存在。");
     }
 
@@ -290,14 +290,14 @@ public sealed class AutomationPlanStore
         await using var tx = (SqliteTransaction)await c.BeginTransactionAsync(token);
         await using SqliteCommand q = c.CreateCommand(); q.Transaction = tx;
         q.CommandText = "INSERT INTO AutomationPlanLeases(ScheduleId,PlanId,LeaseOwner,LeaseToken,AcquiredAt,ExpiresAt) VALUES($schedule,$plan,$owner,$token,$at,$expires) ON CONFLICT(ScheduleId) DO UPDATE SET PlanId=excluded.PlanId,LeaseOwner=excluded.LeaseOwner,LeaseToken=excluded.LeaseToken,AcquiredAt=excluded.AcquiredAt,ExpiresAt=excluded.ExpiresAt WHERE AutomationPlanLeases.ExpiresAt <= $at";
-        q.Parameters.AddWithValue("$schedule", scheduleId); q.Parameters.AddWithValue("$plan", planId); q.Parameters.AddWithValue("$owner", owner); q.Parameters.AddWithValue("$token", leaseToken); q.Parameters.AddWithValue("$at", now.ToString("O")); q.Parameters.AddWithValue("$expires", expires.ToString("O"));
+        q.Parameters.AddWithValueSafe("$schedule", scheduleId); q.Parameters.AddWithValueSafe("$plan", planId); q.Parameters.AddWithValueSafe("$owner", owner); q.Parameters.AddWithValueSafe("$token", leaseToken); q.Parameters.AddWithValueSafe("$at", now.ToString("O")); q.Parameters.AddWithValueSafe("$expires", expires.ToString("O"));
         bool acquired = await q.ExecuteNonQueryAsync(token) == 1; await tx.CommitAsync(token); return acquired;
     }
 
     public async Task ReleaseLeaseAsync(long scheduleId, string owner, CancellationToken token = default)
     {
         await using SqliteConnection c = await OpenAsync(token); await using SqliteCommand q = c.CreateCommand();
-        q.CommandText = "DELETE FROM AutomationPlanLeases WHERE ScheduleId=$schedule AND LeaseOwner=$owner"; q.Parameters.AddWithValue("$schedule", scheduleId); q.Parameters.AddWithValue("$owner", owner); await q.ExecuteNonQueryAsync(token);
+        q.CommandText = "DELETE FROM AutomationPlanLeases WHERE ScheduleId=$schedule AND LeaseOwner=$owner"; q.Parameters.AddWithValueSafe("$schedule", scheduleId); q.Parameters.AddWithValueSafe("$owner", owner); await q.ExecuteNonQueryAsync(token);
     }
 
     public async Task<bool> RenewLeaseAsync(long scheduleId, string owner, TimeSpan duration, CancellationToken token = default)
@@ -306,7 +306,7 @@ public sealed class AutomationPlanStore
         await using SqliteConnection c = await OpenAsync(token);
         await using SqliteCommand q = c.CreateCommand();
         q.CommandText = "UPDATE AutomationPlanLeases SET ExpiresAt=$expires WHERE ScheduleId=$schedule AND LeaseOwner=$owner";
-        q.Parameters.AddWithValue("$expires", expires.ToString("O")); q.Parameters.AddWithValue("$schedule", scheduleId); q.Parameters.AddWithValue("$owner", owner);
+        q.Parameters.AddWithValueSafe("$expires", expires.ToString("O")); q.Parameters.AddWithValueSafe("$schedule", scheduleId); q.Parameters.AddWithValueSafe("$owner", owner);
         return await q.ExecuteNonQueryAsync(token) == 1;
     }
 
@@ -314,14 +314,14 @@ public sealed class AutomationPlanStore
     {
         DateTimeOffset now = DateTimeOffset.UtcNow; await using SqliteConnection c = await OpenAsync(token); await using SqliteCommand q = c.CreateCommand();
         q.CommandText = "INSERT INTO AutomationPlanRuns(PlanId,ScheduleId,ScheduleKey,OccurrenceKey,Attempt,Status,StartedAt,CreatedAt,UpdatedAt) VALUES($plan,$schedule,$key,$occurrence,1,'Running',$at,$at,$at); SELECT last_insert_rowid();";
-        q.Parameters.AddWithValue("$plan", planId); q.Parameters.AddWithValue("$schedule", scheduleId); q.Parameters.AddWithValue("$key", scheduleKey); q.Parameters.AddWithValue("$occurrence", occurrenceKey); q.Parameters.AddWithValue("$at", now.ToString("O"));
+        q.Parameters.AddWithValueSafe("$plan", planId); q.Parameters.AddWithValueSafe("$schedule", scheduleId); q.Parameters.AddWithValueSafe("$key", scheduleKey); q.Parameters.AddWithValueSafe("$occurrence", occurrenceKey); q.Parameters.AddWithValueSafe("$at", now.ToString("O"));
         return Convert.ToInt64(await q.ExecuteScalarAsync(token));
     }
 
     public async Task FinishRunAsync(long runId, string status, long? taskId = null, string? error = null, CancellationToken token = default)
     {
         await using SqliteConnection c = await OpenAsync(token); await using SqliteCommand q = c.CreateCommand(); q.CommandText = "UPDATE AutomationPlanRuns SET Status=$status,TaskId=COALESCE($task,TaskId),FinishedAt=$at,ErrorMessage=$error,UpdatedAt=$at WHERE Id=$id";
-        q.Parameters.AddWithValue("$status", status); q.Parameters.AddWithValue("$task", (object?)taskId ?? DBNull.Value); q.Parameters.AddWithValue("$error", (object?)error ?? DBNull.Value); q.Parameters.AddWithValue("$at", Now()); q.Parameters.AddWithValue("$id", runId); await q.ExecuteNonQueryAsync(token);
+        q.Parameters.AddWithValueSafe("$status", status); q.Parameters.AddWithValueSafe("$task", (object?)taskId ?? DBNull.Value); q.Parameters.AddWithValueSafe("$error", (object?)error ?? DBNull.Value); q.Parameters.AddWithValueSafe("$at", Now()); q.Parameters.AddWithValueSafe("$id", runId); await q.ExecuteNonQueryAsync(token);
     }
 
     public async Task UpdateRunFinishedAtAsync(long runId, DateTimeOffset finishedAt, CancellationToken token = default)
@@ -335,9 +335,9 @@ public sealed class AutomationPlanStore
              WHERE Id=$id
                AND (FinishedAt IS NULL OR julianday($finished) > julianday(FinishedAt))
             """;
-        q.Parameters.AddWithValue("$finished", finishedAt.ToString("O"));
-        q.Parameters.AddWithValue("$at", Now());
-        q.Parameters.AddWithValue("$id", runId);
+        q.Parameters.AddWithValueSafe("$finished", finishedAt.ToString("O"));
+        q.Parameters.AddWithValueSafe("$at", Now());
+        q.Parameters.AddWithValueSafe("$id", runId);
         await q.ExecuteNonQueryAsync(token);
     }
 
@@ -366,7 +366,7 @@ public sealed class AutomationPlanStore
                       AND (AutomationPlanRuns.FinishedAt IS NULL OR julianday(t.CompletedAt) > julianday(AutomationPlanRuns.FinishedAt))
                )
             """;
-        q.Parameters.AddWithValue("$at", Now());
+        q.Parameters.AddWithValueSafe("$at", Now());
         await q.ExecuteNonQueryAsync(token);
     }
 
@@ -383,7 +383,7 @@ public sealed class AutomationPlanStore
               FROM Tasks
              WHERE Id IN (SELECT value FROM json_each($ids))
             """;
-        q.Parameters.AddWithValue("$ids", System.Text.Json.JsonSerializer.Serialize(taskIds));
+        q.Parameters.AddWithValueSafe("$ids", System.Text.Json.JsonSerializer.Serialize(taskIds));
         await using SqliteDataReader r = await q.ExecuteReaderAsync(token);
         if (!await r.ReadAsync(token)) return null;
         long found = r.GetInt64(0);
@@ -395,7 +395,7 @@ public sealed class AutomationPlanStore
     public async Task MarkScheduleDueAsync(long scheduleId, string occurrenceKey, DateTimeOffset? nextRunAt, string status, long? taskId = null, CancellationToken token = default)
     {
         await using SqliteConnection c = await OpenAsync(token); await using SqliteCommand q = c.CreateCommand(); q.CommandText = "UPDATE AutomationPlanSchedules SET LastRunAt=$last,LastOccurrenceKey=$occurrence,NextRunAt=$next,LastStatus=$status,LastTaskId=COALESCE($task,LastTaskId),UpdatedAt=$last WHERE Id=$id";
-        q.Parameters.AddWithValue("$last", Now()); q.Parameters.AddWithValue("$occurrence", occurrenceKey); q.Parameters.AddWithValue("$next", (object?)nextRunAt?.ToString("O") ?? DBNull.Value); q.Parameters.AddWithValue("$status", status); q.Parameters.AddWithValue("$task", (object?)taskId ?? DBNull.Value); q.Parameters.AddWithValue("$id", scheduleId); await q.ExecuteNonQueryAsync(token);
+        q.Parameters.AddWithValueSafe("$last", Now()); q.Parameters.AddWithValueSafe("$occurrence", occurrenceKey); q.Parameters.AddWithValueSafe("$next", (object?)nextRunAt?.ToString("O") ?? DBNull.Value); q.Parameters.AddWithValueSafe("$status", status); q.Parameters.AddWithValueSafe("$task", (object?)taskId ?? DBNull.Value); q.Parameters.AddWithValueSafe("$id", scheduleId); await q.ExecuteNonQueryAsync(token);
     }
 
     public async Task<IReadOnlyList<AutomationPlanRun>> ReadRunsAsync(long planId, long? scheduleId = null, int limit = 100, CancellationToken token = default)
@@ -423,7 +423,7 @@ public sealed class AutomationPlanStore
                ORDER BY r.CreatedAt DESC,r.Id DESC LIMIT $limit
               """
             : "SELECT Id,PlanId,ScheduleId,ScheduleKey,OccurrenceKey,TaskId,Attempt,Status,StartedAt,FinishedAt,ErrorMessage,CreatedAt,UpdatedAt FROM AutomationPlanRuns WHERE PlanId=$plan AND ($schedule IS NULL OR ScheduleId=$schedule) ORDER BY CreatedAt DESC,Id DESC LIMIT $limit";
-        q.Parameters.AddWithValue("$plan", planId); q.Parameters.AddWithValue("$schedule", (object?)scheduleId ?? DBNull.Value); q.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, 500));
+        q.Parameters.AddWithValueSafe("$plan", planId); q.Parameters.AddWithValueSafe("$schedule", (object?)scheduleId ?? DBNull.Value); q.Parameters.AddWithValueSafe("$limit", Math.Clamp(limit, 1, 500));
         var result = new List<AutomationPlanRun>(); await using SqliteDataReader r = await q.ExecuteReaderAsync(token); while (await r.ReadAsync(token)) result.Add(ReadRun(r)); return result;
     }
 
@@ -451,7 +451,7 @@ public sealed class AutomationPlanStore
                ORDER BY r.CreatedAt DESC,r.Id DESC LIMIT $limit
               """
             : "SELECT Id,PlanId,ScheduleId,ScheduleKey,OccurrenceKey,TaskId,Attempt,Status,StartedAt,FinishedAt,ErrorMessage,CreatedAt,UpdatedAt FROM AutomationPlanRuns ORDER BY CreatedAt DESC,Id DESC LIMIT $limit";
-        q.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, 500));
+        q.Parameters.AddWithValueSafe("$limit", Math.Clamp(limit, 1, 500));
         var result = new List<AutomationPlanRun>();
         await using SqliteDataReader r = await q.ExecuteReaderAsync(token);
         while (await r.ReadAsync(token)) result.Add(ReadRun(r));
@@ -491,7 +491,7 @@ public sealed class AutomationPlanStore
         foreach (AutomationSchedule schedule in plan.Schedules.Where(s => s.IsEnabled))
         {
             DateTimeOffset? next = AutomationSchedulerCore.GetNextOccurrence(new(plan.PlanKey, schedule.ScheduleKey, schedule.Name, schedule.ScheduleKind switch { "interval" => AutomationScheduleKind.Interval, "daily" => AutomationScheduleKind.DailyLocalTime, "weekly" => AutomationScheduleKind.WeeklyLocalTime, _ => AutomationScheduleKind.Manual }, schedule.IntervalMinutes is { } m ? TimeSpan.FromMinutes(m) : null, TimeOnly.TryParse(schedule.RunAt, out TimeOnly t) ? t : null, schedule.DaysOfWeekMask), DateTimeOffset.UtcNow);
-            await using SqliteCommand q = c.CreateCommand(); q.CommandText = "UPDATE AutomationPlanSchedules SET NextRunAt=$next,UpdatedAt=$at WHERE Id=$id"; q.Parameters.AddWithValue("$next", (object?)next?.ToString("O") ?? DBNull.Value); q.Parameters.AddWithValue("$at", Now()); q.Parameters.AddWithValue("$id", schedule.Id); await q.ExecuteNonQueryAsync(token);
+            await using SqliteCommand q = c.CreateCommand(); q.CommandText = "UPDATE AutomationPlanSchedules SET NextRunAt=$next,UpdatedAt=$at WHERE Id=$id"; q.Parameters.AddWithValueSafe("$next", (object?)next?.ToString("O") ?? DBNull.Value); q.Parameters.AddWithValueSafe("$at", Now()); q.Parameters.AddWithValueSafe("$id", schedule.Id); await q.ExecuteNonQueryAsync(token);
         }
     }
     private async Task<SqliteConnection> OpenAsync(CancellationToken token)

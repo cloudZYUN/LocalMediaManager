@@ -26,9 +26,9 @@ public sealed partial class MetadataSyncExecutor
             WHERE Id IN (SELECT value FROM json_each($ids)) AND Status IN (SELECT value FROM json_each($from))
               AND TaskType='Sync' AND json_extract(PayloadJson,'$.Trigger')='ImageRepair'
             """;
-        update.Parameters.AddWithValue("$state", status); update.Parameters.AddWithValue("$cancel", status == "Cancelled" ? 1 : 0);
-        update.Parameters.AddWithValue("$message", message); update.Parameters.AddWithValue("$at", Now());
-        update.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(command.TaskIds)); update.Parameters.AddWithValue("$from", JsonSerializer.Serialize(from));
+        update.Parameters.AddWithValueSafe("$state", status); update.Parameters.AddWithValueSafe("$cancel", status == "Cancelled" ? 1 : 0);
+        update.Parameters.AddWithValueSafe("$message", message); update.Parameters.AddWithValueSafe("$at", Now());
+        update.Parameters.AddWithValueSafe("$ids", JsonSerializer.Serialize(command.TaskIds)); update.Parameters.AddWithValueSafe("$from", JsonSerializer.Serialize(from));
         int affected = await update.ExecuteNonQueryAsync(token);
         if (status == "Pending" && affected > 0) TaskQueueWakeup.Signal(TaskQueueWakeup.MetadataSync);
         if (status is "Paused" or "Cancelled" && affected > 0)
@@ -68,7 +68,7 @@ public sealed partial class MetadataSyncExecutor
                       FROM Movies m
                      WHERE m.Id IN (SELECT value FROM json_each($ids))
                     """;
-                readMovies.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(ids));
+                readMovies.Parameters.AddWithValueSafe("$ids", JsonSerializer.Serialize(ids));
                 await using var reader = await readMovies.ExecuteReaderAsync(token);
                 while (await reader.ReadAsync(token)) {
                     movieInfo[reader.GetInt64(0)] = (reader.GetString(1).Length > 0, reader.GetInt64(2) == 1, reader.GetInt64(3) == 1);
@@ -82,7 +82,7 @@ public sealed partial class MetadataSyncExecutor
                        AND trim(COALESCE(i.FilePath,''))<>''
                        AND i.ImageType IN ('Poster','Fanart','BigPic','Thumbnail','Preview','ExtraPic','Screenshot','GeneratedCard')
                     """;
-                readImages.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(ids));
+                readImages.Parameters.AddWithValueSafe("$ids", JsonSerializer.Serialize(ids));
                 await using var reader = await readImages.ExecuteReaderAsync(token);
                 while (await reader.ReadAsync(token))
                     imageRows.Add((reader.GetInt64(0), reader.GetString(1), reader.GetString(2), reader.GetString(3)));
@@ -204,9 +204,9 @@ public sealed partial class MetadataSyncExecutor
                     )
                     AND NOT EXISTS(SELECT 1 FROM Tasks t WHERE t.TaskType='Sync' AND t.CurrentMovieId=m.Id AND t.Status NOT IN ('Completed','CompletedWithErrors','CompletedWithWarnings','NoResult','Blocked','Failed','Cancelled'))
                     """;
-                insert.Parameters.AddWithValue("$targets", targetJson);
-                insert.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(groupIds));
-                insert.Parameters.AddWithValue("$at", queuedAt);
+                insert.Parameters.AddWithValueSafe("$targets", targetJson);
+                insert.Parameters.AddWithValueSafe("$ids", JsonSerializer.Serialize(groupIds));
+                insert.Parameters.AddWithValueSafe("$at", queuedAt);
                 inserted += await insert.ExecuteNonQueryAsync(token);
             }
             await tx.CommitAsync(token);
@@ -222,13 +222,13 @@ public sealed partial class MetadataSyncExecutor
                     AND (CreatedAt=$at OR Status NOT IN ('Completed','CompletedWithErrors','CompletedWithWarnings','NoResult','Blocked','Failed','Cancelled')))
                 WHERE m.Id IN (SELECT value FROM json_each($ids))
                 """;
-            read.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(scrapeIds));
-            read.Parameters.AddWithValue("$at", queuedAt);
+            read.Parameters.AddWithValueSafe("$ids", JsonSerializer.Serialize(scrapeIds));
+            read.Parameters.AddWithValueSafe("$at", queuedAt);
             var found = new Dictionary<long, long>();
             await using (var rows = await read.ExecuteReaderAsync(token)) while (await rows.ReadAsync(token)) if (!rows.IsDBNull(1)) found[rows.GetInt64(0)] = rows.GetInt64(1);
             await using (var query = db.CreateCommand()) {
                 query.CommandText = "SELECT Id FROM Movies WHERE Id IN (SELECT value FROM json_each($ids)) AND NULLIF(TRIM(COALESCE(Code,'')),'') IS NULL";
-                query.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(scrapeIds));
+                query.Parameters.AddWithValueSafe("$ids", JsonSerializer.Serialize(scrapeIds));
                 await using var rows = await query.ExecuteReaderAsync(token);
                 while (await rows.ReadAsync(token)) withoutNumber.Add(rows.GetInt64(0));
             }
@@ -279,7 +279,7 @@ public sealed partial class MetadataSyncExecutor
         await using var db = await OpenReadOnlyAsync(token);
         await using var read = db.CreateCommand();
         read.CommandText = "SELECT Id,COALESCE(CurrentMovieId,json_extract(PayloadJson,'$.MovieId')),Status,COALESCE(ErrorMessage,ResultSummary),TaskType FROM Tasks WHERE Id IN (SELECT value FROM json_each($ids)) AND TaskType='Sync' AND json_extract(PayloadJson,'$.Trigger')='ImageRepair'";
-        read.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(ids));
+        read.Parameters.AddWithValueSafe("$ids", JsonSerializer.Serialize(ids));
         var states = new List<ImageRepairTask>();
         await using var rows = await read.ExecuteReaderAsync(token);
         while (await rows.ReadAsync(token)) states.Add(new(rows.GetInt64(0), rows.GetInt64(1), rows.GetString(2), rows.IsDBNull(3) ? null : rows.GetString(3), rows.GetString(4)));
@@ -313,7 +313,7 @@ public sealed partial class MetadataSyncExecutor
                 var protectedTypes = new HashSet<string>(StringComparer.Ordinal);
                 await using (var read = db.CreateCommand()) {
                     read.CommandText = "SELECT DISTINCT ImageType FROM Images WHERE MovieId=$id AND (IsLocked=1 OR Ownership='User')";
-                    read.Parameters.AddWithValue("$id", movie.Id);
+                    read.Parameters.AddWithValueSafe("$id", movie.Id);
                     await using var rows = await read.ExecuteReaderAsync(operation);
                     while (await rows.ReadAsync(operation)) protectedTypes.Add(
                         MediaStoragePathResolver.NormalizeResourceType(rows.GetString(0)));
@@ -445,14 +445,15 @@ public sealed partial class MetadataSyncExecutor
             string status = remaining.Length == 0 ? "Completed" : remaining.Length < missing.Length ? "CompletedWithErrors" : "Failed";
             // Local restoration may have repaired one type before the first missing snapshot.
             if (status == "Failed" && notes.Any(note => note.Contains("已恢复"))) status = "CompletedWithErrors";
-            static string Label(string t) => t switch { "Poster" => "封面图", "Fanart" => "背景图", "Preview" => "剧照", "Thumbnail" => "缩略图", _ => t };
+            static string Label(string t) => MetadataHealthRules.UserLabelFor(t);
             string[] distinctRepaired = repairedTypes.Distinct(StringComparer.OrdinalIgnoreCase).Select(Label).ToArray();
+            string[] remainingLabels = remaining.Select(Label).ToArray();
             string repairedSummary = distinctRepaired.Length > 0
                 ? $"已补充：{string.Join("、", distinctRepaired)}。"
-                : (includePreview ? "Poster、Fanart 和 Preview 均已正常。" : "Poster 和 Fanart 均已正常。");
+                : (includePreview ? "封面、背景图和预览图均已正常。" : "封面和背景图均已正常。");
             string message = remaining.Length == 0
                 ? repairedSummary
-                : $"{(distinctRepaired.Length > 0 ? $"已补充 {string.Join("、", distinctRepaired)}，" : "")}仍缺少 {string.Join("、", remaining)}。{string.Join(" ", notes.Concat(errors))}";
+                : $"{(distinctRepaired.Length > 0 ? $"已补充 {string.Join("、", distinctRepaired)}，" : "")}仍缺少 {string.Join("、", remainingLabels)}。{string.Join(" ", notes.Concat(errors))}";
             await using var finish = await OpenAsync();
             await ExecuteAsync(finish, "UPDATE Tasks SET Status=$status,Stage=$status,Progress=100,CompletedItems=1,ResultSummary=$summary,ErrorMessage=$error,CompletedAt=$at,UpdatedAt=$at WHERE Id=$id",
                 ("$status", status), ("$summary", message), ("$error", status == "Completed" ? null : message), ("$at", Now()), ("$id", taskId));

@@ -33,24 +33,66 @@ export async function chooseAndReplaceMovieImage(movieId: number, type: string, 
   return result
 }
 
-export async function chooseAndReplaceActorAvatar(actorId: number) {
+export interface ActorAvatarCropPayload {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export interface PendingActorAvatarSelection {
+  previewUrl: string
+  fileName: string
+  mode: 'upload' | 'replace'
+  file?: Blob
+  path?: string
+}
+
+export async function pickActorAvatarForCrop(): Promise<PendingActorAvatarSelection | undefined> {
   const selected = await selectFile('image', '.jpg,.jpeg,.png,.webp,.gif')
   if (!selected) return undefined
-  let result
   if (selected.file) {
-    result = await bridge.uploadActorAvatar(actorId, selected.file, selected.file.name)
-  } else {
-    const selectedPath = selected.path ?? null
-    if (!selectedPath) return undefined
-    if (isDesktopClient() && currentClientRuntime()?.serverMode === 'Remote') {
-      const raw = await invoke<ArrayBuffer | number[]>('read_image_file', { path: selectedPath })
-      const bytes = raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw)
-      const fileName = pathBaseName(selectedPath, `avatar-${Date.now()}.jpg`)
-      result = await bridge.uploadActorAvatar(actorId, new Blob([bytes], { type: mimeFor(selectedPath) }), fileName)
-    } else if (isDesktopClient()) {
-      result = await bridge.replaceActorAvatar(actorId, selectedPath)
+    return {
+      mode: 'upload',
+      file: selected.file,
+      fileName: selected.file.name,
+      previewUrl: URL.createObjectURL(selected.file),
     }
+  }
+  const selectedPath = selected.path ?? null
+  if (!selectedPath || !isDesktopClient()) return undefined
+  const raw = await invoke<ArrayBuffer | number[]>('read_image_file', { path: selectedPath })
+  const bytes = raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw)
+  const blob = new Blob([bytes], { type: mimeFor(selectedPath) })
+  const fileName = pathBaseName(selectedPath, `avatar-${Date.now()}.jpg`)
+  const previewUrl = URL.createObjectURL(blob)
+  if (currentClientRuntime()?.serverMode === 'Remote') {
+    return { mode: 'upload', file: blob, fileName, previewUrl }
+  }
+  return { mode: 'replace', path: selectedPath, fileName, previewUrl }
+}
+
+export async function commitActorAvatarSelection(
+  actorId: number,
+  selection: PendingActorAvatarSelection,
+  crop?: ActorAvatarCropPayload,
+) {
+  let result
+  if (selection.mode === 'upload' && selection.file) {
+    result = await bridge.uploadActorAvatar(actorId, selection.file, selection.fileName, crop)
+  } else if (selection.mode === 'replace' && selection.path) {
+    result = await bridge.replaceActorAvatar(actorId, selection.path, crop)
   }
   if (result) invalidateActorAvatar(actorId)
   return result
+}
+
+export async function chooseAndReplaceActorAvatar(actorId: number, crop?: ActorAvatarCropPayload) {
+  const picked = await pickActorAvatarForCrop()
+  if (!picked) return undefined
+  try {
+    return await commitActorAvatarSelection(actorId, picked, crop)
+  } finally {
+    URL.revokeObjectURL(picked.previewUrl)
+  }
 }

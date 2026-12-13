@@ -420,7 +420,7 @@ public sealed class MovieMetadataEditorService(
                 await using SqliteCommand actorCmd = connection.CreateCommand();
                 actorCmd.Transaction = transaction;
                 actorCmd.CommandText = "SELECT ActorId FROM MovieActors WHERE MovieId=$id";
-                actorCmd.Parameters.AddWithValue("$id", movieId);
+                actorCmd.Parameters.AddWithValueSafe("$id", movieId);
                 await using SqliteDataReader actorReader = await actorCmd.ExecuteReaderAsync(cancellationToken);
                 while (await actorReader.ReadAsync(cancellationToken))
                     existingMovieActorIds.Add(actorReader.GetInt64(0));
@@ -519,7 +519,7 @@ public sealed class MovieMetadataEditorService(
         await using (SqliteCommand q = connection.CreateCommand()) {
             q.Transaction = transaction;
             q.CommandText = "SELECT TagId FROM MovieTags WHERE MovieId=$id";
-            q.Parameters.AddWithValue("$id", movieId);
+            q.Parameters.AddWithValueSafe("$id", movieId);
             await using SqliteDataReader r = await q.ExecuteReaderAsync(token);
             while (await r.ReadAsync(token)) previousTagIds.Add(r.GetInt64(0));
         }
@@ -701,7 +701,7 @@ public sealed class MovieMetadataEditorService(
 
         await using SqliteCommand cmd = connection.CreateCommand();
         cmd.CommandText = $"SELECT f.FileName,f.FilePath{libCol}{folderCol}{readOnlyCol} FROM MediaFiles f{join} WHERE f.MovieId=$id ORDER BY f.IsPrimary DESC,f.Id LIMIT 1";
-        cmd.Parameters.AddWithValue("$id", movieId);
+        cmd.Parameters.AddWithValueSafe("$id", movieId);
         await using SqliteDataReader reader = await cmd.ExecuteReaderAsync(token);
         if (!await reader.ReadAsync(token)) return ("Standard", null, null);
         string? fileName = reader.IsDBNull(0) ? null : reader.GetString(0);
@@ -721,7 +721,7 @@ public sealed class MovieMetadataEditorService(
         cmd.CommandText = hasCol
             ? "SELECT COALESCE(UserRating,0),COALESCE(HasUserRating,0) FROM UserMovieState WHERE MovieId=$id"
             : "SELECT COALESCE(UserRating,0),CASE WHEN COALESCE(UserRating,0)>0 THEN 1 ELSE 0 END FROM UserMovieState WHERE MovieId=$id";
-        cmd.Parameters.AddWithValue("$id", movieId);
+        cmd.Parameters.AddWithValueSafe("$id", movieId);
         await using SqliteDataReader reader = await cmd.ExecuteReaderAsync(token);
         if (!await reader.ReadAsync(token)) return (0, false);
         double rating = reader.GetDouble(0);
@@ -733,8 +733,8 @@ public sealed class MovieMetadataEditorService(
     {
         await using SqliteCommand cmd = connection.CreateCommand();
         cmd.CommandText = "SELECT e.Name FROM Studios e JOIN MovieStudios r ON r.StudioId=e.Id WHERE r.MovieId=$id AND r.RelationType=$rel ORDER BY e.Name LIMIT 1";
-        cmd.Parameters.AddWithValue("$id", movieId);
-        cmd.Parameters.AddWithValue("$rel", relationType);
+        cmd.Parameters.AddWithValueSafe("$id", movieId);
+        cmd.Parameters.AddWithValueSafe("$rel", relationType);
         return (await cmd.ExecuteScalarAsync(token))?.ToString();
     }
 
@@ -743,7 +743,7 @@ public sealed class MovieMetadataEditorService(
         await using SqliteCommand cmd = connection.CreateCommand();
         cmd.Transaction = transaction;
         cmd.CommandText = "SELECT Code,Title,OriginalTitle,Description,ReleaseDate,DurationSeconds,ProviderRating FROM Movies WHERE Id=$id";
-        cmd.Parameters.AddWithValue("$id", movieId);
+        cmd.Parameters.AddWithValueSafe("$id", movieId);
         await using SqliteDataReader r = await cmd.ExecuteReaderAsync(token);
         if (!await r.ReadAsync(token)) return null;
         return new(
@@ -773,7 +773,7 @@ public sealed class MovieMetadataEditorService(
     {
         await using SqliteCommand cmd = c.CreateCommand();
         cmd.CommandText = sql;
-        cmd.Parameters.AddWithValue("$id", movieId);
+        cmd.Parameters.AddWithValueSafe("$id", movieId);
         return (await cmd.ExecuteScalarAsync(token))?.ToString();
     }
 
@@ -781,7 +781,7 @@ public sealed class MovieMetadataEditorService(
     {
         await using SqliteCommand cmd = c.CreateCommand();
         cmd.CommandText = sql;
-        cmd.Parameters.AddWithValue("$id", movieId);
+        cmd.Parameters.AddWithValueSafe("$id", movieId);
         var values = new List<string>();
         await using SqliteDataReader reader = await cmd.ExecuteReaderAsync(token);
         while (await reader.ReadAsync(token)) values.Add(reader.GetString(0));
@@ -800,7 +800,7 @@ public sealed class MovieMetadataEditorService(
         await using SqliteCommand cmd = c.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = sql;
-        foreach (var (n, v) in p) cmd.Parameters.AddWithValue(n, v ?? DBNull.Value);
+        foreach (var (n, v) in p) cmd.Parameters.AddWithValueSafe(n, v ?? DBNull.Value);
         await cmd.ExecuteNonQueryAsync(token);
     }
 
@@ -810,7 +810,7 @@ public sealed class MovieMetadataEditorService(
         await using SqliteCommand cmd = c.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = sql;
-        foreach (var (n, v) in p) cmd.Parameters.AddWithValue(n, v ?? DBNull.Value);
+        foreach (var (n, v) in p) cmd.Parameters.AddWithValueSafe(n, v ?? DBNull.Value);
         return Convert.ToInt64(await cmd.ExecuteScalarAsync(token) ?? 0L);
     }
 
@@ -819,7 +819,7 @@ public sealed class MovieMetadataEditorService(
         await using SqliteCommand cmd = c.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = sql;
-        foreach (var (n, v) in p) cmd.Parameters.AddWithValue(n, v ?? DBNull.Value);
+        foreach (var (n, v) in p) cmd.Parameters.AddWithValueSafe(n, v ?? DBNull.Value);
         return Convert.ToInt64(await cmd.ExecuteScalarAsync(token) ?? 0L);
     }
 

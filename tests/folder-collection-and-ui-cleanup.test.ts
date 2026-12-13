@@ -31,8 +31,8 @@ test('SettingsPage removes duplicate DiagnosticsCardWall from both plugins and d
 test('LibrariesPage provides unified top scan-all buttons and moves single-library scan to card menu', () => {
   const libraries = read('src/pages/LibrariesPage.tsx')
   const bridge = read('src/services/bridge.ts')
-  assert.match(bridge, /scanAllLibraries:\s*\(fullScan = false, autoSync = true\)/)
-  assert.match(libraries, /bridge\.scanAllLibraries\(fullScan, true\)/)
+  assert.match(bridge, /scanAllLibraries:\s*\(fullScan = false, autoSync = true, forceRefresh = false\)/)
+  assert.match(libraries, /bridge\.scanAllLibraries\(fullScan, true, forceRefresh \|\| fullScan\)/)
   assert.match(libraries, /scanAll\(false\)/)
   assert.match(libraries, /scanAll\(true\)/)
   assert.match(libraries, /单库增量扫描/)

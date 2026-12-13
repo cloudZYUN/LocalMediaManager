@@ -8,12 +8,13 @@ namespace LocalMediaManager.Bridge;
 /// <summary>Adapter for the Amane API client. It only returns metadata; LMM's existing importers persist it.</summary>
 public sealed class AmaneProvider(IHttpClientFactory? clients = null, AdaptiveMetadataConcurrency? adaptiveConcurrency = null) : IMetadataProvider
 {
-    // Successful isolated samples completed in 2.0–23.7 s historically and 8.2–32.5 s
-    // in the latest network run. Keep enough room for the observed slow success while
-    // preventing a failed upstream/source from occupying the single sync worker for minutes.
-    internal const int MaximumSyncWaitSeconds = 28;
-    internal const int DeepRetryMaxSyncWaitSeconds = 65;
+    // The user-configured Amane timeout (15–180 s) is authoritative. The old
+    // 28 s silent ceiling cut off legitimately slow external NAS queues.
+    internal const int MaximumSyncWaitSeconds = 180;
+    internal const int DeepRetryMaxSyncWaitSeconds = 180;
+    private const int DeepRetryMinimumSyncWaitSeconds = 65;
     private readonly SemaphoreSlim deepRetryGate = new(6, 6);
+    private readonly AdaptiveLaneGate standaloneAmaneGate = new(3);
 
     public string Name => "Amane";
 
@@ -40,8 +41,13 @@ public sealed class AmaneProvider(IHttpClientFactory? clients = null, AdaptiveMe
 
     private async Task<ProviderMetadata?> GetMetadataWithAdaptiveAsync(MetadataSearchResult result, MetadataProviderContext settings, CancellationToken cancellationToken)
     {
-        if (adaptiveConcurrency is null)
+        int maxConcurrent = settings.Amane.MaxConcurrent <= 0 ? 3 : Math.Clamp(settings.Amane.MaxConcurrent, 1, 12);
+        if (adaptiveConcurrency is null) {
+            standaloneAmaneGate.SetCapacity(maxConcurrent);
+            using IDisposable standaloneLease = await standaloneAmaneGate.EnterAsync(cancellationToken);
             return await GetMetadataCoreAsync(result, settings, cancellationToken);
+        }
+        adaptiveConcurrency.SetMaxCapacity(MetadataConcurrencyLane.AmanePolling, maxConcurrent);
         using IDisposable lease = await adaptiveConcurrency.EnterAsync(MetadataConcurrencyLane.AmanePolling, cancellationToken);
         try
         {
@@ -60,11 +66,10 @@ public sealed class AmaneProvider(IHttpClientFactory? clients = null, AdaptiveMe
     {
         if (!settings.Amane.Enabled) return null;
 
-        int maxWait = settings.DeepRetry ? DeepRetryMaxSyncWaitSeconds : MaximumSyncWaitSeconds;
-        int configured = settings.DeepRetry
-            ? Math.Max(settings.Amane.TimeoutSeconds, DeepRetryMaxSyncWaitSeconds)
-            : settings.Amane.TimeoutSeconds;
-        int budgetSeconds = Math.Min(Math.Max(configured, 1), maxWait);
+        int configured = Math.Clamp(settings.Amane.TimeoutSeconds, 1, MaximumSyncWaitSeconds);
+        int budgetSeconds = settings.DeepRetry
+            ? Math.Clamp(Math.Max(configured, DeepRetryMinimumSyncWaitSeconds), 1, DeepRetryMaxSyncWaitSeconds)
+            : configured;
         TimeSpan budget = TimeSpan.FromSeconds(budgetSeconds);
         using HttpClient client = CreateClient(settings);
         client.Timeout = budget;
@@ -72,12 +77,27 @@ public sealed class AmaneProvider(IHttpClientFactory? clients = null, AdaptiveMe
         Stopwatch total = Stopwatch.StartNew();
 
         string primaryNumber = AmaneApiClient.NormalizeNumber(result.Code);
-        IReadOnlyList<string> candidates = MovieNumberFallback.QueryCandidates(primaryNumber);
+        IReadOnlyList<string> candidates = MovieNumberFallback.QueryCandidatesWithOfficialSuffix(primaryNumber);
+        bool cacheBypassAttempted = false;
         for (int index = 0; index < candidates.Count; index++) {
             string queryNumber = candidates[index];
             ProviderMetadata? mapped = await TryFetchSingleNumberAsync(api, queryNumber, budget, budgetSeconds, total, settings, cancellationToken);
-            if (mapped is not null)
+            if (mapped is not null) {
+                if (!cacheBypassAttempted && mapped.CacheHit && !settings.ForceRefresh
+                    && settings.AllowIncompleteCacheBypass
+                    && MetadataCompletenessPolicy.HasCompletableGap(mapped, settings.CurrentMoviePath)) {
+                    cacheBypassAttempted = true;
+                    await LogAsync(settings, "Amane 缓存结果缺少可补全字段，按用户重试/补全请求强制穿透缓存一次。", cancellationToken);
+                    try {
+                        ProviderMetadata? forced = await TryFetchSingleNumberAsync(api, queryNumber, budget, budgetSeconds, total,
+                            settings with { ForceRefresh = true, AllowIncompleteCacheBypass = false }, cancellationToken);
+                        if (forced is not null) return forced;
+                    } catch (Exception error) when (error is not OperationCanceledException || !cancellationToken.IsCancellationRequested) {
+                        await LogAsync(settings, $"Amane 缓存穿透失败，保留已命中缓存：{DescribeError(error, settings.Amane.ApiToken)}。", cancellationToken);
+                    }
+                }
                 return mapped;
+            }
             if (index + 1 < candidates.Count && budget - total.Elapsed > TimeSpan.FromMilliseconds(250)) {
                 await LogAsync(settings, $"Amane 按番号 {queryNumber} 未命中，尝试回退番号：{candidates[index + 1]}。", cancellationToken);
                 continue;
@@ -259,7 +279,9 @@ public sealed class AmaneProvider(IHttpClientFactory? clients = null, AdaptiveMe
             ActorImages: actorImages is { Count: > 0 } ? actorImages : null,
             FallbackImages: fallbackImages);
         if (settings.ResponseCapture is not null) await settings.ResponseCapture(Name, "json", raw, cancellationToken);
-        return ProviderMetadataEvidence.Attach(mapped, Name, raw, 0.9);
+        return ProviderMetadataEvidence.Attach(mapped, Name, raw, 0.9) with {
+            CacheHit = outcomeSummary.Contains("cache_hit", StringComparison.OrdinalIgnoreCase),
+        };
     }
 
     private static async Task<IReadOnlyList<ActorImageMetadata>> ReadCachedActorImagesAsync(
@@ -301,7 +323,7 @@ public sealed class AmaneProvider(IHttpClientFactory? clients = null, AdaptiveMe
         if (!settings.Amane.Enabled) return new(false, Name, "Amane 未启用。", timer.ElapsedMilliseconds);
         try {
             using HttpClient client = CreateClient(settings);
-            client.Timeout = TimeSpan.FromSeconds(Math.Min(settings.Amane.TimeoutSeconds, 30));
+            client.Timeout = TimeSpan.FromSeconds(Math.Clamp(settings.Amane.TimeoutSeconds, 5, 180));
             AmaneConnection connection = await new AmaneApiClient(client, settings.Amane.BaseUrl, settings.Amane.ApiToken).InspectAsync(cancellationToken);
             return new(true, Name, $"Amane API 已连接，版本 {connection.Version}。", timer.ElapsedMilliseconds);
         } catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TaskCanceledException or ArgumentException) {

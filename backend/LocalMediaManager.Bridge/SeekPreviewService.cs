@@ -502,8 +502,8 @@ public sealed class SeekPreviewService(
                      WHERE f.Id=$fileId AND f.MovieId=$movieId AND f.MediaType='Video' AND COALESCE(f.ExistsState,'')<>'Missing'
                      LIMIT 1
                     """;
-                command.Parameters.AddWithValue("$fileId", mediaFileId.Value);
-                command.Parameters.AddWithValue("$movieId", movieId);
+                command.Parameters.AddWithValueSafe("$fileId", mediaFileId.Value);
+                command.Parameters.AddWithValueSafe("$movieId", movieId);
             } else {
                 command.CommandText = """
                     SELECT f.Id, COALESCE(f.FilePath,''), COALESCE(NULLIF(f.DurationSeconds,0), m.DurationSeconds, 0)
@@ -513,7 +513,7 @@ public sealed class SeekPreviewService(
                      ORDER BY f.IsPrimary DESC, f.Id
                      LIMIT 1
                     """;
-                command.Parameters.AddWithValue("$movieId", movieId);
+                command.Parameters.AddWithValueSafe("$movieId", movieId);
             }
             await using SqliteDataReader reader = await command.ExecuteReaderAsync(token);
             if (!await reader.ReadAsync(token)) return null;

@@ -757,7 +757,6 @@ public sealed class ImageAssetWorkflowTests : IAsyncLifetime
         await using var service = new ImageAssetService(Database, ImageRoot);
         using CancellationTokenSource firstWaiter = new();
         Task<ImageAssetContent?> cancelled = service.ResolveMovieAsync(45, "thumbnail", firstWaiter.Token);
-        await Task.Delay(5);
         Task<ImageAssetContent?> remaining = service.ResolveMovieAsync(45, "thumbnail");
         firstWaiter.Cancel();
 

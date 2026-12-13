@@ -110,7 +110,7 @@ public sealed class DuplicateOrganizerWorkflowService(string databasePath, SafeD
         var existingMovies = new HashSet<long>();
         await using (SqliteCommand existCommand = connection.CreateCommand()) {
             existCommand.CommandText = "SELECT Id FROM Movies WHERE Id IN (SELECT value FROM json_each($ids))";
-            existCommand.Parameters.AddWithValue("$ids", idsJson);
+            existCommand.Parameters.AddWithValueSafe("$ids", idsJson);
             await using SqliteDataReader reader = await existCommand.ExecuteReaderAsync(token);
             while (await reader.ReadAsync(token)) existingMovies.Add(reader.GetInt64(0));
         }
@@ -123,7 +123,7 @@ public sealed class DuplicateOrganizerWorkflowService(string databasePath, SafeD
                   FROM UserMovieState
                  WHERE MovieId IN (SELECT value FROM json_each($ids))
                 """;
-            command.Parameters.AddWithValue("$ids", idsJson);
+            command.Parameters.AddWithValueSafe("$ids", idsJson);
             await using SqliteDataReader reader = await command.ExecuteReaderAsync(token);
             while (await reader.ReadAsync(token)) {
                 long movieId = reader.GetInt64(0);
@@ -140,7 +140,7 @@ public sealed class DuplicateOrganizerWorkflowService(string databasePath, SafeD
                  WHERE mt.MovieId IN (SELECT value FROM json_each($ids))
                  ORDER BY t.Name COLLATE NOCASE
                 """;
-            tagsCommand.Parameters.AddWithValue("$ids", idsJson);
+            tagsCommand.Parameters.AddWithValueSafe("$ids", idsJson);
             await using SqliteDataReader reader = await tagsCommand.ExecuteReaderAsync(token);
             while (await reader.ReadAsync(token)) {
                 long movieId = reader.GetInt64(0);

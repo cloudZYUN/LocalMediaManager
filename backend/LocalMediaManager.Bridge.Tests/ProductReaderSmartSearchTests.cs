@@ -91,6 +91,21 @@ public sealed class ProductReaderSmartSearchTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AllMissingMovieIsHiddenFromSearchDashboardFavoritesAndRecent()
+    {
+        await using (var connection = await Open()) {
+            await Execute(connection, "UPDATE MediaFiles SET ExistsState='Missing' WHERE MovieId=3");
+            await Execute(connection, "UPDATE UserMovieState SET HasUserRating=1,UserRating=5,PlayCount=3,LastPlayedAt=$at WHERE MovieId=3", ("$at", At));
+        }
+        GlobalSearchDto search = await ProductReader.SearchAsync(Database, "http://localhost", "其他", 10);
+        Assert.DoesNotContain(search.Movies, item => item.DataId == 3);
+        DashboardDto dashboard = await ProductReader.ReadDashboardAsync(Database, "http://localhost", null);
+        Assert.Equal(2, dashboard.MovieCount);
+        Assert.Equal(2, dashboard.FavoriteCount);
+        Assert.Equal(1, dashboard.PlayedCount);
+    }
+
+    [Fact]
     public async Task PlainKeywordsUseAndAcrossTerms()
     {
         MediaPageDto result = await Search("办公室 长发");

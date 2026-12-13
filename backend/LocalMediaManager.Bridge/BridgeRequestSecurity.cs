@@ -17,6 +17,14 @@ public static class BridgeRequestSecurity
     public static bool IsAllowedBrowserOrigin(string origin) =>
         AllowedOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Explicit internal-session gate for sensitive NAS host operations.
+    /// Remote Edge/Gateway must inject this header after their LAN checks.</summary>
+    public static bool HasValidInternalSession(HttpContext context, string? sessionToken) =>
+        !string.IsNullOrWhiteSpace(sessionToken)
+        && context.Request.Headers.TryGetValue("X-LMM-Session", out var supplied)
+        && supplied.Count == 1
+        && string.Equals(supplied[0], sessionToken, StringComparison.Ordinal);
+
     public static bool RequiresSession(string method, string path)
     {
         if (method.Equals("OPTIONS", StringComparison.OrdinalIgnoreCase)) return false;

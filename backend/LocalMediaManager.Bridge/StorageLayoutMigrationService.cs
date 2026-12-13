@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Xml.Linq;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Hosting;
 
@@ -18,7 +19,8 @@ public sealed record StorageLayoutMigrationItemPreviewDto(
     string Action,
     bool HasConflict,
     string? Conflict,
-    IReadOnlyList<string> SampleMoves);
+    IReadOnlyList<string> SampleMoves,
+    int AutoMergedAssets = 0);
 
 public sealed record StorageLayoutMigrationPreviewDto(
     long LibraryId,
@@ -36,7 +38,8 @@ public sealed record StorageLayoutMigrationPreviewDto(
     int SubtitleMigrations,
     IReadOnlyList<StorageLayoutMigrationItemPreviewDto> Items,
     IReadOnlyList<string> Warnings,
-    string ConfirmationToken);
+    string ConfirmationToken,
+    int AutoMergedAssets = 0);
 
 public sealed record StorageLayoutMigrationExecuteCommand(
     long LibraryId,
@@ -66,8 +69,8 @@ public sealed class StorageLayoutMigrationService(
     private static readonly StringComparer PathCmp = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
     private static readonly StringComparison PathComp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
     private static readonly HashSet<string> CompanionSubtitleExts = new(StringComparer.OrdinalIgnoreCase) { ".srt", ".ass", ".ssa", ".vtt", ".sub", ".idx" };
-    private static readonly HashSet<string> ManagedSubtitleExts = new(StringComparer.OrdinalIgnoreCase) { ".srt", ".ass", ".ssa", ".vtt" };
-    private static readonly HashSet<string> SafeDeleteAssetExts = new(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".png", ".webp", ".gif", ".nfo", ".srt", ".ass", ".ssa", ".vtt" };
+    private static readonly HashSet<string> ManagedSubtitleExts = new(StringComparer.OrdinalIgnoreCase) { ".srt", ".ass", ".ssa", ".vtt", ".sub", ".idx" };
+    private static readonly HashSet<string> SafeDeleteAssetExts = new(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".png", ".webp", ".gif", ".nfo", ".srt", ".ass", ".ssa", ".vtt", ".sub", ".idx" };
     private static readonly HashSet<string> ProtectedVideoExts = new(StringComparer.OrdinalIgnoreCase) { ".mp4", ".mkv", ".avi", ".wmv", ".mov", ".m4v", ".ts", ".m2ts", ".flv", ".webm", ".rmvb", ".iso", ".mpg", ".mpeg" };
     private static readonly SemaphoreSlim SyncFolderClaimGate = new(1, 1);
     private static readonly HashSet<string> ReservedWindowsNames = new(StringComparer.OrdinalIgnoreCase)
@@ -103,7 +106,8 @@ public sealed class StorageLayoutMigrationService(
         string? CurrentMovieNfoPath,
         List<NfoDocRow> NfoDocRows,
         List<(string SourcePath, string DestinationPath)> SubtitleMoves,
-        List<string> SampleMoves);
+        List<string> SampleMoves,
+        int AutoMergedAssets);
 
     private sealed record MigrationPlan(
         long LibraryId,
@@ -129,6 +133,7 @@ public sealed class StorageLayoutMigrationService(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var errorBackoff = new WorkerErrorBackoff("StorageLayoutMigration runner");
         try { await RecoverInterruptedAsync(stoppingToken).ConfigureAwait(false); }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
         catch (Exception ex) { Console.Error.WriteLine($"StorageLayoutMigration recovery skipped: {ex}"); }
@@ -139,6 +144,7 @@ public sealed class StorageLayoutMigrationService(
             {
                 await SqlitePriority.WaitForBackgroundTurnAsync(stoppingToken).ConfigureAwait(false);
                 long? taskId = await SqliteBusyRetry.ExecuteAsync(ClaimAsync, stoppingToken).ConfigureAwait(false);
+                errorBackoff.Reset();
                 if (taskId is null)
                 {
                     await queueSignal.WaitAsync(TimeSpan.FromSeconds(3), stoppingToken).ConfigureAwait(false);
@@ -153,8 +159,7 @@ public sealed class StorageLayoutMigrationService(
             catch (Exception ex)
             {
                 SqliteLockDiagnostics.ObserveException(ex, "migration worker", worker: nameof(StorageLayoutMigrationService));
-                Console.Error.WriteLine($"StorageLayoutMigration runner: {ex}");
-                await Task.Delay(1000, stoppingToken).ConfigureAwait(false);
+                await errorBackoff.DelayAfterFailureAsync(ex, stoppingToken).ConfigureAwait(false);
             }
         }
     }
@@ -173,6 +178,7 @@ public sealed class StorageLayoutMigrationService(
         int assetMoves = plan.Movies.Where(m => !m.HasConflict).Sum(m => m.AssetCopies.Count(c => c.Kind is "Image" or "Subtitle"));
         int nfoMoves = plan.Movies.Where(m => !m.HasConflict).Sum(m => m.AssetCopies.Count(c => c.Kind == "NFO"));
         int subMoves = plan.Movies.Where(m => !m.HasConflict).Sum(m => m.SubtitleMoves.Count + m.AssetCopies.Count(c => c.Kind == "Subtitle"));
+        int autoMergedAssets = plan.Movies.Sum(m => m.AutoMergedAssets);
 
         var previewItems = plan.Movies
             .OrderByDescending(m => m.HasConflict)
@@ -180,7 +186,7 @@ public sealed class StorageLayoutMigrationService(
             .ThenBy(m => m.MovieId)
             .Take(250)
             .Select(m => new StorageLayoutMigrationItemPreviewDto(
-                m.MovieId, m.Code, m.Title, m.Action, m.HasConflict, m.Conflict, m.SampleMoves))
+                m.MovieId, m.Code, m.Title, m.Action, m.HasConflict, m.Conflict, m.SampleMoves, m.AutoMergedAssets))
             .ToArray();
 
         return new(
@@ -199,7 +205,8 @@ public sealed class StorageLayoutMigrationService(
             subMoves,
             previewItems,
             plan.Warnings,
-            token);
+            token,
+            autoMergedAssets);
     }
 
     public async Task<StorageLayoutMigrationLaunchResult> ExecuteConfirmedAsync(
@@ -241,10 +248,10 @@ public sealed class StorageLayoutMigrationService(
                 VALUES('StorageLayoutMigration', 'Pending', 'Pending', 'Local', 0, $total, 0, $payload, $at, $at);
                 SELECT last_insert_rowid();
                 """;
-            cmd.Parameters.AddWithValue("$total", Math.Max(1, total));
-            cmd.Parameters.AddWithValue("$payload", JsonSerializer.Serialize(new MigrationTaskPayload(
+            cmd.Parameters.AddWithValueSafe("$total", Math.Max(1, total));
+            cmd.Parameters.AddWithValueSafe("$payload", JsonSerializer.Serialize(new MigrationTaskPayload(
                 input.LibraryId, normalizedTarget, input.IncludeVideos, input.SkipConflicts)));
-            cmd.Parameters.AddWithValue("$at", Now());
+            cmd.Parameters.AddWithValueSafe("$at", Now());
             long id = Convert.ToInt64(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false));
             await tx.CommitAsync(ct).ConfigureAwait(false);
             return id;
@@ -275,8 +282,8 @@ public sealed class StorageLayoutMigrationService(
                        UpdatedAt=$at
                  WHERE Id=$id AND TaskType='StorageLayoutMigration'
                 """;
-            cmd.Parameters.AddWithValue("$id", taskId);
-            cmd.Parameters.AddWithValue("$at", Now());
+            cmd.Parameters.AddWithValueSafe("$id", taskId);
+            cmd.Parameters.AddWithValueSafe("$at", Now());
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }, CancellationToken.None).ConfigureAwait(false);
         return new(taskId, "Cancelling", "已发送取消信号。");
@@ -398,6 +405,8 @@ public sealed class StorageLayoutMigrationService(
         var completedSubMoves = new List<(string Source, string Dest)>();
         var createdCopyDestinations = new List<string>();
         var copiedSourcePairs = new List<(string Source, string Dest)>();
+        var assetBackups = new List<(string Backup, string Destination)>();
+        var resolvedAssetCopies = new List<FileCopyPlan>();
 
         try
         {
@@ -419,27 +428,57 @@ public sealed class StorageLayoutMigrationService(
             foreach ((string srcSub, string dstSub) in item.SubtitleMoves)
             {
                 if (!File.Exists(srcSub) || PathCmp.Equals(srcSub, dstSub)) continue;
-                if (File.Exists(dstSub)) continue;
-                Directory.CreateDirectory(Path.GetDirectoryName(dstSub)!);
-                File.Move(srcSub, dstSub, overwrite: false);
-                completedSubMoves.Add((srcSub, dstSub));
+                string targetSub = dstSub;
+                if (File.Exists(targetSub))
+                {
+                    if (FilesEqual(srcSub, targetSub)) {
+                        copiedSourcePairs.Add((srcSub, targetSub));
+                        continue;
+                    }
+                    targetSub = UniqueAssetPath(targetSub);
+                }
+                Directory.CreateDirectory(Path.GetDirectoryName(targetSub)!);
+                File.Move(srcSub, targetSub, overwrite: false);
+                completedSubMoves.Add((srcSub, targetSub));
             }
 
             // Stage 2: Copy & SHA-256 verify non-wallcrop Images, NFO, and managed subtitles.
-            foreach (FileCopyPlan copy in item.AssetCopies)
+            // Image/NFO collisions are merged instead of blocking the whole movie; subtitles
+            // that differ are retained beside the target with a numeric suffix.
+            foreach (FileCopyPlan originalCopy in item.AssetCopies)
             {
+                FileCopyPlan copy = originalCopy;
                 if (!File.Exists(copy.SourcePath) || PathCmp.Equals(copy.SourcePath, copy.DestinationPath))
                     continue;
                 Directory.CreateDirectory(Path.GetDirectoryName(copy.DestinationPath)!);
                 if (File.Exists(copy.DestinationPath))
                 {
-                    if (!FilesEqual(copy.SourcePath, copy.DestinationPath))
-                        throw new IOException($"目标资源文件已存在且内容不一致：{copy.DestinationPath}");
-                    copiedSourcePairs.Add((copy.SourcePath, copy.DestinationPath));
-                    continue;
+                    if (FilesEqual(copy.SourcePath, copy.DestinationPath))
+                    {
+                        copiedSourcePairs.Add((copy.SourcePath, copy.DestinationPath));
+                        resolvedAssetCopies.Add(copy);
+                        continue;
+                    }
+                    if (copy.Kind == "Subtitle")
+                    {
+                        copy = copy with { DestinationPath = UniqueAssetPath(copy.DestinationPath) };
+                    }
+                    else
+                    {
+                        bool sourcePreferred = PreferSourceAsset(copy.SourcePath, copy.DestinationPath, copy.Kind);
+                        if (!sourcePreferred)
+                        {
+                            copiedSourcePairs.Add((copy.SourcePath, copy.DestinationPath));
+                            resolvedAssetCopies.Add(copy);
+                            continue;
+                        }
+                        string backup = FileMutationPaths.BackupPath(copy.DestinationPath);
+                        File.Move(copy.DestinationPath, backup);
+                        assetBackups.Add((backup, copy.DestinationPath));
+                    }
                 }
 
-                string tempDest = copy.DestinationPath + $".lmmtmp-{Guid.NewGuid():N}";
+                string tempDest = FileMutationPaths.TempPath(copy.DestinationPath);
                 try
                 {
                     await using (FileStream src = File.OpenRead(copy.SourcePath))
@@ -452,6 +491,7 @@ public sealed class StorageLayoutMigrationService(
                     File.Move(tempDest, copy.DestinationPath, overwrite: false);
                     createdCopyDestinations.Add(copy.DestinationPath);
                     copiedSourcePairs.Add((copy.SourcePath, copy.DestinationPath));
+                    resolvedAssetCopies.Add(copy);
                 }
                 catch
                 {
@@ -473,45 +513,31 @@ public sealed class StorageLayoutMigrationService(
                     await using var mfCmd = conn.CreateCommand();
                     mfCmd.Transaction = tx;
                     mfCmd.CommandText = "UPDATE MediaFiles SET FilePath=$dest, NormalizedPath=$norm, UpdatedAt=$at WHERE Id=$id";
-                    mfCmd.Parameters.AddWithValue("$dest", dstVideo);
-                    mfCmd.Parameters.AddWithValue("$norm", NormalizePath(dstVideo));
-                    mfCmd.Parameters.AddWithValue("$at", now);
-                    mfCmd.Parameters.AddWithValue("$id", mediaFileId);
+                    mfCmd.Parameters.AddWithValueSafe("$dest", dstVideo);
+                    mfCmd.Parameters.AddWithValueSafe("$norm", NormalizePath(dstVideo));
+                    mfCmd.Parameters.AddWithValueSafe("$at", now);
+                    mfCmd.Parameters.AddWithValueSafe("$id", mediaFileId);
                     await mfCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                 }
 
-                foreach (FileCopyPlan imgCopy in item.AssetCopies.Where(c => c.Kind == "Image" && c.EntityId is > 0))
-                {
-                    await using var imgCmd = conn.CreateCommand();
-                    imgCmd.Transaction = tx;
-                    imgCmd.CommandText = "UPDATE Images SET FilePath=$dest, UpdatedAt=$at WHERE Id=$id";
-                    imgCmd.Parameters.AddWithValue("$dest", imgCopy.DestinationPath);
-                    imgCmd.Parameters.AddWithValue("$at", now);
-                    imgCmd.Parameters.AddWithValue("$id", imgCopy.EntityId!.Value);
-                    await imgCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-                }
+                foreach (FileCopyPlan imgCopy in resolvedAssetCopies.Where(c => c.Kind == "Image" && c.EntityId is > 0))
+                    await UpdateImagePathWithoutDuplicateAsync(conn, tx, item.MovieId, imgCopy.EntityId!.Value,
+                        imgCopy.DestinationPath, now, ct).ConfigureAwait(false);
 
-                FileCopyPlan? nfoCopy = item.AssetCopies.FirstOrDefault(c => c.Kind == "NFO");
+                FileCopyPlan? nfoCopy = resolvedAssetCopies.FirstOrDefault(c => c.Kind == "NFO");
                 if (nfoCopy is not null)
                 {
                     await using var movCmd = conn.CreateCommand();
                     movCmd.Transaction = tx;
                     movCmd.CommandText = "UPDATE Movies SET NfoPath=$dest, UpdatedAt=$at WHERE Id=$id";
-                    movCmd.Parameters.AddWithValue("$dest", nfoCopy.DestinationPath);
-                    movCmd.Parameters.AddWithValue("$at", now);
-                    movCmd.Parameters.AddWithValue("$id", item.MovieId);
+                    movCmd.Parameters.AddWithValueSafe("$dest", nfoCopy.DestinationPath);
+                    movCmd.Parameters.AddWithValueSafe("$at", now);
+                    movCmd.Parameters.AddWithValueSafe("$id", item.MovieId);
                     await movCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
 
                     foreach (NfoDocRow nfoDoc in item.NfoDocRows)
-                    {
-                        await using var ndCmd = conn.CreateCommand();
-                        ndCmd.Transaction = tx;
-                        ndCmd.CommandText = "UPDATE NfoDocuments SET FilePath=$dest, UpdatedAt=$at WHERE Id=$id";
-                        ndCmd.Parameters.AddWithValue("$dest", nfoCopy.DestinationPath);
-                        ndCmd.Parameters.AddWithValue("$at", now);
-                        ndCmd.Parameters.AddWithValue("$id", nfoDoc.Id);
-                        await ndCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-                    }
+                        await UpdateNfoPathWithoutDuplicateAsync(conn, tx, item.MovieId, nfoDoc.Id,
+                            nfoCopy.DestinationPath, now, ct).ConfigureAwait(false);
                 }
 
                 if (await SqlitePriority.TableExistsAsync(conn, "ImageCacheEntries", ct, tx))
@@ -519,7 +545,7 @@ public sealed class StorageLayoutMigrationService(
                     await using var cacheCmd = conn.CreateCommand();
                     cacheCmd.Transaction = tx;
                     cacheCmd.CommandText = "DELETE FROM ImageCacheEntries WHERE MovieId=$m";
-                    cacheCmd.Parameters.AddWithValue("$m", item.MovieId);
+                    cacheCmd.Parameters.AddWithValueSafe("$m", item.MovieId);
                     await cacheCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                 }
 
@@ -530,24 +556,27 @@ public sealed class StorageLayoutMigrationService(
                         INSERT INTO OperationAudit(OperationType, EntityType, EntityId, BeforeJson, AfterJson, CreatedAt)
                         VALUES('StorageLayoutMigration', 'Movie', $id, $before, $after, $at)
                         """;
-                    auditCmd.Parameters.AddWithValue("$id", item.MovieId);
-                    auditCmd.Parameters.AddWithValue("$before", JsonSerializer.Serialize(new
+                    auditCmd.Parameters.AddWithValueSafe("$id", item.MovieId);
+                    auditCmd.Parameters.AddWithValueSafe("$before", JsonSerializer.Serialize(new
                     {
                         Videos = item.VideoMoves.Select(v => v.SourcePath).ToArray(),
                         Assets = item.AssetCopies.Select(a => a.SourcePath).ToArray(),
                     }));
-                    auditCmd.Parameters.AddWithValue("$after", JsonSerializer.Serialize(new
+                    auditCmd.Parameters.AddWithValueSafe("$after", JsonSerializer.Serialize(new
                     {
                         TaskId = taskId,
                         Videos = item.VideoMoves.Select(v => v.DestinationPath).ToArray(),
-                        Assets = item.AssetCopies.Select(a => a.DestinationPath).ToArray(),
+                        Assets = resolvedAssetCopies.Select(a => a.DestinationPath).ToArray(),
                     }));
-                    auditCmd.Parameters.AddWithValue("$at", now);
+                    auditCmd.Parameters.AddWithValueSafe("$at", now);
                     await auditCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                 }
 
                 await tx.CommitAsync(ct).ConfigureAwait(false);
             }, token).ConfigureAwait(false);
+
+            try { await RefreshMissingLocalNfoAsync(item, token).ConfigureAwait(false); } catch { /* best-effort local metadata refresh */ }
+            try { await RefreshMissingLocalImagesAsync(item, token).ConfigureAwait(false); } catch { /* best-effort local image refresh */ }
 
             // Stage 4 (post-commit only): Clean up superseded copies only inside safe asset roots.
             foreach ((string src, string dst) in copiedSourcePairs)
@@ -569,11 +598,21 @@ public sealed class StorageLayoutMigrationService(
                 foreach ((string src, _) in completedVideoMoves)
                     TryPruneEmptySubdirs(Path.GetDirectoryName(src), item.LibraryRoot);
             }
+            foreach ((string backup, _) in assetBackups) TryDelete(backup);
         }
         catch
         {
             // Full rollback of newly created copies, companion subtitles, and moved videos!
             foreach (string created in createdCopyDestinations) TryDelete(created);
+            foreach ((string backup, string destination) in Enumerable.Reverse(assetBackups))
+            {
+                try {
+                    if (File.Exists(backup)) {
+                        TryDelete(destination);
+                        File.Move(backup, destination);
+                    }
+                } catch { }
+            }
             foreach ((string srcSub, string dstSub) in Enumerable.Reverse(completedSubMoves))
             {
                 try { if (File.Exists(dstSub) && !File.Exists(srcSub)) File.Move(dstSub, srcSub); } catch { }
@@ -615,13 +654,15 @@ public sealed class StorageLayoutMigrationService(
         {
             bool hasFolderCol = await SqlitePriority.ColumnExistsAsync(conn, "Libraries", "IsFolder", token).ConfigureAwait(false);
             bool hasReadOnlyCol = await SqlitePriority.ColumnExistsAsync(conn, "Libraries", "IsReadOnlySidecar", token).ConfigureAwait(false);
+            bool hasStorageCol = await SqlitePriority.ColumnExistsAsync(conn, "Libraries", "StorageType", token).ConfigureAwait(false);
             string folderExpr = hasFolderCol ? "COALESCE(IsFolder,0)" : "0";
             string readOnlyExpr = hasReadOnlyCol ? "COALESCE(IsReadOnlySidecar,0)" : "0";
+            string storageExpr = hasStorageCol ? "COALESCE(StorageType,'local')" : "'local'";
 
             await using (var libCmd = conn.CreateCommand())
             {
-                libCmd.CommandText = $"SELECT Name, LibraryType, {folderExpr}, {readOnlyExpr} FROM Libraries WHERE Id=$id";
-                libCmd.Parameters.AddWithValue("$id", libraryId);
+                libCmd.CommandText = $"SELECT Name, LibraryType, {folderExpr}, {readOnlyExpr}, {storageExpr} FROM Libraries WHERE Id=$id";
+                libCmd.Parameters.AddWithValueSafe("$id", libraryId);
                 await using var r = await libCmd.ExecuteReaderAsync(token).ConfigureAwait(false);
                 if (!await r.ReadAsync(token).ConfigureAwait(false))
                     throw new KeyNotFoundException("媒体库不存在。");
@@ -629,6 +670,9 @@ public sealed class StorageLayoutMigrationService(
                 string libType = r.IsDBNull(1) ? "Standard" : r.GetString(1);
                 bool isFolder = !r.IsDBNull(2) && r.GetInt64(2) == 1;
                 bool isReadOnly = !r.IsDBNull(3) && r.GetInt64(3) == 1;
+                string storageType = r.IsDBNull(4) ? "local" : r.GetString(4);
+                if (storageType is "cloud_mount" or "remote_cloud")
+                    throw new ArgumentException("网盘挂载或远程媒体库不支持文件系统整理（防风控）。");
                 string effectiveType = MediaLibraryType.ResolveEffectiveTypeName(libType, isFolder, isReadOnly);
                 if (!string.Equals(effectiveType, nameof(LibraryType.Standard), StringComparison.OrdinalIgnoreCase))
                     throw new ArgumentException($"媒体库「{libraryName}」不是标准媒体库（当前为只读/本地类型），不支持切换为一部一目录或搬移原片。");
@@ -641,7 +685,7 @@ public sealed class StorageLayoutMigrationService(
             await using (var lfCmd = conn.CreateCommand())
             {
                 lfCmd.CommandText = "SELECT FolderPath FROM LibraryFolders WHERE LibraryId=$lib AND IsEnabled=1 AND trim(COALESCE(FolderPath,''))<>'' ORDER BY Id";
-                lfCmd.Parameters.AddWithValue("$lib", libraryId);
+                lfCmd.Parameters.AddWithValueSafe("$lib", libraryId);
                 await using var r = await lfCmd.ExecuteReaderAsync(token).ConfigureAwait(false);
                 while (await r.ReadAsync(token).ConfigureAwait(false))
                 {
@@ -664,7 +708,7 @@ public sealed class StorageLayoutMigrationService(
                      WHERE f.LibraryId=$lib AND f.MediaType='Video' AND COALESCE(f.ExistsState,'')<>'Missing'
                      ORDER BY m.Id ASC
                     """;
-                mCmd.Parameters.AddWithValue("$lib", libraryId);
+                mCmd.Parameters.AddWithValueSafe("$lib", libraryId);
                 await using var r = await mCmd.ExecuteReaderAsync(token).ConfigureAwait(false);
                 while (await r.ReadAsync(token).ConfigureAwait(false))
                 {
@@ -697,7 +741,7 @@ public sealed class StorageLayoutMigrationService(
                      WHERE LibraryId=$lib AND MediaType='Video' AND COALESCE(ExistsState,'')<>'Missing'
                      ORDER BY IsPrimary DESC, Id ASC
                     """;
-                vCmd.Parameters.AddWithValue("$lib", libraryId);
+                vCmd.Parameters.AddWithValueSafe("$lib", libraryId);
                 await using var r = await vCmd.ExecuteReaderAsync(token).ConfigureAwait(false);
                 while (await r.ReadAsync(token).ConfigureAwait(false))
                 {
@@ -727,7 +771,7 @@ public sealed class StorageLayoutMigrationService(
                        AND trim(COALESCE(FilePath,''))<>''
                      ORDER BY IsLocked DESC, IsPrimary DESC, Id ASC
                     """;
-                iCmd.Parameters.AddWithValue("$ids", idsJson);
+                iCmd.Parameters.AddWithValueSafe("$ids", idsJson);
                 await using var r = await iCmd.ExecuteReaderAsync(token).ConfigureAwait(false);
                 var perMovieTypeCount = new Dictionary<(long, string), int>();
                 while (await r.ReadAsync(token).ConfigureAwait(false))
@@ -746,7 +790,7 @@ public sealed class StorageLayoutMigrationService(
             {
                 await using var nCmd = conn.CreateCommand();
                 nCmd.CommandText = "SELECT MovieId, Id, FilePath FROM NfoDocuments WHERE MovieId IN (SELECT value FROM json_each($ids)) AND trim(COALESCE(FilePath,''))<>''";
-                nCmd.Parameters.AddWithValue("$ids", idsJson);
+                nCmd.Parameters.AddWithValueSafe("$ids", idsJson);
                 await using var r = await nCmd.ExecuteReaderAsync(token).ConfigureAwait(false);
                 while (await r.ReadAsync(token).ConfigureAwait(false))
                 {
@@ -777,6 +821,7 @@ public sealed class StorageLayoutMigrationService(
             var sampleMoves = new List<string>();
             string? conflict = null;
             string? targetMovieDir = null;
+            int autoMergedAssets = 0;
 
             string movieNumSegment = !string.IsNullOrWhiteSpace(code)
                 ? SafeSegment(code.ToUpperInvariant())
@@ -853,7 +898,7 @@ public sealed class StorageLayoutMigrationService(
                                         string fStem = Path.GetFileNameWithoutExtension(file);
                                         if (fStem.Equals(stem, PathComp) || fStem.StartsWith(stem + ".", PathComp))
                                         {
-                                            string destS = Path.Combine(targetMovieDir, Path.GetFileName(file));
+                                            string destS = FileMutationPaths.SafePath(Path.Combine(targetMovieDir, Path.GetFileName(file)));
                                             if (!PathCmp.Equals(file, destS) && !subMoves.Any(s => PathCmp.Equals(s.SourcePath, file)))
                                                 subMoves.Add((file, destS));
                                         }
@@ -886,12 +931,15 @@ public sealed class StorageLayoutMigrationService(
                         string? suffix = img.ImageType is "Poster" or "Fanart" or "Thumbnail" or "GIF" && img.IndexNumber > 1
                             ? img.IndexNumber.ToString("00")
                             : null;
-                        string destPath = pathResolver.ResolveForMovie(storageSettings, synthCtx, img.ImageType, ext, idx, suffix).FullPath;
+                        string destPath = FileMutationPaths.SafePath(pathResolver.ResolveForMovie(storageSettings, synthCtx, img.ImageType, ext, idx, suffix).FullPath);
                         if (!plannedDestSeen.Add(destPath)) continue;
                         if (!PathCmp.Equals(img.FilePath, destPath))
                         {
                             if (File.Exists(destPath) && !FilesEqual(img.FilePath, destPath))
-                                conflict ??= $"目标图片已存在不同内容：{Path.GetFileName(destPath)}";
+                            {
+                                autoMergedAssets++;
+                                if (sampleMoves.Count < 4) sampleMoves.Add($"图片冲突已自动保留较新版本：{Path.GetFileName(destPath)}");
+                            }
                             assetCopies.Add(new(img.Id, "Image", img.FilePath, destPath));
                             if (sampleMoves.Count < 4) sampleMoves.Add($"图片: {Path.GetFileName(img.FilePath)} → {Path.GetRelativePath(matchedRoot, destPath)}");
                         }
@@ -902,11 +950,14 @@ public sealed class StorageLayoutMigrationService(
                         : nfoDocs.Select(d => d.FilePath).FirstOrDefault(File.Exists);
                     if (!string.IsNullOrWhiteSpace(srcNfo))
                     {
-                        string destNfo = pathResolver.ResolveForMovie(storageSettings, synthCtx, "NFO", ".nfo").FullPath;
+                        string destNfo = FileMutationPaths.SafePath(pathResolver.ResolveForMovie(storageSettings, synthCtx, "NFO", ".nfo").FullPath);
                         if (!PathCmp.Equals(srcNfo, destNfo))
                         {
                             if (File.Exists(destNfo) && !FilesEqual(srcNfo, destNfo))
-                                conflict ??= $"目标 NFO 已存在不同内容：{Path.GetFileName(destNfo)}";
+                            {
+                                autoMergedAssets++;
+                                if (sampleMoves.Count < 4) sampleMoves.Add($"NFO 冲突已自动保留合法较新版本：{Path.GetFileName(destNfo)}");
+                            }
                             assetCopies.Add(new(null, "NFO", srcNfo, destNfo));
                             if (sampleMoves.Count < 4) sampleMoves.Add($"NFO → {Path.GetRelativePath(matchedRoot, destNfo)}");
                         }
@@ -921,9 +972,14 @@ public sealed class StorageLayoutMigrationService(
                             foreach (string subFile in Directory.EnumerateFiles(oldSubDir))
                             {
                                 if (!ManagedSubtitleExts.Contains(Path.GetExtension(subFile))) continue;
-                                string destSub = Path.Combine(subtitleTargetDir, Path.GetFileName(subFile));
+                                string destSub = FileMutationPaths.SafePath(Path.Combine(subtitleTargetDir, Path.GetFileName(subFile)));
                                 if (!PathCmp.Equals(subFile, destSub))
                                 {
+                                    if (File.Exists(destSub) && !FilesEqual(subFile, destSub))
+                                    {
+                                        autoMergedAssets++;
+                                        if (sampleMoves.Count < 4) sampleMoves.Add($"字幕已重命名保留：{Path.GetFileName(destSub)}");
+                                    }
                                     assetCopies.Add(new(null, "Subtitle", subFile, destSub));
                                     if (sampleMoves.Count < 4) sampleMoves.Add($"字幕 → {Path.GetFileName(destSub)}");
                                 }
@@ -960,12 +1016,15 @@ public sealed class StorageLayoutMigrationService(
                     string? suffix = img.ImageType is "Poster" or "Fanart" or "Thumbnail" or "GIF" && img.IndexNumber > 1
                         ? img.IndexNumber.ToString("00")
                         : null;
-                    string destPath = pathResolver.ResolveForMovie(storageSettings, synthCtx, img.ImageType, ext, idx, suffix).FullPath;
+                    string destPath = FileMutationPaths.SafePath(pathResolver.ResolveForMovie(storageSettings, synthCtx, img.ImageType, ext, idx, suffix).FullPath);
                     if (!plannedDestSeen.Add(destPath)) continue;
                     if (!PathCmp.Equals(img.FilePath, destPath))
                     {
                         if (File.Exists(destPath) && !FilesEqual(img.FilePath, destPath))
-                            conflict ??= $"目标集中存储已存在不同图片：{Path.GetFileName(destPath)}";
+                        {
+                            autoMergedAssets++;
+                            if (sampleMoves.Count < 4) sampleMoves.Add($"图片冲突已自动保留较新版本：{Path.GetFileName(destPath)}");
+                        }
                         assetCopies.Add(new(img.Id, "Image", img.FilePath, destPath));
                         if (sampleMoves.Count < 4) sampleMoves.Add($"图片: {Path.GetFileName(img.FilePath)} → {Path.GetRelativePath(mediaStorageRoot, destPath)}");
                     }
@@ -976,11 +1035,14 @@ public sealed class StorageLayoutMigrationService(
                     : nfoDocs.Select(d => d.FilePath).FirstOrDefault(File.Exists);
                 if (!string.IsNullOrWhiteSpace(srcNfo))
                 {
-                    string destNfo = pathResolver.ResolveForMovie(storageSettings, synthCtx, "NFO", ".nfo").FullPath;
+                    string destNfo = FileMutationPaths.SafePath(pathResolver.ResolveForMovie(storageSettings, synthCtx, "NFO", ".nfo").FullPath);
                     if (!PathCmp.Equals(srcNfo, destNfo))
                     {
                         if (File.Exists(destNfo) && !FilesEqual(srcNfo, destNfo))
-                            conflict ??= $"目标集中存储已存在不同 NFO：{Path.GetFileName(destNfo)}";
+                        {
+                            autoMergedAssets++;
+                            if (sampleMoves.Count < 4) sampleMoves.Add($"NFO 冲突已自动保留合法较新版本：{Path.GetFileName(destNfo)}");
+                        }
                         assetCopies.Add(new(null, "NFO", srcNfo, destNfo));
                         if (sampleMoves.Count < 4) sampleMoves.Add($"NFO: {Path.GetFileName(srcNfo)} → {Path.GetRelativePath(mediaStorageRoot, destNfo)}");
                     }
@@ -994,12 +1056,12 @@ public sealed class StorageLayoutMigrationService(
                     foreach (string subFile in Directory.EnumerateFiles(legacySubDir))
                     {
                         if (!ManagedSubtitleExts.Contains(Path.GetExtension(subFile))) continue;
-                        string destSub = Path.Combine(centralizedMovieDir, Path.GetFileName(subFile));
+                        string destSub = FileMutationPaths.SafePath(Path.Combine(centralizedMovieDir, Path.GetFileName(subFile)));
                         if (PathCmp.Equals(subFile, destSub)) continue;
                         if (File.Exists(destSub) && !FilesEqual(subFile, destSub))
                         {
-                            conflict ??= $"目标集中存储已存在不同字幕：{Path.GetFileName(destSub)}";
-                            continue;
+                            autoMergedAssets++;
+                            if (sampleMoves.Count < 4) sampleMoves.Add($"字幕已重命名保留：{Path.GetFileName(destSub)}");
                         }
                         assetCopies.Add(new(null, "Subtitle", subFile, destSub));
                         if (sampleMoves.Count < 4) sampleMoves.Add($"字幕: {Path.GetFileName(subFile)} → {Path.GetRelativePath(mediaStorageRoot, destSub)}");
@@ -1024,7 +1086,8 @@ public sealed class StorageLayoutMigrationService(
                 movieNfoPath,
                 nfoDocs,
                 subMoves,
-                sampleMoves));
+                sampleMoves,
+                autoMergedAssets));
         }
 
         if (targetMode == "per_movie_folder" && includeVideos)
@@ -1148,6 +1211,201 @@ public sealed class StorageLayoutMigrationService(
         return clean;
     }
 
+    private async Task RefreshMissingLocalNfoAsync(MovieMigrationPlan item, CancellationToken token)
+    {
+        string? targetDir = item.TargetMovieDirectory;
+        if (string.IsNullOrWhiteSpace(targetDir))
+            targetDir = item.VideoMoves.Select(move => Path.GetDirectoryName(move.DestinationPath)).FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(targetDir) || !Directory.Exists(targetDir)) return;
+        string? localNfo = Directory.EnumerateFiles(targetDir, "*.nfo", SearchOption.TopDirectoryOnly)
+            .FirstOrDefault(IsValidMovieNfo);
+        if (localNfo is null) return;
+        await using SqliteConnection connection = await OpenWriteAsync(token).ConfigureAwait(false);
+        await using var read = connection.CreateCommand();
+        read.CommandText = "SELECT NfoPath FROM Movies WHERE Id=$id";
+        read.Parameters.AddWithValueSafe("$id", item.MovieId);
+        string? current = (await read.ExecuteScalarAsync(token).ConfigureAwait(false))?.ToString();
+        if (!string.IsNullOrWhiteSpace(current) && File.Exists(current)) return;
+        await using var update = connection.CreateCommand();
+        update.CommandText = "UPDATE Movies SET NfoPath=$path, UpdatedAt=$at WHERE Id=$id";
+        update.Parameters.AddWithValueSafe("$path", localNfo);
+        update.Parameters.AddWithValueSafe("$at", Now());
+        update.Parameters.AddWithValueSafe("$id", item.MovieId);
+        await update.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+        if (!await SqlitePriority.TableExistsAsync(connection, "NfoDocuments", token).ConfigureAwait(false)) return;
+        await using var exists = connection.CreateCommand();
+        exists.CommandText = "SELECT COUNT(*) FROM NfoDocuments WHERE MovieId=$id AND FilePath=$path";
+        exists.Parameters.AddWithValueSafe("$id", item.MovieId);
+        exists.Parameters.AddWithValueSafe("$path", localNfo);
+        if (Convert.ToInt64(await exists.ExecuteScalarAsync(token).ConfigureAwait(false) ?? 0) > 0) return;
+        await using var insert = connection.CreateCommand();
+        insert.CommandText = "INSERT INTO NfoDocuments(MovieId,FilePath,Ownership,IsLocked,CreatedAt,UpdatedAt) VALUES($id,$path,'Local',0,$at,$at)";
+        insert.Parameters.AddWithValueSafe("$id", item.MovieId);
+        insert.Parameters.AddWithValueSafe("$path", localNfo);
+        insert.Parameters.AddWithValueSafe("$at", Now());
+        await insert.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+    }
+
+    private async Task RefreshMissingLocalImagesAsync(MovieMigrationPlan item, CancellationToken token)
+    {
+        string? targetDir = item.TargetMovieDirectory;
+        if (string.IsNullOrWhiteSpace(targetDir))
+            targetDir = item.VideoMoves.Select(move => Path.GetDirectoryName(move.DestinationPath)).FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(targetDir) || !Directory.Exists(targetDir)) return;
+        var candidates = new List<(string Path, string Type)>();
+        foreach (string file in Directory.EnumerateFiles(targetDir, "*", SearchOption.TopDirectoryOnly))
+        {
+            string name = Path.GetFileName(file);
+            string stem = Path.GetFileNameWithoutExtension(name);
+            if (stem.Equals("poster", StringComparison.OrdinalIgnoreCase)) candidates.Add((file, "Poster"));
+            else if (stem.Equals("fanart", StringComparison.OrdinalIgnoreCase)) candidates.Add((file, "Fanart"));
+            else if (stem.Equals("thumb", StringComparison.OrdinalIgnoreCase)) candidates.Add((file, "Thumbnail"));
+            else if (stem.Contains("-preview-", StringComparison.OrdinalIgnoreCase)) candidates.Add((file, "Preview"));
+        }
+        string extra = Path.Combine(targetDir, "extrafanart");
+        if (Directory.Exists(extra))
+            foreach (string file in Directory.EnumerateFiles(extra, "*", SearchOption.TopDirectoryOnly))
+                candidates.Add((file, "Preview"));
+        if (candidates.Count == 0) return;
+        await using SqliteConnection connection = await OpenWriteAsync(token).ConfigureAwait(false);
+        foreach ((string path, string type) in candidates.DistinctBy(candidate => candidate.Path, PathCmp))
+        {
+            if (!File.Exists(path) || new FileInfo(path).Length <= 0) continue;
+            await using var exists = connection.CreateCommand();
+            exists.CommandText = "SELECT COUNT(*) FROM Images WHERE MovieId=$movie AND lower(FilePath)=lower($path)";
+            exists.Parameters.AddWithValueSafe("$movie", item.MovieId);
+            exists.Parameters.AddWithValueSafe("$path", path);
+            if (Convert.ToInt64(await exists.ExecuteScalarAsync(token).ConfigureAwait(false) ?? 0) > 0) continue;
+            await using var insert = connection.CreateCommand();
+            insert.CommandText = """
+                INSERT INTO Images(MovieId,ImageType,FilePath,ContentType,IsPrimary,IsLocked,Ownership,CreatedAt,UpdatedAt)
+                VALUES($movie,$type,$path,'image/*',0,0,'Local',$at,$at)
+                """;
+            insert.Parameters.AddWithValueSafe("$movie", item.MovieId);
+            insert.Parameters.AddWithValueSafe("$type", type);
+            insert.Parameters.AddWithValueSafe("$path", path);
+            insert.Parameters.AddWithValueSafe("$at", Now());
+            await insert.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task UpdateImagePathWithoutDuplicateAsync(SqliteConnection connection, SqliteTransaction transaction,
+        long movieId, long imageId, string destination, string now, CancellationToken token)
+    {
+        long? actorId = null;
+        string imageType = "";
+        await using (var read = connection.CreateCommand()) {
+            read.Transaction = transaction;
+            read.CommandText = "SELECT ActorId, ImageType FROM Images WHERE Id=$id";
+            read.Parameters.AddWithValueSafe("$id", imageId);
+            await using var reader = await read.ExecuteReaderAsync(token);
+            if (!await reader.ReadAsync(token)) return;
+            actorId = reader.IsDBNull(0) ? null : reader.GetInt64(0);
+            imageType = reader.GetString(1);
+        }
+        await using (var duplicate = connection.CreateCommand()) {
+            duplicate.Transaction = transaction;
+            duplicate.CommandText = """
+                SELECT Id FROM Images
+                 WHERE MovieId=$movie AND COALESCE(ActorId,0)=COALESCE($actor,0)
+                   AND ImageType=$type AND FilePath=$dest COLLATE NOCASE AND Id<>$id
+                 LIMIT 1
+                """;
+            duplicate.Parameters.AddWithValueSafe("$movie", movieId);
+            duplicate.Parameters.AddWithValueSafe("$actor", actorId is null ? DBNull.Value : actorId.Value);
+            duplicate.Parameters.AddWithValueSafe("$type", imageType);
+            duplicate.Parameters.AddWithValueSafe("$dest", destination);
+            duplicate.Parameters.AddWithValueSafe("$id", imageId);
+            if (await duplicate.ExecuteScalarAsync(token) is not null) {
+                await using var remove = connection.CreateCommand();
+                remove.Transaction = transaction;
+                remove.CommandText = "DELETE FROM Images WHERE Id=$id";
+                remove.Parameters.AddWithValueSafe("$id", imageId);
+                await remove.ExecuteNonQueryAsync(token);
+                return;
+            }
+        }
+        await using var update = connection.CreateCommand();
+        update.Transaction = transaction;
+        update.CommandText = "UPDATE Images SET FilePath=$dest, UpdatedAt=$at WHERE Id=$id";
+        update.Parameters.AddWithValueSafe("$dest", destination);
+        update.Parameters.AddWithValueSafe("$at", now);
+        update.Parameters.AddWithValueSafe("$id", imageId);
+        await update.ExecuteNonQueryAsync(token);
+    }
+
+    private static async Task UpdateNfoPathWithoutDuplicateAsync(SqliteConnection connection, SqliteTransaction transaction,
+        long movieId, long nfoId, string destination, string now, CancellationToken token)
+    {
+        await using (var duplicate = connection.CreateCommand()) {
+            duplicate.Transaction = transaction;
+            duplicate.CommandText = """
+                SELECT Id FROM NfoDocuments
+                 WHERE MovieId=$movie AND FilePath=$dest COLLATE NOCASE AND Id<>$id
+                 LIMIT 1
+                """;
+            duplicate.Parameters.AddWithValueSafe("$movie", movieId);
+            duplicate.Parameters.AddWithValueSafe("$dest", destination);
+            duplicate.Parameters.AddWithValueSafe("$id", nfoId);
+            if (await duplicate.ExecuteScalarAsync(token) is not null) {
+                await using var remove = connection.CreateCommand();
+                remove.Transaction = transaction;
+                remove.CommandText = "DELETE FROM NfoDocuments WHERE Id=$id";
+                remove.Parameters.AddWithValueSafe("$id", nfoId);
+                await remove.ExecuteNonQueryAsync(token);
+                return;
+            }
+        }
+        await using var update = connection.CreateCommand();
+        update.Transaction = transaction;
+        update.CommandText = "UPDATE NfoDocuments SET FilePath=$dest, UpdatedAt=$at WHERE Id=$id";
+        update.Parameters.AddWithValueSafe("$dest", destination);
+        update.Parameters.AddWithValueSafe("$at", now);
+        update.Parameters.AddWithValueSafe("$id", nfoId);
+        await update.ExecuteNonQueryAsync(token);
+    }
+
+    private static bool PreferSourceAsset(string source, string destination, string kind)
+    {
+        var src = new FileInfo(source);
+        var dst = new FileInfo(destination);
+        if (!src.Exists || !dst.Exists) return src.Exists;
+        if (kind == "NFO") {
+            bool sourceValid = IsValidMovieNfo(source);
+            bool destinationValid = IsValidMovieNfo(destination);
+            if (sourceValid != destinationValid) return sourceValid;
+        } else {
+            bool sourceValid = src.Length > 0;
+            bool destinationValid = dst.Length > 0;
+            if (sourceValid != destinationValid) return sourceValid;
+        }
+        if (src.LastWriteTimeUtc != dst.LastWriteTimeUtc)
+            return src.LastWriteTimeUtc > dst.LastWriteTimeUtc;
+        return src.Length > dst.Length;
+    }
+
+    private static bool IsValidMovieNfo(string path)
+    {
+        try {
+            XDocument document = XDocument.Load(path, LoadOptions.None);
+            return document.Root is not null
+                && document.Root.Name.LocalName.Equals("movie", StringComparison.OrdinalIgnoreCase);
+        } catch { return false; }
+    }
+
+    private static string UniqueAssetPath(string destination)
+    {
+        string directory = Path.GetDirectoryName(destination) ?? "";
+        string stem = Path.GetFileNameWithoutExtension(destination);
+        string extension = Path.GetExtension(destination);
+        for (int index = 1; index < 10_000; index++)
+        {
+            string candidate = FileMutationPaths.SafePath(Path.Combine(directory, $"{stem}.{index}{extension}"));
+            if (!File.Exists(candidate)) return candidate;
+        }
+        return FileMutationPaths.SafePath(Path.Combine(directory, $"{stem}.{Guid.NewGuid():N}{extension}"));
+    }
+
     private static bool FilesEqual(string left, string right)
     {
         var l = new FileInfo(left);
@@ -1181,8 +1439,8 @@ public sealed class StorageLayoutMigrationService(
         await using var upd = conn.CreateCommand();
         upd.Transaction = tx;
         upd.CommandText = "UPDATE Tasks SET Status='Running', Stage='Running', StartedAt=COALESCE(StartedAt,$at), UpdatedAt=$at WHERE Id=$id";
-        upd.Parameters.AddWithValue("$id", id);
-        upd.Parameters.AddWithValue("$at", Now());
+        upd.Parameters.AddWithValueSafe("$id", id);
+        upd.Parameters.AddWithValueSafe("$at", Now());
         await upd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
         await tx.CommitAsync(token).ConfigureAwait(false);
         return id;
@@ -1198,7 +1456,7 @@ public sealed class StorageLayoutMigrationService(
                    ResultSummary='上次目录迁移任务意外中断', CompletedAt=$at, UpdatedAt=$at
              WHERE TaskType='StorageLayoutMigration' AND Status IN ('Running','Preparing')
             """;
-        cmd.Parameters.AddWithValue("$at", Now());
+        cmd.Parameters.AddWithValueSafe("$at", Now());
         await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
     }
 
@@ -1207,7 +1465,7 @@ public sealed class StorageLayoutMigrationService(
         await using var conn = await OpenReadOnlyAsync(token).ConfigureAwait(false);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = "SELECT PayloadJson FROM Tasks WHERE Id=$id";
-        cmd.Parameters.AddWithValue("$id", taskId);
+        cmd.Parameters.AddWithValueSafe("$id", taskId);
         string? raw = (await cmd.ExecuteScalarAsync(token).ConfigureAwait(false))?.ToString();
         if (string.IsNullOrWhiteSpace(raw)) return null;
         return JsonSerializer.Deserialize<MigrationTaskPayload>(raw);
@@ -1218,7 +1476,7 @@ public sealed class StorageLayoutMigrationService(
         await using var conn = await OpenReadOnlyAsync(token).ConfigureAwait(false);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = "SELECT Status, CancellationRequested FROM Tasks WHERE Id=$id";
-        cmd.Parameters.AddWithValue("$id", taskId);
+        cmd.Parameters.AddWithValueSafe("$id", taskId);
         await using var r = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false);
         if (await r.ReadAsync(token).ConfigureAwait(false))
         {
@@ -1236,13 +1494,13 @@ public sealed class StorageLayoutMigrationService(
             await using var conn = await OpenWriteAsync(ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = "UPDATE Tasks SET Status=$st, Stage=$st, Progress=$p, TotalItems=$tot, CompletedItems=$done, ResultSummary=$sum, UpdatedAt=$at WHERE Id=$id";
-            cmd.Parameters.AddWithValue("$st", stage);
-            cmd.Parameters.AddWithValue("$p", progress);
-            cmd.Parameters.AddWithValue("$tot", Math.Max(1, total));
-            cmd.Parameters.AddWithValue("$done", completed);
-            cmd.Parameters.AddWithValue("$sum", summary);
-            cmd.Parameters.AddWithValue("$at", Now());
-            cmd.Parameters.AddWithValue("$id", taskId);
+            cmd.Parameters.AddWithValueSafe("$st", stage);
+            cmd.Parameters.AddWithValueSafe("$p", progress);
+            cmd.Parameters.AddWithValueSafe("$tot", Math.Max(1, total));
+            cmd.Parameters.AddWithValueSafe("$done", completed);
+            cmd.Parameters.AddWithValueSafe("$sum", summary);
+            cmd.Parameters.AddWithValueSafe("$at", Now());
+            cmd.Parameters.AddWithValueSafe("$id", taskId);
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }, token).ConfigureAwait(false);
     }
@@ -1254,13 +1512,13 @@ public sealed class StorageLayoutMigrationService(
             await using var conn = await OpenWriteAsync(ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = "UPDATE Tasks SET Status=$st, Stage=$st, Progress=100, TotalItems=$tot, CompletedItems=$done, ResultSummary=$sum, ErrorMessage=$err, CompletedAt=$at, UpdatedAt=$at WHERE Id=$id";
-            cmd.Parameters.AddWithValue("$st", status);
-            cmd.Parameters.AddWithValue("$tot", Math.Max(1, total));
-            cmd.Parameters.AddWithValue("$done", completed);
-            cmd.Parameters.AddWithValue("$sum", summary);
-            cmd.Parameters.AddWithValue("$err", (object?)error ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("$at", Now());
-            cmd.Parameters.AddWithValue("$id", taskId);
+            cmd.Parameters.AddWithValueSafe("$st", status);
+            cmd.Parameters.AddWithValueSafe("$tot", Math.Max(1, total));
+            cmd.Parameters.AddWithValueSafe("$done", completed);
+            cmd.Parameters.AddWithValueSafe("$sum", summary);
+            cmd.Parameters.AddWithValueSafe("$err", (object?)error ?? DBNull.Value);
+            cmd.Parameters.AddWithValueSafe("$at", Now());
+            cmd.Parameters.AddWithValueSafe("$id", taskId);
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }, token).ConfigureAwait(false);
     }
@@ -1309,8 +1567,8 @@ public sealed class StorageLayoutMigrationService(
                          WHERE MovieId=$m AND LibraryId=$lib AND MediaType='Video' AND COALESCE(ExistsState,'')<>'Missing'
                          ORDER BY IsPrimary DESC, Id ASC
                         """;
-                    vCmd.Parameters.AddWithValue("$m", movieId);
-                    vCmd.Parameters.AddWithValue("$lib", ctx.LibraryId.Value);
+                    vCmd.Parameters.AddWithValueSafe("$m", movieId);
+                    vCmd.Parameters.AddWithValueSafe("$lib", ctx.LibraryId.Value);
                     await using var vr = await vCmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
                     while (await vr.ReadAsync(cancellationToken).ConfigureAwait(false))
                         videos.Add(new(vr.GetInt64(0), vr.GetString(1), vr.GetInt64(2) == 1));
@@ -1322,7 +1580,7 @@ public sealed class StorageLayoutMigrationService(
                 await using (var mCmd = roConn.CreateCommand())
                 {
                     mCmd.CommandText = "SELECT NfoPath FROM Movies WHERE Id=$m";
-                    mCmd.Parameters.AddWithValue("$m", movieId);
+                    mCmd.Parameters.AddWithValueSafe("$m", movieId);
                     object? rawNfo = await mCmd.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
                     currentMovieNfoPath = rawNfo is null or DBNull ? null : rawNfo.ToString();
                 }
@@ -1331,7 +1589,7 @@ public sealed class StorageLayoutMigrationService(
                 {
                     await using var nCmd = roConn.CreateCommand();
                     nCmd.CommandText = "SELECT Id, FilePath FROM NfoDocuments WHERE MovieId=$m AND trim(COALESCE(FilePath,''))<>''";
-                    nCmd.Parameters.AddWithValue("$m", movieId);
+                    nCmd.Parameters.AddWithValueSafe("$m", movieId);
                     await using var nr = await nCmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
                     while (await nr.ReadAsync(cancellationToken).ConfigureAwait(false))
                         nfoDocs.Add(new(nr.GetInt64(0), nr.GetString(1)));
@@ -1467,10 +1725,10 @@ public sealed class StorageLayoutMigrationService(
                         await using var mfCmd = conn.CreateCommand();
                         mfCmd.Transaction = tx;
                         mfCmd.CommandText = "UPDATE MediaFiles SET FilePath=$dest, NormalizedPath=$norm, UpdatedAt=$at WHERE Id=$id";
-                        mfCmd.Parameters.AddWithValue("$dest", dstV);
-                        mfCmd.Parameters.AddWithValue("$norm", NormalizePath(dstV));
-                        mfCmd.Parameters.AddWithValue("$at", now);
-                        mfCmd.Parameters.AddWithValue("$id", mfId);
+                        mfCmd.Parameters.AddWithValueSafe("$dest", dstV);
+                        mfCmd.Parameters.AddWithValueSafe("$norm", NormalizePath(dstV));
+                        mfCmd.Parameters.AddWithValueSafe("$at", now);
+                        mfCmd.Parameters.AddWithValueSafe("$id", mfId);
                         await mfCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                     }
 
@@ -1479,9 +1737,9 @@ public sealed class StorageLayoutMigrationService(
                         await using var movCmd = conn.CreateCommand();
                         movCmd.Transaction = tx;
                         movCmd.CommandText = "UPDATE Movies SET NfoPath=$dest, UpdatedAt=$at WHERE Id=$id";
-                        movCmd.Parameters.AddWithValue("$dest", newNfoPath);
-                        movCmd.Parameters.AddWithValue("$at", now);
-                        movCmd.Parameters.AddWithValue("$id", movieId);
+                        movCmd.Parameters.AddWithValueSafe("$dest", newNfoPath);
+                        movCmd.Parameters.AddWithValueSafe("$at", now);
+                        movCmd.Parameters.AddWithValueSafe("$id", movieId);
                         await movCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                     }
 
@@ -1489,13 +1747,7 @@ public sealed class StorageLayoutMigrationService(
                     {
                         var movedDoc = movedNfos.FirstOrDefault(n => PathCmp.Equals(n.Source, doc.FilePath));
                         if (string.IsNullOrWhiteSpace(movedDoc.Dest)) continue;
-                        await using var ndCmd = conn.CreateCommand();
-                        ndCmd.Transaction = tx;
-                        ndCmd.CommandText = "UPDATE NfoDocuments SET FilePath=$dest, UpdatedAt=$at WHERE Id=$id";
-                        ndCmd.Parameters.AddWithValue("$dest", movedDoc.Dest);
-                        ndCmd.Parameters.AddWithValue("$at", now);
-                        ndCmd.Parameters.AddWithValue("$id", doc.Id);
-                        await ndCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                        await UpdateNfoPathWithoutDuplicateAsync(conn, tx, movieId, doc.Id, movedDoc.Dest, now, ct).ConfigureAwait(false);
                     }
 
                     await using (var auditCmd = conn.CreateCommand())
@@ -1505,21 +1757,21 @@ public sealed class StorageLayoutMigrationService(
                             INSERT INTO OperationAudit(OperationType, EntityType, EntityId, BeforeJson, AfterJson, CreatedAt)
                             VALUES('AutoPerMovieFolder', 'Movie', $id, $before, $after, $at)
                             """;
-                        auditCmd.Parameters.AddWithValue("$id", movieId);
-                        auditCmd.Parameters.AddWithValue("$before", JsonSerializer.Serialize(new
+                        auditCmd.Parameters.AddWithValueSafe("$id", movieId);
+                        auditCmd.Parameters.AddWithValueSafe("$before", JsonSerializer.Serialize(new
                         {
                             Videos = movedVideos.Select(v => v.Source).ToArray(),
                             Subtitles = movedSubs.Select(s => s.Source).ToArray(),
                             Nfos = movedNfos.Select(n => n.Source).ToArray(),
                         }));
-                        auditCmd.Parameters.AddWithValue("$after", JsonSerializer.Serialize(new
+                        auditCmd.Parameters.AddWithValueSafe("$after", JsonSerializer.Serialize(new
                         {
                             TargetDirectory = targetDir,
                             Videos = movedVideos.Select(v => v.Dest).ToArray(),
                             Subtitles = movedSubs.Select(s => s.Dest).ToArray(),
                             Nfos = movedNfos.Select(n => n.Dest).ToArray(),
                         }));
-                        auditCmd.Parameters.AddWithValue("$at", now);
+                        auditCmd.Parameters.AddWithValueSafe("$at", now);
                         await auditCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                     }
 
@@ -1578,9 +1830,9 @@ public sealed class StorageLayoutMigrationService(
                  WHERE MovieId<>$id AND MediaType='Video' AND COALESCE(ExistsState,'')<>'Missing'
                    AND (lower(FilePath) LIKE $p1 ESCAPE '!' OR lower(FilePath) LIKE $p2 ESCAPE '!')
                 """;
-            cmd.Parameters.AddWithValue("$id", movieId);
-            cmd.Parameters.AddWithValue("$p1", EscapeLike(prefixBack) + "%");
-            cmd.Parameters.AddWithValue("$p2", EscapeLike(prefixFwd) + "%");
+            cmd.Parameters.AddWithValueSafe("$id", movieId);
+            cmd.Parameters.AddWithValueSafe("$p1", EscapeLike(prefixBack) + "%");
+            cmd.Parameters.AddWithValueSafe("$p2", EscapeLike(prefixFwd) + "%");
             await using var r = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await r.ReadAsync(cancellationToken).ConfigureAwait(false))
             {

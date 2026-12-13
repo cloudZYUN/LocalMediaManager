@@ -66,9 +66,51 @@ class ScraperDeployValidationTests(unittest.TestCase):
         self.assertIn('./javinizer-data:/javinizer', yaml_text)
         self.assertIn('JAVINIZER_SETUP_TRUSTED_CIDRS:', yaml_text)
         self.assertIn('192.168.0.0/16', yaml_text)
+        self.assertIn('urllib.request.urlopen', yaml_text)
+        self.assertNotIn('wget -qO- http://127.0.0.1:8000', yaml_text)
         self.assertNotIn('flaresolverr', yaml_text.lower())
         self.assertNotIn('localmediamanager-server', yaml_text)
         self.assertEqual(s.render_scraper_env('http://192.168.1.50:7890'), 'SCRAPER_PROXY=http://192.168.1.50:7890\n')
+
+    def test_last_failure_is_preserved_after_success_and_live_logs_are_bounded(self):
+        with tempfile.TemporaryDirectory() as root:
+            run_dir = Path(root) / 'run'
+            run_dir.mkdir()
+            failed = {
+                'state': 'failed', 'stage': 'failed', 'message': '第一次更新失败',
+                'error': 'pull timeout', 'action': 'pull', 'requestId': 'req-failed',
+                'updatedAt': 123, 'serviceDiagnostics': {'javinizer': 'pull failed'},
+            }
+            s.write_status(root, failed)
+            saved_failed = json.loads((run_dir / 'scraper-deploy-status.json').read_text(encoding='utf-8'))
+            self.assertEqual(saved_failed['lastFailure']['error'], 'pull timeout')
+            self.assertEqual(saved_failed['lastFailure']['action'], 'pull')
+
+            succeeded = {
+                'state': 'succeeded', 'stage': 'completed', 'message': '第二次成功',
+                'error': '', 'action': 'pull', 'requestId': 'req-ok', 'updatedAt': 456,
+            }
+            s.write_status(root, succeeded)
+            saved_ok = json.loads((run_dir / 'scraper-deploy-status.json').read_text(encoding='utf-8'))
+            self.assertEqual(saved_ok['state'], 'succeeded')
+            self.assertEqual(saved_ok['lastFailure']['error'], 'pull timeout')
+
+            calls = []
+
+            def fake_docker(args, cwd=None, timeout=30):
+                calls.append(args)
+                if args[:1] == ['inspect']:
+                    return subprocess.CompletedProcess(args, 0, stdout='true|running\n', stderr='')
+                if args[:1] == ['logs']:
+                    return subprocess.CompletedProcess(args, 0, stdout='last line\n', stderr='')
+                return subprocess.CompletedProcess(args, 0, stdout='', stderr='')
+
+            with patch.object(s, 'run_docker', side_effect=fake_docker):
+                s.refresh_live_service_log(str(run_dir), 'javinizer', s.JAVINIZER_CONTAINER)
+            self.assertIn(['logs', '--tail', '150', s.JAVINIZER_CONTAINER], calls)
+            live = (run_dir / 'scraper-javinizer-logs.txt').read_text(encoding='utf-8')
+            self.assertIn('reason=live-status', live)
+            self.assertIn('last line', live)
 
     def test_usable_ipv4_rejects_tun_cgnat_and_docker_bridge(self):
         self.assertTrue(s._usable_ipv4('192.168.1.50'))
@@ -226,7 +268,9 @@ class ScraperDeployExecutionTests(unittest.TestCase):
         }), encoding='utf-8')
         with (patch.object(s, 'run_docker', side_effect=legacy_docker),
               patch.object(s, 'wait_http_ready', return_value=True),
+              patch.object(s, 'wait_container_http_ready', return_value=True),
               patch.object(s, '_http_json_request', return_value=(200, None, {'initialized': False})),
+              patch.object(s, 'ensure_javinizer_auth_and_token', return_value=(True, 'test-token')),
               patch.object(s, 'detect_host_lan_ip', return_value='192.168.1.88')):
             rc = s.process_request(str(self.pkgvar))
 
@@ -302,6 +346,52 @@ class ScraperDeployExecutionTests(unittest.TestCase):
             services, has_latest_config = s.read_compose_info(stack_dir / 'docker-compose.yml')
         self.assertEqual(services, {'amane', 'metatube', 'javinizer'})
         self.assertFalse(has_latest_config)
+
+    def test_render_compose_includes_allowed_origins_and_ipv6_cidrs(self):
+        yaml = s.render_scraper_compose(18086, 8080, 8766, host_lan_ip='192.168.10.21')
+        self.assertIn('JAVINIZER_SETUP_TRUSTED_CIDRS:', yaml)
+        self.assertIn('::1/128', yaml)
+        self.assertIn('JAVINIZER_INIT_ALLOWED_ORIGINS:', yaml)
+        self.assertIn('http://127.0.0.1:8766', yaml)
+        self.assertIn('http://192.168.10.21:8766', yaml)
+        compose_path = self.pkgvar / 'scraper' / 'docker-compose.yml'
+        compose_path.parent.mkdir(parents=True, exist_ok=True)
+        compose_path.write_text(yaml, encoding='utf-8')
+        services, has_latest_config = s.read_compose_info(compose_path)
+        self.assertEqual(services, {'amane', 'metatube', 'javinizer'})
+        self.assertTrue(has_latest_config)
+
+    def test_pull_image_with_mirror_fallback_rewrites_tags_and_cleans_mirror(self):
+        self.assertEqual(
+            s.rewrite_ghcr_mirror(s.JAVINIZER_IMAGE, 'ghcr.nju.edu.cn'),
+            'ghcr.nju.edu.cn/javinizer/javinizer-go:latest',
+        )
+        self.assertIsNone(s.rewrite_ghcr_mirror('nginx:1.27-alpine', 'ghcr.nju.edu.cn'))
+
+        calls = []
+
+        def fake_docker(args, cwd=None, timeout=60):
+            calls.append(list(args))
+            if args == ['pull', s.JAVINIZER_IMAGE]:
+                return subprocess.CompletedProcess(args, 1, '', 'dial tcp ghcr.io:443: i/o timeout')
+            if args == ['pull', 'ghcr.nju.edu.cn/javinizer/javinizer-go:latest']:
+                return subprocess.CompletedProcess(args, 0, 'Downloaded newer image', '')
+            if args == ['tag', 'ghcr.nju.edu.cn/javinizer/javinizer-go:latest', s.JAVINIZER_IMAGE]:
+                return subprocess.CompletedProcess(args, 0, '', '')
+            if args == ['rmi', 'ghcr.nju.edu.cn/javinizer/javinizer-go:latest']:
+                return subprocess.CompletedProcess(args, 0, '', '')
+            return subprocess.CompletedProcess(args, 1, '', f'unexpected {args}')
+
+        with patch.object(s, 'run_docker', side_effect=fake_docker):
+            source = s.pull_image_with_mirror_fallback(s.JAVINIZER_IMAGE, str(self.pkgvar))
+
+        self.assertEqual(source, 'ghcr.nju.edu.cn')
+        self.assertEqual(calls, [
+            ['pull', s.JAVINIZER_IMAGE],
+            ['pull', 'ghcr.nju.edu.cn/javinizer/javinizer-go:latest'],
+            ['tag', 'ghcr.nju.edu.cn/javinizer/javinizer-go:latest', s.JAVINIZER_IMAGE],
+            ['rmi', 'ghcr.nju.edu.cn/javinizer/javinizer-go:latest'],
+        ])
 
 
 if __name__ == '__main__':

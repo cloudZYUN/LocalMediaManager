@@ -16,7 +16,7 @@ internal static class ExternalImageHttpClient
     }
 
     public static async Task<HttpClient> CreateForDownloadAsync(
-        IHttpClientFactory clients,
+        IHttpClientFactory? clients,
         string? databasePath,
         ProviderNetworkSettingsDto? network,
         CancellationToken cancellationToken = default)
@@ -24,7 +24,9 @@ internal static class ExternalImageHttpClient
         cancellationToken.ThrowIfCancellationRequested();
         string? explicitEnv = Environment.GetEnvironmentVariable("LMM_EXTERNAL_IMAGE_PROXY")?.Trim();
         if (Uri.TryCreate(explicitEnv, UriKind.Absolute, out Uri? envUri) && envUri.Scheme is "http" or "https")
-            return clients.CreateClient("MetadataImages");
+            return clients is not null
+                ? clients.CreateClient("MetadataImages")
+                : CreateClient(new ProviderNetworkSettingsDto("Manual", envUri.ToString()));
 
         ProviderNetworkSettingsDto? resolved = network;
         if (resolved is null && !string.IsNullOrWhiteSpace(databasePath) && File.Exists(databasePath)) {
@@ -35,7 +37,10 @@ internal static class ExternalImageHttpClient
             }
         }
         ProviderNetworkSettingsDto clean = MetadataProviderSettingsService.NormalizeNetwork(resolved ?? ProviderNetworkSettingsDto.Default);
-        if (clean.ProxyMode.Equals("System", StringComparison.OrdinalIgnoreCase))
+        // Keep the factory seam for tests and for the System-proxy handler, which
+        // itself resolves the system proxy dynamically. Manual/Direct always use
+        // the current settings snapshot and never a startup-time client.
+        if (clients is not null && clean.ProxyMode.Equals("System", StringComparison.OrdinalIgnoreCase))
             return clients.CreateClient("MetadataImages");
         return CreateClient(clean);
     }

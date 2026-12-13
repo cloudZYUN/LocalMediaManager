@@ -134,6 +134,7 @@ public static class ProviderNetworkDiagnostics
 
     private static Uri? EffectiveProxyUri(Uri uri, ProviderNetworkSettingsDto network)
     {
+        if (ProviderHttpClients.IsInternalHost(uri.Host)) return null;
         if (!network.ProxyMode.Equals("System", StringComparison.OrdinalIgnoreCase)) return null;
         try {
             IWebProxy proxy = WebRequest.GetSystemWebProxy();

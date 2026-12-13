@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type ComponentType } from 'react'
-import { CircularProgress, Box } from '@mui/material'
-import { Navigate, createHashRouter } from 'react-router'
+import { Box, Button, CircularProgress, Paper, Stack, Typography } from '@mui/material'
+import { Navigate, createHashRouter, useNavigate } from 'react-router'
 import AppShell from '@/layouts/AppShell'
 import HomePage from '@/pages/HomePage'
 const MediaPage = deferred(() => import('@/pages/MediaPage'))
@@ -66,6 +66,26 @@ function deferred<P extends object>(load: () => Promise<{ default: ComponentType
   return (props: P) => <Suspense fallback={<DelayedRouteFallback/>}><Page {...props}/></Suspense>
 }
 
+function NotFoundRoute() {
+  const navigate = useNavigate()
+  return (
+    <Box sx={{ display: 'grid', placeItems: 'center', minHeight: '55vh', p: 2 }}>
+      <Paper variant="outlined" sx={{ p: 3, maxWidth: 420, width: '100%', borderRadius: 2.5, textAlign: 'center' }}>
+        <Stack spacing={1.5} sx={{ alignItems: 'center' }}>
+          <Typography variant="h6" sx={{ fontWeight: 800 }}>页面不存在</Typography>
+          <Typography variant="body2" color="text.secondary">
+            当前访问的地址未匹配到任何功能页面，可能是旧链接或路径拼写有误。
+          </Typography>
+          <Stack direction="row" spacing={1}>
+            <Button variant="contained" onClick={() => navigate('/', { replace: true })}>返回首页</Button>
+            <Button variant="outlined" onClick={() => navigate('/smart-organization', { replace: true })}>数据问题处理</Button>
+          </Stack>
+        </Stack>
+      </Paper>
+    </Box>
+  )
+}
+
 export const router = createHashRouter([{ path: '/', Component: AppShell, children: [
   { index: true, Component: HomePage },
   { path: 'media', Component: MediaPage },
@@ -97,4 +117,5 @@ export const router = createHashRouter([{ path: '/', Component: AppShell, childr
   { path: 'plugins', element: <Navigate to="/settings" replace /> },
   { path: 'ai-providers', Component: AiProvidersPage },
   { path: 'settings', Component: SettingsPage },
+  { path: '*', Component: NotFoundRoute },
 ]}])

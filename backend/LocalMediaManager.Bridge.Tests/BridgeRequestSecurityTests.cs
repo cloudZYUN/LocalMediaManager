@@ -1,4 +1,5 @@
 using LocalMediaManager.Bridge;
+using Microsoft.AspNetCore.Http;
 using Xunit;
 
 namespace LocalMediaManager.Bridge.Tests;
@@ -33,6 +34,9 @@ public sealed class BridgeRequestSecurityTests
         Assert.False(BridgeRequestSecurity.RequiresSession(method, path));
 
     [Theory]
+    [InlineData("GET", "/api/access-lock/status")]
+    [InlineData("POST", "/api/access-lock/unlock")]
+    [InlineData("POST", "/api/access-lock/reset")]
     [InlineData("GET", "/api/settings/all")]
     [InlineData("GET", "/api/search/advanced")]
     [InlineData("GET", "/api/videos/42")]
@@ -43,6 +47,11 @@ public sealed class BridgeRequestSecurityTests
     [InlineData("GET", "/api/resources/movie/42/image-ticket")]
     [InlineData("GET", "/api/images/abc/frame")]
     [InlineData("POST", "/api/videos/42/images/Poster/upload")]
+    [InlineData("GET", "/api/remote-connections")]
+    [InlineData("POST", "/api/remote-connections")]
+    [InlineData("GET", "/api/remote-connections/1/browse")]
+    [InlineData("GET", "/api/media/1/stream-ticket")]
+    [InlineData("GET", "/api/media/1/playback")]
     public void JsonAndMutationEndpointsRequireSession(string method, string path) =>
         Assert.True(BridgeRequestSecurity.RequiresSession(method, path));
 
@@ -52,6 +61,18 @@ public sealed class BridgeRequestSecurityTests
     [InlineData("POST", "/api/remote-auth/pairing-requests/abc/complete")]
     public void RemoteCredentialBootstrapEndpointsArePublic(string method, string path) =>
         Assert.False(BridgeRequestSecurity.RequiresSession(method, path));
+
+    [Fact]
+    public void HostOnlyNasEndpointsRequireExactInternalSession()
+    {
+        var context = new DefaultHttpContext();
+        Assert.False(BridgeRequestSecurity.HasValidInternalSession(context, "secret"));
+        context.Request.Headers["X-LMM-Session"] = "wrong";
+        Assert.False(BridgeRequestSecurity.HasValidInternalSession(context, "secret"));
+        context.Request.Headers["X-LMM-Session"] = "secret";
+        Assert.True(BridgeRequestSecurity.HasValidInternalSession(context, "secret"));
+        Assert.False(BridgeRequestSecurity.HasValidInternalSession(context, ""));
+    }
 
     [Theory]
     [InlineData("GET", "/api/remote-auth/pairing-requests/pending")]

@@ -107,11 +107,14 @@ public sealed class PublicReleaseReadinessTests : IAsyncLifetime
         Assert.Single(subListing.Directories);
         Assert.Equal("2026", subListing.Directories[0].Name);
 
-        var fnosBrowser = new MediaDirectoryBrowser(null, standardDockerMode: false, rootOverride: mediaRoots);
+        Directory.CreateDirectory(Path.Combine(mediaRoots, "ce642f86180d"));
+        var fnosBrowser = new MediaDirectoryBrowser(
+            """{"\/vol1\/1000\/媒体资源":"/media-roots/ce642f86180d"}""",
+            standardDockerMode: true, rootOverride: mediaRoots);
         MediaDirectoryListing fnosListing = fnosBrowser.List("/media-roots");
-        Assert.False(fnosListing.Available);
-        Assert.Contains("当前媒体目录尚未授权", fnosListing.Message);
-        Assert.DoesNotContain("重启一次应用", fnosListing.Message);
+        Assert.True(fnosListing.Available);
+        Assert.Contains(fnosListing.Directories, item => item.Name.Contains("媒体资源", StringComparison.Ordinal));
+        Assert.DoesNotContain(fnosListing.Directories, item => item.Name == "ce642f86180d");
     }
 
     [Theory]

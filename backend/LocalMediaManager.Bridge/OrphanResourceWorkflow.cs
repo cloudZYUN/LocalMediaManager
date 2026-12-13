@@ -27,7 +27,7 @@ public sealed partial class SafeDeleteWorkflowService
         await using var db=await OpenAsync(SqliteOpenMode.ReadOnly,token);
         await using var q=db.CreateCommand();
         q.CommandText="SELECT TaskType,Status,Progress,TotalItems,CompletedItems,ErrorMessage,CreatedAt,StartedAt,CompletedAt,Stage,RetryCount,ResultSummary FROM Tasks WHERE Id=$id AND TaskType IN ('OrphanResourceScan','DeleteResources')";
-        q.Parameters.AddWithValue("$id",id);
+        q.Parameters.AddWithValueSafe("$id",id);
         await using var r=await q.ExecuteReaderAsync(token);
         if(!await r.ReadAsync(token)) throw new KeyNotFoundException("资源任务不存在。");
         string? Text(int n)=>r.IsDBNull(n)?null:r.GetString(n);
@@ -82,11 +82,11 @@ public sealed partial class SafeDeleteWorkflowService
                 filter+=" AND s.Classification=$classification";
         }
         await using var q=db.CreateCommand();
-        q.Parameters.AddWithValue("$kind",kind??"all");q.Parameters.AddWithValue("$classification",classification??"all");
+        q.Parameters.AddWithValueSafe("$kind",kind??"all");q.Parameters.AddWithValueSafe("$classification",classification??"all");
         q.CommandText=$"SELECT COUNT(*) FROM OrphanResourceScanItems s JOIN RetainedResources r ON r.Id=s.ResourceId WHERE {filter}";
         long total=Convert.ToInt64(await q.ExecuteScalarAsync(token));
         q.CommandText=$"SELECT r.Id,r.OriginalMovieId,r.Kind,r.Path,s.Size,s.Classification,s.Reason,s.IdentityTicket,r.MetadataJson FROM OrphanResourceScanItems s JOIN RetainedResources r ON r.Id=s.ResourceId WHERE {filter} ORDER BY r.Id LIMIT $limit OFFSET $offset";
-        q.Parameters.AddWithValue("$limit",limit);q.Parameters.AddWithValue("$offset",offset);
+        q.Parameters.AddWithValueSafe("$limit",limit);q.Parameters.AddWithValueSafe("$offset",offset);
         var items=new List<OrphanResourceItem>();
         await using var rows=await q.ExecuteReaderAsync(token);
         while(await rows.ReadAsync(token)) items.Add(ReadOrphan(rows));
@@ -103,9 +103,9 @@ public sealed partial class SafeDeleteWorkflowService
         q.CommandText="SELECT COUNT(*) FROM Tasks WHERE TaskType='OrphanResourceScan' AND Status IN ('Pending','Running','Paused')";
         if(Convert.ToInt64(await q.ExecuteScalarAsync(token))>0) throw new InvalidOperationException("已有资源扫描任务，请查看任务中心。");
         q.CommandText="INSERT INTO Tasks(TaskType,Status,Stage,Progress,TotalItems,CompletedItems,PayloadJson,CreatedAt,UpdatedAt) VALUES('OrphanResourceScan','Pending','Pending',0,0,0,$payload,$at,$at); SELECT last_insert_rowid()";
-        q.Parameters.AddWithValue("$payload",JsonSerializer.Serialize(new OrphanTaskPayload("orphan-scan",[])));q.Parameters.AddWithValue("$at",Now());
+        q.Parameters.AddWithValueSafe("$payload",JsonSerializer.Serialize(new OrphanTaskPayload("orphan-scan",[])));q.Parameters.AddWithValueSafe("$at",Now());
         long id=Convert.ToInt64(await q.ExecuteScalarAsync(token));
-        q.CommandText="UPDATE OrphanResourceScan SET Status='Pending',LastTaskId=$id,IsStale=1 WHERE Id=1";q.Parameters.AddWithValue("$id",id);
+        q.CommandText="UPDATE OrphanResourceScan SET Status='Pending',LastTaskId=$id,IsStale=1 WHERE Id=1";q.Parameters.AddWithValueSafe("$id",id);
         await q.ExecuteNonQueryAsync(token);await tx.CommitAsync(token);
         TaskQueueWakeup.Signal(TaskQueueWakeup.SafeDelete);
         return new(id,"Pending",0,"孤立资源扫描已受理，首页读取快照，不自动全盘扫描。");
@@ -130,9 +130,9 @@ public sealed partial class SafeDeleteWorkflowService
             string targetClass = command.AllowControlledPossible ? "Possible" : "Confirmed";
             await using var all=db.CreateCommand();
             all.CommandText=$"SELECT r.Id,r.Path,s.Classification FROM OrphanResourceScanItems s JOIN RetainedResources r ON r.Id=s.ResourceId WHERE s.ScanTaskId=(SELECT CompletedTaskId FROM OrphanResourceScan WHERE Id=1) AND {classFilter} AND r.Classification<>'Deleted' AND ($kind='' OR r.Kind=$kind) AND r.Id NOT IN (SELECT value FROM json_each($excluded)) ORDER BY r.Id";
-            all.Parameters.AddWithValue("$targetClass", targetClass);
-            all.Parameters.AddWithValue("$kind",command.Kind??"");
-            all.Parameters.AddWithValue("$excluded",JsonSerializer.Serialize(excluded));
+            all.Parameters.AddWithValueSafe("$targetClass", targetClass);
+            all.Parameters.AddWithValueSafe("$kind",command.Kind??"");
+            all.Parameters.AddWithValueSafe("$excluded",JsonSerializer.Serialize(excluded));
             var matching=new List<long>();
             await using var rows=await all.ExecuteReaderAsync(token);
             while(await rows.ReadAsync(token)) {
@@ -160,7 +160,7 @@ public sealed partial class SafeDeleteWorkflowService
         var byId=new Dictionary<long,OrphanResourceItem>(ids.Length);
         await using(var q=db.CreateCommand()) {
             q.CommandText="SELECT r.Id,r.OriginalMovieId,r.Kind,r.Path,s.Size,s.Classification,s.Reason,s.IdentityTicket,r.MetadataJson FROM RetainedResources r JOIN OrphanResourceScanItems s ON s.ResourceId=r.Id WHERE r.Id IN (SELECT value FROM json_each($ids)) AND s.ScanTaskId=(SELECT CompletedTaskId FROM OrphanResourceScan WHERE Id=1) AND r.Classification<>'Deleted'";
-            q.Parameters.AddWithValue("$ids",idsJson);
+            q.Parameters.AddWithValueSafe("$ids",idsJson);
             await using var rows=await q.ExecuteReaderAsync(token);
             while(await rows.ReadAsync(token)) {
                 var rowItem=ReadOrphan(rows);
@@ -170,7 +170,7 @@ public sealed partial class SafeDeleteWorkflowService
         var protectedIds=new HashSet<long>();
         await using(var pq=db.CreateCommand()) {
             pq.CommandText="SELECT ResourceId FROM DeleteProtections WHERE ResourceId IN (SELECT value FROM json_each($ids))";
-            pq.Parameters.AddWithValue("$ids",idsJson);
+            pq.Parameters.AddWithValueSafe("$ids",idsJson);
             await using var prows=await pq.ExecuteReaderAsync(token);
             while(await prows.ReadAsync(token)) if(!prows.IsDBNull(0)) protectedIds.Add(prows.GetInt64(0));
         }
@@ -206,7 +206,7 @@ public sealed partial class SafeDeleteWorkflowService
             if (movieIds.Length > 0) {
                 await using var mq = db.CreateCommand();
                 mq.CommandText = "SELECT Id FROM Movies WHERE Id IN (SELECT value FROM json_each($ids))";
-                mq.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(movieIds));
+                mq.Parameters.AddWithValueSafe("$ids", JsonSerializer.Serialize(movieIds));
                 await using var mrows = await mq.ExecuteReaderAsync(token);
                 while (await mrows.ReadAsync(token)) existingMovies.Add(mrows.GetInt64(0));
             }
@@ -274,7 +274,7 @@ public sealed partial class SafeDeleteWorkflowService
         await using(var completed=db.CreateCommand()) {
             completed.Transaction=tx;
             completed.CommandText="SELECT Id FROM RetainedResources WHERE Classification='Deleted' AND Id IN (SELECT value FROM json_each($ids))";
-            completed.Parameters.AddWithValue("$ids",JsonSerializer.Serialize(selected));
+            completed.Parameters.AddWithValueSafe("$ids",JsonSerializer.Serialize(selected));
             await using var rows=await completed.ExecuteReaderAsync(token);
             while(await rows.ReadAsync(token)) selected.Remove(rows.GetInt64(0));
         }
@@ -304,20 +304,20 @@ public sealed partial class SafeDeleteWorkflowService
             if(candidate.Status is "Failed" or "Cancelled" or "CompletedWithErrors") {
                 if(IsExecuting(candidate.Id)) throw new InvalidOperationException("原清理任务正在安全结束，请稍后再试。");
                 q.Parameters.Clear();q.CommandText="UPDATE Tasks SET Status='Pending',Stage='Pending',ErrorMessage=NULL,CompletedAt=NULL,CancellationRequested=0,RetryCount=RetryCount+1,UpdatedAt=$at WHERE Id=$id";
-                q.Parameters.AddWithValue("$id",candidate.Id);q.Parameters.AddWithValue("$at",Now());await q.ExecuteNonQueryAsync(token);
+                q.Parameters.AddWithValueSafe("$id",candidate.Id);q.Parameters.AddWithValueSafe("$at",Now());await q.ExecuteNonQueryAsync(token);
             } else if(candidate.Status=="Paused") {
                 q.Parameters.Clear();q.CommandText="UPDATE Tasks SET Status='Pending',Stage='Pending',UpdatedAt=$at WHERE Id=$id";
-                q.Parameters.AddWithValue("$id",candidate.Id);q.Parameters.AddWithValue("$at",Now());await q.ExecuteNonQueryAsync(token);
+                q.Parameters.AddWithValueSafe("$id",candidate.Id);q.Parameters.AddWithValueSafe("$at",Now());await q.ExecuteNonQueryAsync(token);
             }
         }
         q.Parameters.Clear();q.CommandText="SELECT TaskId FROM DeleteProtections WHERE ResourceId IN (SELECT value FROM json_each($ids)) LIMIT 1";
-        q.Parameters.AddWithValue("$ids",JsonSerializer.Serialize(selected));
+        q.Parameters.AddWithValueSafe("$ids",JsonSerializer.Serialize(selected));
         object? owner=await q.ExecuteScalarAsync(token);
         if(owner is not null) throw new InvalidOperationException($"资源的任务归属在确认后发生变化（任务 #{owner}），请重新点击清理以自动复用原任务。");
         if(selected.Count>0) {
             q.Parameters.Clear();
             q.CommandText="INSERT INTO Tasks(TaskType,Status,Stage,Progress,TotalItems,CompletedItems,PayloadJson,CreatedAt,UpdatedAt) VALUES('DeleteResources','Pending','Pending',0,$total,0,$payload,$at,$at);SELECT last_insert_rowid()";
-            q.Parameters.AddWithValue("$total",selected.Count);q.Parameters.AddWithValue("$payload",JsonSerializer.Serialize(new OrphanTaskPayload("orphan-clean",grant.Items.Where(i=>selected.Contains(i.Id)).ToArray())));q.Parameters.AddWithValue("$at",Now());
+            q.Parameters.AddWithValueSafe("$total",selected.Count);q.Parameters.AddWithValueSafe("$payload",JsonSerializer.Serialize(new OrphanTaskPayload("orphan-clean",grant.Items.Where(i=>selected.Contains(i.Id)).ToArray())));q.Parameters.AddWithValueSafe("$at",Now());
             reused.Add(Convert.ToInt64(await q.ExecuteScalarAsync(token)));
         }
         await tx.CommitAsync(token);
@@ -359,9 +359,9 @@ public sealed partial class SafeDeleteWorkflowService
                    AND r.Id NOT IN (SELECT value FROM json_each($excluded))
                  ORDER BY r.Id
                 """;
-            q.Parameters.AddWithValue("$targetClass", targetClassification);
-            q.Parameters.AddWithValue("$kind", command.Kind ?? "");
-            q.Parameters.AddWithValue("$excluded", JsonSerializer.Serialize(excluded));
+            q.Parameters.AddWithValueSafe("$targetClass", targetClassification);
+            q.Parameters.AddWithValueSafe("$kind", command.Kind ?? "");
+            q.Parameters.AddWithValueSafe("$excluded", JsonSerializer.Serialize(excluded));
             await using var rows = await q.ExecuteReaderAsync(token);
             while (await rows.ReadAsync(token)) {
                 candidates.Add((rows.GetInt64(0), rows.IsDBNull(1) ? null : rows.GetInt64(1), rows.IsDBNull(2) ? null : rows.GetString(2)));
@@ -382,8 +382,8 @@ public sealed partial class SafeDeleteWorkflowService
                    AND r.Classification <> 'Deleted'
                    AND r.Id IN (SELECT value FROM json_each($ids))
                 """;
-            q.Parameters.AddWithValue("$targetClass", targetClassification);
-            q.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(ids));
+            q.Parameters.AddWithValueSafe("$targetClass", targetClassification);
+            q.Parameters.AddWithValueSafe("$ids", JsonSerializer.Serialize(ids));
             await using var rows = await q.ExecuteReaderAsync(token);
             while (await rows.ReadAsync(token)) {
                 long rid = rows.GetInt64(0);
@@ -413,7 +413,7 @@ public sealed partial class SafeDeleteWorkflowService
                   LEFT JOIN Tasks t ON t.Id = dp.TaskId
                  WHERE dp.ResourceId IN (SELECT value FROM json_each($ids))
                 """;
-            pq.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(idChunk));
+            pq.Parameters.AddWithValueSafe("$ids", JsonSerializer.Serialize(idChunk));
             await using var prows = await pq.ExecuteReaderAsync(token);
             while (await prows.ReadAsync(token)) {
                 if (prows.IsDBNull(0)) continue;
@@ -476,13 +476,13 @@ public sealed partial class SafeDeleteWorkflowService
                     await using var delPaths = db.CreateCommand();
                     delPaths.Transaction = tx;
                     delPaths.CommandText = "DELETE FROM DeleteProtectedPaths WHERE ProtectionKey IN (SELECT value FROM json_each($keys))";
-                    delPaths.Parameters.AddWithValue("$keys", keyJson);
+                    delPaths.Parameters.AddWithValueSafe("$keys", keyJson);
                     await delPaths.ExecuteNonQueryAsync(token);
                 }
                 await using var delProt = db.CreateCommand();
                 delProt.Transaction = tx;
                 delProt.CommandText = "DELETE FROM DeleteProtections WHERE ProtectionKey IN (SELECT value FROM json_each($keys))";
-                delProt.Parameters.AddWithValue("$keys", keyJson);
+                delProt.Parameters.AddWithValueSafe("$keys", keyJson);
                 await delProt.ExecuteNonQueryAsync(token);
             }
         }
@@ -492,7 +492,7 @@ public sealed partial class SafeDeleteWorkflowService
             await using var mq = db.CreateCommand();
             mq.Transaction = tx;
             mq.CommandText = "SELECT Id FROM Movies WHERE Id IN (SELECT value FROM json_each($ids))";
-            mq.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(movieChunk));
+            mq.Parameters.AddWithValueSafe("$ids", JsonSerializer.Serialize(movieChunk));
             await using var mrows = await mq.ExecuteReaderAsync(token);
             while (await mrows.ReadAsync(token)) existingMovies.Add(mrows.GetInt64(0));
         }
@@ -553,8 +553,8 @@ public sealed partial class SafeDeleteWorkflowService
                     DELETE FROM OrphanResourceScanItems
                      WHERE ResourceId IN (SELECT value FROM json_each($ids));
                     """;
-                upd.Parameters.AddWithValue("$at", at);
-                upd.Parameters.AddWithValue("$ids", idsJson);
+                upd.Parameters.AddWithValueSafe("$at", at);
+                upd.Parameters.AddWithValueSafe("$ids", idsJson);
                 await upd.ExecuteNonQueryAsync(token);
             }
 
@@ -569,29 +569,29 @@ public sealed partial class SafeDeleteWorkflowService
                         await using var cmd = db.CreateCommand();
                         cmd.Transaction = tx;
                         cmd.CommandText = "UPDATE Movies SET NfoPath=NULL, UpdatedAt=$at WHERE NfoPath IN (SELECT value FROM json_each($paths))";
-                        cmd.Parameters.AddWithValue("$at", at);
-                        cmd.Parameters.AddWithValue("$paths", pathsJson);
+                        cmd.Parameters.AddWithValueSafe("$at", at);
+                        cmd.Parameters.AddWithValueSafe("$paths", pathsJson);
                         await cmd.ExecuteNonQueryAsync(token);
                     }
                     if (hasNfoDocsTable) {
                         await using var cmd = db.CreateCommand();
                         cmd.Transaction = tx;
                         cmd.CommandText = "DELETE FROM NfoDocuments WHERE FilePath IN (SELECT value FROM json_each($paths))";
-                        cmd.Parameters.AddWithValue("$paths", pathsJson);
+                        cmd.Parameters.AddWithValueSafe("$paths", pathsJson);
                         await cmd.ExecuteNonQueryAsync(token);
                     }
                     if (hasCacheTable) {
                         await using var cmd = db.CreateCommand();
                         cmd.Transaction = tx;
                         cmd.CommandText = "DELETE FROM ImageCacheEntries WHERE CachePath IN (SELECT value FROM json_each($paths)) OR SourceImagePath IN (SELECT value FROM json_each($paths))";
-                        cmd.Parameters.AddWithValue("$paths", pathsJson);
+                        cmd.Parameters.AddWithValueSafe("$paths", pathsJson);
                         await cmd.ExecuteNonQueryAsync(token);
                     }
                     if (hasImagesTable) {
                         await using var cmd = db.CreateCommand();
                         cmd.Transaction = tx;
                         cmd.CommandText = "DELETE FROM Images WHERE FilePath IN (SELECT value FROM json_each($paths))";
-                        cmd.Parameters.AddWithValue("$paths", pathsJson);
+                        cmd.Parameters.AddWithValueSafe("$paths", pathsJson);
                         await cmd.ExecuteNonQueryAsync(token);
                     }
                 }

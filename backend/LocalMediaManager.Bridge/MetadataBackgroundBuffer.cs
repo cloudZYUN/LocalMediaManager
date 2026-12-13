@@ -7,7 +7,7 @@ namespace LocalMediaManager.Bridge;
 
 public sealed record BufferedMetadataResult(
     long TaskId, SyncMovie Movie, ProviderMetadata Metadata, PreparedFiles Files,
-    bool Overwrite, string BaseUpdatedAt, bool ForceUpdateCode = false);
+    bool Overwrite, string BaseUpdatedAt, bool ForceUpdateCode = false, string ScrapeStatus = "complete");
 
 /// <summary>
 /// Durable, bounded hand-off for completed background metadata work. Only this
@@ -98,7 +98,7 @@ public sealed class MetadataBackgroundBufferService : BackgroundService
                 await PersistAsync(connection, id, result, stoppingToken);
             Emit($"MAINWRITER_WAIT taskId={result.TaskId} timestamp={DateTimeOffset.UtcNow:O}");
             string summary = await mainWriter.ExecuteBackgroundAsync(ct => writer.ApplyAsync(
-                result.TaskId, result.Movie, result.Metadata, result.Files, result.Overwrite, ct, forceUpdateCode: result.ForceUpdateCode), stoppingToken,
+                result.TaskId, result.Movie, result.Metadata, result.Files, result.Overwrite, ct, forceUpdateCode: result.ForceUpdateCode, scrapeStatus: result.ScrapeStatus), stoppingToken,
                 $"buffer-task-{result.TaskId}");
             Emit($"MAINWRITER_TX taskId={result.TaskId} timestamp={DateTimeOffset.UtcNow:O}");
             await DeleteAsync(connection, id, stoppingToken);
@@ -172,10 +172,10 @@ public sealed class MetadataBackgroundBufferService : BackgroundService
         Emit($"BUFFER_INSERT_START id={id} taskId={result.TaskId}");
         await using var command = connection.CreateCommand();
         command.CommandText = "INSERT OR REPLACE INTO PendingResults(Id,TaskId,PayloadJson,CreatedAt,AttemptCount) VALUES($id,$task,$payload,$at,COALESCE((SELECT AttemptCount FROM PendingResults WHERE Id=$id),0))";
-        command.Parameters.AddWithValue("$id", id);
-        command.Parameters.AddWithValue("$task", result.TaskId);
-        command.Parameters.AddWithValue("$payload", JsonSerializer.Serialize(result));
-        command.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O"));
+        command.Parameters.AddWithValueSafe("$id", id);
+        command.Parameters.AddWithValueSafe("$task", result.TaskId);
+        command.Parameters.AddWithValueSafe("$payload", JsonSerializer.Serialize(result));
+        command.Parameters.AddWithValueSafe("$at", DateTimeOffset.UtcNow.ToString("O"));
         await command.ExecuteNonQueryAsync(token);
         Emit($"BackgroundBuffer INSERT taskId={result.TaskId}");
         Emit($"BUFFER_INSERT_END id={id} taskId={result.TaskId} durationMs={(DateTimeOffset.UtcNow - started).TotalMilliseconds:F3}");
@@ -196,7 +196,7 @@ public sealed class MetadataBackgroundBufferService : BackgroundService
     {
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT PayloadJson FROM PendingResults WHERE Id=$id";
-        command.Parameters.AddWithValue("$id", id);
+        command.Parameters.AddWithValueSafe("$id", id);
         string? json = (await command.ExecuteScalarAsync(token))?.ToString();
         return string.IsNullOrWhiteSpace(json) ? null : JsonSerializer.Deserialize<BufferedMetadataResult>(json);
     }
@@ -205,7 +205,7 @@ public sealed class MetadataBackgroundBufferService : BackgroundService
     {
         await using var command = connection.CreateCommand();
         command.CommandText = "UPDATE PendingResults SET AttemptCount = AttemptCount + 1 WHERE Id=$id; SELECT AttemptCount FROM PendingResults WHERE Id=$id;";
-        command.Parameters.AddWithValue("$id", id);
+        command.Parameters.AddWithValueSafe("$id", id);
         object? value = await command.ExecuteScalarAsync(token);
         return value is null || value is DBNull ? MaxRecoveryAttempts : Convert.ToInt32(value);
     }
@@ -216,7 +216,7 @@ public sealed class MetadataBackgroundBufferService : BackgroundService
         Emit($"BUFFER_DELETE_START id={id}");
         await using var command = connection.CreateCommand();
         command.CommandText = "DELETE FROM PendingResults WHERE Id=$id";
-        command.Parameters.AddWithValue("$id", id);
+        command.Parameters.AddWithValueSafe("$id", id);
         await command.ExecuteNonQueryAsync(token);
         Emit($"BackgroundBuffer DELETE id={id}");
         Emit($"BUFFER_DELETE_END id={id} durationMs={(DateTimeOffset.UtcNow - started).TotalMilliseconds:F3}");

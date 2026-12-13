@@ -915,7 +915,7 @@ public sealed class Crawl4AiWebEnrichService(
                 await using var movieCmd = connection.CreateCommand();
                 movieCmd.Transaction = (SqliteTransaction)transaction;
                 movieCmd.CommandText = "SELECT COALESCE(Code,''), COALESCE(Title,'') FROM Movies WHERE Id=$id";
-                movieCmd.Parameters.AddWithValue("$id", movieId);
+                movieCmd.Parameters.AddWithValueSafe("$id", movieId);
                 await using var reader = await movieCmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
                 if (!await reader.ReadAsync(ct).ConfigureAwait(false))
                 {
@@ -939,7 +939,7 @@ public sealed class Crawl4AiWebEnrichService(
                      WHERE TaskType='WebEnrich' AND CurrentMovieId=$movie
                        AND Status IN ('Pending','Preparing','Running','FetchingMetadata','DownloadingImages','WritingMetadata','Retrying')
                     """;
-                dupCmd.Parameters.AddWithValue("$movie", movieId);
+                dupCmd.Parameters.AddWithValueSafe("$movie", movieId);
                 long activeCount = Convert.ToInt64(await dupCmd.ExecuteScalarAsync(ct).ConfigureAwait(false) ?? 0L);
                 if (activeCount > 0)
                 {
@@ -958,7 +958,7 @@ public sealed class Crawl4AiWebEnrichService(
                          ORDER BY Id DESC
                          LIMIT 1
                         """;
-                    attemptedCmd.Parameters.AddWithValue("$movie", movieId);
+                    attemptedCmd.Parameters.AddWithValueSafe("$movie", movieId);
                     string? latestStatus = (await attemptedCmd.ExecuteScalarAsync(ct).ConfigureAwait(false))?.ToString();
                     if (latestStatus is "NoResult" or "Completed")
                     {
@@ -983,10 +983,10 @@ public sealed class Crawl4AiWebEnrichService(
                     VALUES('WebEnrich','Pending','Pending',$provider,0,1,0,$payload,$at,$at,$movie);
                     SELECT last_insert_rowid();
                     """;
-                insertCmd.Parameters.AddWithValue("$provider", initialProvider);
-                insertCmd.Parameters.AddWithValue("$payload", payload);
-                insertCmd.Parameters.AddWithValue("$at", now);
-                insertCmd.Parameters.AddWithValue("$movie", movieId);
+                insertCmd.Parameters.AddWithValueSafe("$provider", initialProvider);
+                insertCmd.Parameters.AddWithValueSafe("$payload", payload);
+                insertCmd.Parameters.AddWithValueSafe("$at", now);
+                insertCmd.Parameters.AddWithValueSafe("$movie", movieId);
                 long id = Convert.ToInt64(await insertCmd.ExecuteScalarAsync(ct).ConfigureAwait(false));
                 taskIds.Add(id);
             }
@@ -1034,7 +1034,7 @@ public sealed class Crawl4AiWebEnrichService(
             await using var connection = await OpenWriteAsync().ConfigureAwait(false);
             await using var check = connection.CreateCommand();
             check.CommandText = "SELECT Status FROM Tasks WHERE Id=$id AND TaskType='WebEnrich'";
-            check.Parameters.AddWithValue("$id", taskId);
+            check.Parameters.AddWithValueSafe("$id", taskId);
             status = (await check.ExecuteScalarAsync(ct).ConfigureAwait(false))?.ToString() ?? "";
             if (string.IsNullOrEmpty(status))
                 throw new KeyNotFoundException("联网补缺任务不存在。");
@@ -1049,8 +1049,8 @@ public sealed class Crawl4AiWebEnrichService(
                        ResultSummary='用户取消', CompletedAt=$at, UpdatedAt=$at
                  WHERE Id=$id AND TaskType='WebEnrich'
                 """;
-            upd.Parameters.AddWithValue("$at", Now());
-            upd.Parameters.AddWithValue("$id", taskId);
+            upd.Parameters.AddWithValueSafe("$at", Now());
+            upd.Parameters.AddWithValueSafe("$id", taskId);
             updated = await upd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }, CancellationToken.None, maxAttempts: 4).ConfigureAwait(false);
 
@@ -1072,8 +1072,8 @@ public sealed class Crawl4AiWebEnrichService(
                        ErrorMessage=NULL, ResultSummary=NULL, CompletedAt=NULL, CancellationRequested=0, UpdatedAt=$at
                  WHERE Id=$id AND TaskType='WebEnrich' AND Status IN ('Failed','NoResult','Blocked','Cancelled')
                 """;
-            cmd.Parameters.AddWithValue("$at", Now());
-            cmd.Parameters.AddWithValue("$id", taskId);
+            cmd.Parameters.AddWithValueSafe("$at", Now());
+            cmd.Parameters.AddWithValueSafe("$id", taskId);
             int affected = await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             if (affected == 0)
                 throw new InvalidOperationException("当前任务状态不允许重试或任务不存在。");
@@ -1085,6 +1085,7 @@ public sealed class Crawl4AiWebEnrichService(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var errorBackoff = new WorkerErrorBackoff("Crawl4AiWebEnrichService loop");
         await RecoverInterruptedTasksAsync(stoppingToken).ConfigureAwait(false);
 
         while (!stoppingToken.IsCancellationRequested)
@@ -1093,6 +1094,7 @@ public sealed class Crawl4AiWebEnrichService(
             {
                 await SqlitePriority.WaitForBackgroundTurnAsync(stoppingToken).ConfigureAwait(false);
                 bool processedAny = await DrainPendingBatchAsync(stoppingToken).ConfigureAwait(false);
+                errorBackoff.Reset();
                 if (!processedAny)
                 {
                     await Task.WhenAny(
@@ -1106,8 +1108,7 @@ public sealed class Crawl4AiWebEnrichService(
             }
             catch (Exception error)
             {
-                Console.Error.WriteLine($"Crawl4AiWebEnrichService loop error: {error.Message}");
-                await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken).ConfigureAwait(false);
+                await errorBackoff.DelayAfterFailureAsync(error, stoppingToken).ConfigureAwait(false);
             }
         }
     }
@@ -1132,7 +1133,7 @@ public sealed class Crawl4AiWebEnrichService(
                      WHERE TaskType='WebEnrich'
                        AND Status IN ('Pending','Preparing','Running','FetchingMetadata','DownloadingImages','WritingMetadata','Retrying')
                     """;
-                cmd.Parameters.AddWithValue("$at", Now());
+                cmd.Parameters.AddWithValueSafe("$at", Now());
                 await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }, token, maxAttempts: 4).ConfigureAwait(false);
         }
@@ -1194,8 +1195,8 @@ public sealed class Crawl4AiWebEnrichService(
                            ResultSummary='联网补缺失败', CompletedAt=$at, UpdatedAt=$at
                      WHERE TaskType='WebEnrich' AND Status='Pending' AND COALESCE(CancellationRequested,0)=0
                     """;
-                cmd.Parameters.AddWithValue("$err", cleanAbort);
-                cmd.Parameters.AddWithValue("$at", Now());
+                cmd.Parameters.AddWithValueSafe("$err", cleanAbort);
+                cmd.Parameters.AddWithValueSafe("$at", Now());
                 await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }, CancellationToken.None, maxAttempts: 4).ConfigureAwait(false);
         }
@@ -1621,11 +1622,11 @@ public sealed class Crawl4AiWebEnrichService(
                            Provider=$provider, ResultSummary=$summary, ResultJson=$resultJson, CompletedAt=$at, UpdatedAt=$at
                      WHERE Id=$id AND Status<>'Cancelled'
                     """;
-                cmd.Parameters.AddWithValue("$provider", enrichProvider);
-                cmd.Parameters.AddWithValue("$summary", humanSummary);
-                cmd.Parameters.AddWithValue("$resultJson", resultJson);
-                cmd.Parameters.AddWithValue("$at", Now());
-                cmd.Parameters.AddWithValue("$id", taskId);
+                cmd.Parameters.AddWithValueSafe("$provider", enrichProvider);
+                cmd.Parameters.AddWithValueSafe("$summary", humanSummary);
+                cmd.Parameters.AddWithValueSafe("$resultJson", resultJson);
+                cmd.Parameters.AddWithValueSafe("$at", Now());
+                cmd.Parameters.AddWithValueSafe("$id", taskId);
                 await cmd.ExecuteNonQueryAsync(token2).ConfigureAwait(false);
             }, CancellationToken.None, maxAttempts: 4).ConfigureAwait(false);
             SmartOrganizationReader.Invalidate(databasePath);
@@ -1957,11 +1958,12 @@ public sealed class Crawl4AiWebEnrichService(
         "Studio" => MetadataHealthRules.LabelFor("studio"),
         "Series" => MetadataHealthRules.LabelFor("series"),
         "Actors" => MetadataHealthRules.LabelFor("actors"),
-        "Genres" => MetadataHealthRules.LabelFor("officialTags"),
-        "Poster" => MetadataHealthRules.LabelFor("poster"),
+        "Genres" or "Tags" => "标签",
+        "Rating" => "评分",
+        "Poster" or "Cover" => MetadataHealthRules.LabelFor("poster"),
         "Fanart" => MetadataHealthRules.LabelFor("fanart"),
         "Preview" => MetadataHealthRules.LabelFor("preview"),
-        _ => field,
+        _ => MetadataHealthRules.UserLabelFor(field),
     };
 
     internal static string FormatFieldLabels(IEnumerable<string> fields)
@@ -2566,7 +2568,7 @@ public sealed class Crawl4AiWebEnrichService(
         await using var conn = await OpenReadOnlyAsync(token).ConfigureAwait(false);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = "SELECT UpdatedAt FROM Movies WHERE Id=$id";
-        cmd.Parameters.AddWithValue("$id", movieId);
+        cmd.Parameters.AddWithValueSafe("$id", movieId);
         object? value = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
         return value is null or DBNull ? null : Convert.ToString(value);
     }
@@ -2606,7 +2608,7 @@ public sealed class Crawl4AiWebEnrichService(
               JOIN Movies m ON m.Id = t.CurrentMovieId
              WHERE t.Id=$id
             """;
-        cmd.Parameters.AddWithValue("$id", taskId);
+        cmd.Parameters.AddWithValueSafe("$id", taskId);
         await using var reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false);
         if (!await reader.ReadAsync(token).ConfigureAwait(false))
             throw new KeyNotFoundException("联网补缺关联的影片不存在。");
@@ -2688,7 +2690,7 @@ public sealed class Crawl4AiWebEnrichService(
              ORDER BY Id ASC
              LIMIT $limit
             """;
-        cmd.Parameters.AddWithValue("$limit", limit);
+        cmd.Parameters.AddWithValueSafe("$limit", limit);
         var ids = new List<long>();
         await using var reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false);
         while (await reader.ReadAsync(token).ConfigureAwait(false))
@@ -2708,8 +2710,8 @@ public sealed class Crawl4AiWebEnrichService(
                    SET Status='Preparing', Stage='Preparing', Progress=5, UpdatedAt=$at
                  WHERE Id=$id AND TaskType='WebEnrich' AND Status='Pending' AND COALESCE(CancellationRequested,0)=0
                 """;
-            cmd.Parameters.AddWithValue("$at", Now());
-            cmd.Parameters.AddWithValue("$id", taskId);
+            cmd.Parameters.AddWithValueSafe("$at", Now());
+            cmd.Parameters.AddWithValueSafe("$id", taskId);
             claimed = await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
         }, token, maxAttempts: 4).ConfigureAwait(false);
         return claimed;
@@ -2726,10 +2728,10 @@ public sealed class Crawl4AiWebEnrichService(
                    SET Status=$stage, Stage=$stage, Progress=$progress, UpdatedAt=$at
                  WHERE Id=$id AND Status<>'Cancelled'
                 """;
-            cmd.Parameters.AddWithValue("$stage", stage);
-            cmd.Parameters.AddWithValue("$progress", progress);
-            cmd.Parameters.AddWithValue("$at", Now());
-            cmd.Parameters.AddWithValue("$id", taskId);
+            cmd.Parameters.AddWithValueSafe("$stage", stage);
+            cmd.Parameters.AddWithValueSafe("$progress", progress);
+            cmd.Parameters.AddWithValueSafe("$at", Now());
+            cmd.Parameters.AddWithValueSafe("$id", taskId);
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }, token, maxAttempts: 4).ConfigureAwait(false);
     }
@@ -2747,11 +2749,11 @@ public sealed class Crawl4AiWebEnrichService(
                        ResultSummary=$summary, ErrorMessage=$detail, CompletedAt=$at, UpdatedAt=$at
                  WHERE Id=$id AND Status<>'Cancelled'
                 """;
-            cmd.Parameters.AddWithValue("$status", status);
-            cmd.Parameters.AddWithValue("$summary", summary);
-            cmd.Parameters.AddWithValue("$detail", status == "Completed" ? DBNull.Value : detail);
-            cmd.Parameters.AddWithValue("$at", Now());
-            cmd.Parameters.AddWithValue("$id", taskId);
+            cmd.Parameters.AddWithValueSafe("$status", status);
+            cmd.Parameters.AddWithValueSafe("$summary", summary);
+            cmd.Parameters.AddWithValueSafe("$detail", status == "Completed" ? DBNull.Value : detail);
+            cmd.Parameters.AddWithValueSafe("$at", Now());
+            cmd.Parameters.AddWithValueSafe("$id", taskId);
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }, CancellationToken.None, maxAttempts: 4).ConfigureAwait(false);
         if (status is "Completed" or "NoResult")
@@ -2774,9 +2776,9 @@ public sealed class Crawl4AiWebEnrichService(
                            ErrorMessage=$err, ResultSummary='联网补缺失败', CompletedAt=$at, UpdatedAt=$at
                      WHERE Id=$id AND Status<>'Cancelled'
                     """;
-                cmd.Parameters.AddWithValue("$err", clean);
-                cmd.Parameters.AddWithValue("$at", Now());
-                cmd.Parameters.AddWithValue("$id", taskId);
+                cmd.Parameters.AddWithValueSafe("$err", clean);
+                cmd.Parameters.AddWithValueSafe("$at", Now());
+                cmd.Parameters.AddWithValueSafe("$id", taskId);
                 await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }, CancellationToken.None, maxAttempts: 4).ConfigureAwait(false);
         }
@@ -2798,8 +2800,8 @@ public sealed class Crawl4AiWebEnrichService(
                        ResultSummary='用户取消', CompletedAt=$at, UpdatedAt=$at
                  WHERE Id=$id AND Status NOT IN ('Completed','Failed','NoResult','Cancelled')
                 """;
-            cmd.Parameters.AddWithValue("$at", Now());
-            cmd.Parameters.AddWithValue("$id", taskId);
+            cmd.Parameters.AddWithValueSafe("$at", Now());
+            cmd.Parameters.AddWithValueSafe("$id", taskId);
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }, CancellationToken.None, maxAttempts: 4).ConfigureAwait(false);
     }

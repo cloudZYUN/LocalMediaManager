@@ -2209,7 +2209,7 @@ public sealed class AiMetadataService(
               FROM Movies m
              WHERE m.Id=$id
             """;
-        cmd.Parameters.AddWithValue("$id", movieId);
+        cmd.Parameters.AddWithValueSafe("$id", movieId);
         await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         if (!await r.ReadAsync(ct).ConfigureAwait(false))
             throw new KeyNotFoundException("影片不存在。");
@@ -2238,7 +2238,7 @@ public sealed class AiMetadataService(
         await using (var aCmd = conn.CreateCommand())
         {
             aCmd.CommandText = "SELECT e.Name, COALESCE(e.Alias,'') FROM Actors e JOIN MovieActors r ON r.ActorId=e.Id WHERE r.MovieId=$id ORDER BY r.SortOrder, e.Id";
-            aCmd.Parameters.AddWithValue("$id", movieId);
+            aCmd.Parameters.AddWithValueSafe("$id", movieId);
             await using var aReader = await aCmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
             while (await aReader.ReadAsync(ct).ConfigureAwait(false))
             {
@@ -2253,7 +2253,7 @@ public sealed class AiMetadataService(
         await using (var tCmd = conn.CreateCommand())
         {
             tCmd.CommandText = "SELECT TagId FROM MovieTags WHERE MovieId=$id";
-            tCmd.Parameters.AddWithValue("$id", movieId);
+            tCmd.Parameters.AddWithValueSafe("$id", movieId);
             await using var tReader = await tCmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
             while (await tReader.ReadAsync(ct).ConfigureAwait(false))
                 tagIds.Add(tReader.GetInt64(0));
@@ -2345,7 +2345,7 @@ public sealed class AiMetadataService(
             await using var checkCmd = conn.CreateCommand();
             checkCmd.Transaction = tx;
             checkCmd.CommandText = "SELECT Name FROM Tags WHERE Id=$id";
-            checkCmd.Parameters.AddWithValue("$id", tagId);
+            checkCmd.Parameters.AddWithValueSafe("$id", tagId);
             string? tagName = Convert.ToString(await checkCmd.ExecuteScalarAsync(ct).ConfigureAwait(false));
             if (string.IsNullOrWhiteSpace(tagName)
                 || RatingAndSystemTagNames.Contains(tagName.Trim(), StringComparer.OrdinalIgnoreCase))
@@ -2356,9 +2356,9 @@ public sealed class AiMetadataService(
             await using var insCmd = conn.CreateCommand();
             insCmd.Transaction = tx;
             insCmd.CommandText = "INSERT OR IGNORE INTO MovieTags(MovieId, TagId, CreatedAt) VALUES($m, $t, $at)";
-            insCmd.Parameters.AddWithValue("$m", movieId);
-            insCmd.Parameters.AddWithValue("$t", tagId);
-            insCmd.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O"));
+            insCmd.Parameters.AddWithValueSafe("$m", movieId);
+            insCmd.Parameters.AddWithValueSafe("$t", tagId);
+            insCmd.Parameters.AddWithValueSafe("$at", DateTimeOffset.UtcNow.ToString("O"));
             added += await insCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
 
@@ -2376,7 +2376,7 @@ public sealed class AiMetadataService(
         await using var conn = await OpenReadOnlyAsync(ct).ConfigureAwait(false);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = "SELECT Id FROM MediaFiles WHERE MovieId=$m AND MediaType='Video' ORDER BY IsPrimary DESC, Id LIMIT 1";
-        cmd.Parameters.AddWithValue("$m", movieId);
+        cmd.Parameters.AddWithValueSafe("$m", movieId);
         object? raw = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
         return raw is null or DBNull ? null : Convert.ToInt64(raw);
     }
@@ -2395,7 +2395,7 @@ public sealed class AiMetadataService(
                    COALESCE((SELECT mf.ResolutionHeight FROM MediaFiles mf WHERE mf.MovieId=m.Id AND mf.MediaType='Video' ORDER BY mf.IsPrimary DESC, mf.Id LIMIT 1),0)
               FROM Movies m WHERE m.Id=$m
             """;
-        mCmd.Parameters.AddWithValue("$m", movieId);
+        mCmd.Parameters.AddWithValueSafe("$m", movieId);
         await using var mr = await mCmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         if (!await mr.ReadAsync(ct).ConfigureAwait(false))
             throw new KeyNotFoundException("影片不存在。");
@@ -2409,8 +2409,8 @@ public sealed class AiMetadataService(
         await using (var iCmd = conn.CreateCommand())
         {
             iCmd.CommandText = "SELECT Id, COALESCE(FilePath,'') FROM Images WHERE MovieId=$m AND Id IN (SELECT value FROM json_each($ids))";
-            iCmd.Parameters.AddWithValue("$m", movieId);
-            iCmd.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(imageIds));
+            iCmd.Parameters.AddWithValueSafe("$m", movieId);
+            iCmd.Parameters.AddWithValueSafe("$ids", JsonSerializer.Serialize(imageIds));
             await using var ir = await iCmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
             while (await ir.ReadAsync(ct).ConfigureAwait(false))
                 pathById[ir.GetInt64(0)] = ir.GetString(1);
@@ -2443,7 +2443,7 @@ public sealed class AiMetadataService(
              ORDER BY MovieCount DESC, a.Name
             """;
         if (!string.IsNullOrWhiteSpace(query))
-            cmd.Parameters.AddWithValue("$like", $"%{query.Trim()}%");
+            cmd.Parameters.AddWithValueSafe("$like", $"%{query.Trim()}%");
         await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await r.ReadAsync(ct).ConfigureAwait(false))
         {
@@ -2565,7 +2565,7 @@ public sealed class AiMetadataService(
         {
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = sql;
-            if (movieId.HasValue) cmd.Parameters.AddWithValue("$id", movieId.Value);
+            if (movieId.HasValue) cmd.Parameters.AddWithValueSafe("$id", movieId.Value);
             return (await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false))?.ToString();
         }
         catch (SqliteException)
@@ -3064,7 +3064,7 @@ public sealed class AiMetadataService(
              WHERE MovieId=$m AND ActorId IS NULL
                AND ImageType IN ('Poster','Fanart','Preview','GeneratedCard')
             """;
-        cmd.Parameters.AddWithValue("$m", movieId);
+        cmd.Parameters.AddWithValueSafe("$m", movieId);
         await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await r.ReadAsync(ct).ConfigureAwait(false))
         {
@@ -3249,8 +3249,8 @@ public sealed class AiMetadataService(
                 await using var lockCmd = conn.CreateCommand();
                 lockCmd.Transaction = tx;
                 lockCmd.CommandText = "SELECT COUNT(*) FROM Images WHERE MovieId=$m AND ActorId IS NULL AND ImageType=$t AND (IsLocked=1 OR Ownership='User')";
-                lockCmd.Parameters.AddWithValue("$m", movieId);
-                lockCmd.Parameters.AddWithValue("$t", image.Type);
+                lockCmd.Parameters.AddWithValueSafe("$m", movieId);
+                lockCmd.Parameters.AddWithValueSafe("$t", image.Type);
                 long locked = Convert.ToInt64(await lockCmd.ExecuteScalarAsync(ct).ConfigureAwait(false));
                 if (locked > 0) continue;
             }
@@ -3261,15 +3261,15 @@ public sealed class AiMetadataService(
                 await using var lpCmd = conn.CreateCommand();
                 lpCmd.Transaction = tx;
                 lpCmd.CommandText = "SELECT COUNT(*) FROM Images WHERE MovieId=$m AND ActorId IS NULL AND ImageType='Poster' AND IsPrimary=1 AND (IsLocked=1 OR Ownership='User')";
-                lpCmd.Parameters.AddWithValue("$m", movieId);
+                lpCmd.Parameters.AddWithValueSafe("$m", movieId);
                 lockedPrimaryPoster = Convert.ToInt64(await lpCmd.ExecuteScalarAsync(ct).ConfigureAwait(false));
                 if (lockedPrimaryPoster == 0)
                 {
                     await using var resetCmd = conn.CreateCommand();
                     resetCmd.Transaction = tx;
                     resetCmd.CommandText = "UPDATE Images SET IsPrimary=0, UpdatedAt=$at WHERE MovieId=$m AND ActorId IS NULL AND ImageType='Poster' AND IsPrimary=1 AND COALESCE(IsLocked,0)=0 AND COALESCE(Ownership,'')<>'User'";
-                    resetCmd.Parameters.AddWithValue("$at", now);
-                    resetCmd.Parameters.AddWithValue("$m", movieId);
+                    resetCmd.Parameters.AddWithValueSafe("$at", now);
+                    resetCmd.Parameters.AddWithValueSafe("$m", movieId);
                     await resetCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                 }
             }
@@ -3302,20 +3302,20 @@ public sealed class AiMetadataService(
                        AND COALESCE(IsLocked,0)=0
                        AND COALESCE(Ownership,'')<>'User'
                     """;
-                updCmd.Parameters.AddWithValue("$movie", movieId);
-                updCmd.Parameters.AddWithValue("$type", image.Type);
-                updCmd.Parameters.AddWithValue("$path", image.Path);
-                updCmd.Parameters.AddWithValue("$url", image.SourceUrl);
-                updCmd.Parameters.AddWithValue("$width", image.Width);
-                updCmd.Parameters.AddWithValue("$height", image.Height);
-                updCmd.Parameters.AddWithValue("$size", image.Size);
-                updCmd.Parameters.AddWithValue("$hash", (object?)image.FileHash ?? DBNull.Value);
-                updCmd.Parameters.AddWithValue("$primary", isPrimaryValue);
-                updCmd.Parameters.AddWithValue("$provider", image.SourceProvider ?? "AiWebEnrich");
-                updCmd.Parameters.AddWithValue("$ownership", image.Ownership);
-                updCmd.Parameters.AddWithValue("$derived", image.IsDerived ? 1 : 0);
-                updCmd.Parameters.AddWithValue("$content", (object?)image.ContentType ?? DBNull.Value);
-                updCmd.Parameters.AddWithValue("$at", now);
+                updCmd.Parameters.AddWithValueSafe("$movie", movieId);
+                updCmd.Parameters.AddWithValueSafe("$type", image.Type);
+                updCmd.Parameters.AddWithValueSafe("$path", image.Path);
+                updCmd.Parameters.AddWithValueSafe("$url", image.SourceUrl);
+                updCmd.Parameters.AddWithValueSafe("$width", image.Width);
+                updCmd.Parameters.AddWithValueSafe("$height", image.Height);
+                updCmd.Parameters.AddWithValueSafe("$size", image.Size);
+                updCmd.Parameters.AddWithValueSafe("$hash", (object?)image.FileHash ?? DBNull.Value);
+                updCmd.Parameters.AddWithValueSafe("$primary", isPrimaryValue);
+                updCmd.Parameters.AddWithValueSafe("$provider", image.SourceProvider ?? "AiWebEnrich");
+                updCmd.Parameters.AddWithValueSafe("$ownership", image.Ownership);
+                updCmd.Parameters.AddWithValueSafe("$derived", image.IsDerived ? 1 : 0);
+                updCmd.Parameters.AddWithValueSafe("$content", (object?)image.ContentType ?? DBNull.Value);
+                updCmd.Parameters.AddWithValueSafe("$at", now);
                 updatedRows = await updCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }
 
@@ -3337,20 +3337,20 @@ public sealed class AiMetadataService(
                          WHERE MovieId=$movie AND ActorId IS NULL AND ImageType=$type
                            AND lower(FilePath)=lower($path))
                     """;
-                insCmd.Parameters.AddWithValue("$movie", movieId);
-                insCmd.Parameters.AddWithValue("$type", image.Type);
-                insCmd.Parameters.AddWithValue("$path", image.Path);
-                insCmd.Parameters.AddWithValue("$url", image.SourceUrl);
-                insCmd.Parameters.AddWithValue("$width", image.Width);
-                insCmd.Parameters.AddWithValue("$height", image.Height);
-                insCmd.Parameters.AddWithValue("$size", image.Size);
-                insCmd.Parameters.AddWithValue("$hash", (object?)image.FileHash ?? DBNull.Value);
-                insCmd.Parameters.AddWithValue("$primary", isPrimaryValue);
-                insCmd.Parameters.AddWithValue("$provider", image.SourceProvider ?? "AiWebEnrich");
-                insCmd.Parameters.AddWithValue("$ownership", image.Ownership);
-                insCmd.Parameters.AddWithValue("$derived", image.IsDerived ? 1 : 0);
-                insCmd.Parameters.AddWithValue("$content", (object?)image.ContentType ?? DBNull.Value);
-                insCmd.Parameters.AddWithValue("$at", now);
+                insCmd.Parameters.AddWithValueSafe("$movie", movieId);
+                insCmd.Parameters.AddWithValueSafe("$type", image.Type);
+                insCmd.Parameters.AddWithValueSafe("$path", image.Path);
+                insCmd.Parameters.AddWithValueSafe("$url", image.SourceUrl);
+                insCmd.Parameters.AddWithValueSafe("$width", image.Width);
+                insCmd.Parameters.AddWithValueSafe("$height", image.Height);
+                insCmd.Parameters.AddWithValueSafe("$size", image.Size);
+                insCmd.Parameters.AddWithValueSafe("$hash", (object?)image.FileHash ?? DBNull.Value);
+                insCmd.Parameters.AddWithValueSafe("$primary", isPrimaryValue);
+                insCmd.Parameters.AddWithValueSafe("$provider", image.SourceProvider ?? "AiWebEnrich");
+                insCmd.Parameters.AddWithValueSafe("$ownership", image.Ownership);
+                insCmd.Parameters.AddWithValueSafe("$derived", image.IsDerived ? 1 : 0);
+                insCmd.Parameters.AddWithValueSafe("$content", (object?)image.ContentType ?? DBNull.Value);
+                insCmd.Parameters.AddWithValueSafe("$at", now);
                 registered += await insCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }
 
@@ -3369,7 +3369,7 @@ public sealed class AiMetadataService(
                 await using var delCrop = conn.CreateCommand();
                 delCrop.Transaction = tx;
                 delCrop.CommandText = "DELETE FROM MovieCoverCropSettings WHERE MovieId=$m AND CoverCropMode='AutoFace'";
-                delCrop.Parameters.AddWithValue("$m", movieId);
+                delCrop.Parameters.AddWithValueSafe("$m", movieId);
                 await delCrop.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }
 
@@ -3382,7 +3382,7 @@ public sealed class AiMetadataService(
                 {
                     qCache.Transaction = tx;
                     qCache.CommandText = "SELECT CachePath FROM ImageCacheEntries WHERE MovieId=$m";
-                    qCache.Parameters.AddWithValue("$m", movieId);
+                    qCache.Parameters.AddWithValueSafe("$m", movieId);
                     await using var rCache = await qCache.ExecuteReaderAsync(ct).ConfigureAwait(false);
                     while (await rCache.ReadAsync(ct).ConfigureAwait(false))
                     {
@@ -3393,7 +3393,7 @@ public sealed class AiMetadataService(
                 {
                     delCache.Transaction = tx;
                     delCache.CommandText = "DELETE FROM ImageCacheEntries WHERE MovieId=$m";
-                    delCache.Parameters.AddWithValue("$m", movieId);
+                    delCache.Parameters.AddWithValueSafe("$m", movieId);
                     await delCache.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                 }
             }
@@ -3804,7 +3804,7 @@ public sealed class AiMetadataService(
         {
             await using SqliteCommand cmd = conn.CreateCommand();
             cmd.CommandText = "SELECT COALESCE(Code,''), COALESCE(Title,''), COALESCE(OriginalTitle,''), COALESCE(Description,'') FROM Movies WHERE Id=$id";
-            cmd.Parameters.AddWithValue("$id", movieId);
+            cmd.Parameters.AddWithValueSafe("$id", movieId);
             await using SqliteDataReader r = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             if (!await r.ReadAsync(cancellationToken).ConfigureAwait(false))
                 throw new KeyNotFoundException("影片不存在。");
@@ -3918,12 +3918,12 @@ public sealed class AiMetadataService(
             if (libraryId is > 0)
             {
                 conditions.Add("mf.LibraryId=$libId");
-                cmd.Parameters.AddWithValue("$libId", libraryId.Value);
+                cmd.Parameters.AddWithValueSafe("$libId", libraryId.Value);
             }
             if (!string.IsNullOrWhiteSpace(trimmedQuery))
             {
                 conditions.Add("(COALESCE(m.Code,'') LIKE $kw OR COALESCE(m.Title,'') LIKE $kw OR COALESCE(m.Description,'') LIKE $kw)");
-                cmd.Parameters.AddWithValue("$kw", $"%{trimmedQuery}%");
+                cmd.Parameters.AddWithValueSafe("$kw", $"%{trimmedQuery}%");
             }
             cmd.CommandText = $"""
                 SELECT m.Id, COALESCE(m.Code,''), COALESCE(m.Title,''), COALESCE(m.Description,''), mf.LibraryId, l.Name
@@ -3979,7 +3979,7 @@ public sealed class AiMetadataService(
                   FROM Movies
                  WHERE Id IN (SELECT value FROM json_each($ids))
                 """;
-            cmd.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(ids));
+            cmd.Parameters.AddWithValueSafe("$ids", JsonSerializer.Serialize(ids));
             await using SqliteDataReader r = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await r.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
@@ -4110,11 +4110,11 @@ public sealed class AiMetadataService(
                                UpdatedAt=$at
                          WHERE Id=$id
                         """;
-                    cmd.Parameters.AddWithValue("$title", (object?)item.NewTitle ?? DBNull.Value);
-                    cmd.Parameters.AddWithValue("$orig", (object?)item.NewOriginalTitle ?? DBNull.Value);
-                    cmd.Parameters.AddWithValue("$desc", (object?)item.NewDescription ?? DBNull.Value);
-                    cmd.Parameters.AddWithValue("$at", now);
-                    cmd.Parameters.AddWithValue("$id", item.MovieId);
+                    cmd.Parameters.AddWithValueSafe("$title", (object?)item.NewTitle ?? DBNull.Value);
+                    cmd.Parameters.AddWithValueSafe("$orig", (object?)item.NewOriginalTitle ?? DBNull.Value);
+                    cmd.Parameters.AddWithValueSafe("$desc", (object?)item.NewDescription ?? DBNull.Value);
+                    cmd.Parameters.AddWithValueSafe("$at", now);
+                    cmd.Parameters.AddWithValueSafe("$id", item.MovieId);
                     await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                 }
 
@@ -4122,9 +4122,9 @@ public sealed class AiMetadataService(
                 {
                     audit.Transaction = tx;
                     audit.CommandText = "INSERT INTO OperationAudit(OperationType,EntityType,EntityId,BeforeJson,AfterJson,CreatedAt) VALUES('AiTranslate','Movie',$id,'{}',$after,$at)";
-                    audit.Parameters.AddWithValue("$id", item.MovieId);
-                    audit.Parameters.AddWithValue("$after", JsonSerializer.Serialize(new { Title = item.NewTitle, OriginalTitle = item.NewOriginalTitle, Description = item.NewDescription }));
-                    audit.Parameters.AddWithValue("$at", now);
+                    audit.Parameters.AddWithValueSafe("$id", item.MovieId);
+                    audit.Parameters.AddWithValueSafe("$after", JsonSerializer.Serialize(new { Title = item.NewTitle, OriginalTitle = item.NewOriginalTitle, Description = item.NewDescription }));
+                    audit.Parameters.AddWithValueSafe("$at", now);
                     await audit.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                 }
             }

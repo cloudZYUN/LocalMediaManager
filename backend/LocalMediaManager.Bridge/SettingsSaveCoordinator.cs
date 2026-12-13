@@ -7,7 +7,8 @@ namespace LocalMediaManager.Bridge;
 
 public sealed record AppearanceSettingsDto(string ThemeMode);
 public sealed record MovieWallDisplaySettingsDto(string PosterOrientation, string PosterSize,
-    string WallImageSource = "poster", string DetailImageSource = "fanart", string DefaultViewMode = "grid", string CoverCropMode = "AutoFace");
+    string WallImageSource = "poster", string DetailImageSource = "fanart", string DefaultViewMode = "grid", string CoverCropMode = "AutoFace",
+    string BrowseMode = "pagination", int? CardScale = null);
 public sealed record ScanSettingsDto(double MinFileSizeMb);
 public sealed record SearchSettingsDto(string DefaultSort, string DefaultFilter);
 public sealed record DataBackupSettingsDto(bool Enabled, int FrequencyDays, int RetentionCount,
@@ -72,7 +73,8 @@ public sealed class SettingsSaveCoordinator(
     NfoService nfo,
     PlaybackSettingsService playback,
     string? configuredImageRoot = null,
-    AmaneConfigSyncService? amaneConfigSync = null)
+    AmaneConfigSyncService? amaneConfigSync = null,
+    JavinizerConfigSyncService? javinizerConfigSync = null)
 {
     private static readonly Regex TemplateTokenRegex = new("\\{([^}]+)\\}", RegexOptions.Compiled);
     private readonly SemaphoreSlim legacyMigrationGate = new(1, 1);
@@ -141,6 +143,9 @@ public sealed class SettingsSaveCoordinator(
     {
         UnifiedSettingsDto before = await ReadAsync(token);
         UnifiedSettingsDto clean = Normalize(input, createMissingMediaStorageRoot);
+        if (clean.ProviderNetwork is { } network && input.ProviderNetwork?.DirectBypassDomains is null
+            && before.ProviderNetwork is { DirectBypassDomains: not "" } previousNetwork)
+            clean = clean with { ProviderNetwork = network with { DirectBypassDomains = previousNetwork.DirectBypassDomains } };
         // Secret fields are not always returned to a web client after an
         // older deployment redacts them. An empty incoming Cookie therefore
         // means "leave the saved credential unchanged" during a unified save.
@@ -240,6 +245,8 @@ public sealed class SettingsSaveCoordinator(
         await StoreAsync(connection, transaction, "movieWall.detailImageSource", clean.MovieWallDisplay.DetailImageSource, "string", token);
         await StoreAsync(connection, transaction, "movieWall.defaultViewMode", clean.MovieWallDisplay.DefaultViewMode, "string", token);
         await StoreAsync(connection, transaction, "movieWall.coverCropMode", clean.MovieWallDisplay.CoverCropMode, "string", token);
+        await StoreAsync(connection, transaction, "movieWall.browseMode", clean.MovieWallDisplay.BrowseMode, "string", token);
+        await StoreAsync(connection, transaction, "movieWall.cardScale", clean.MovieWallDisplay.CardScale ?? 100, "number", token);
         await StoreAsync(connection, transaction, "search.defaultSort", clean.Search.DefaultSort, "string", token);
         await StoreAsync(connection, transaction, "search.defaultFilter", clean.Search.DefaultFilter, "string", token);
         await StoreAsync(connection, transaction, "dataBackup.enabled", clean.DataBackup.Enabled, "boolean", token);
@@ -300,6 +307,13 @@ public sealed class SettingsSaveCoordinator(
                 if (!string.IsNullOrWhiteSpace(syncResult.Message))
                     message = $"设置已保存；{syncResult.Message}";
             }
+        }
+        if (javinizerConfigSync is not null && resolvedJavinizer.Enabled
+            && (changed.Contains("providerNetwork", StringComparer.Ordinal) || changed.Contains("javinizer", StringComparer.Ordinal))) {
+            JavinizerProxySyncResult jvSync = await javinizerConfigSync.SyncProxyAsync(
+                resolvedJavinizer, clean.ProviderNetwork ?? ProviderNetworkSettingsDto.Default, token);
+            if (!string.IsNullOrWhiteSpace(jvSync.Message))
+                message = $"{message.TrimEnd('。')}；{jvSync.Message}";
         }
         return new(clean with {
             JavBus = clean.JavBus with { CookieUpdateRequested = false },
@@ -382,7 +396,7 @@ public sealed class SettingsSaveCoordinator(
                 WindowY = double.IsFinite(input.Playback.WindowY) ? input.Playback.WindowY : 0 },
             new(theme),
             mediaStorage,
-            NormalizeMovieWallDisplay(new(posterOrientation, posterSize, movieWallInput.WallImageSource, movieWallInput.DetailImageSource, movieWallInput.DefaultViewMode, movieWallInput.CoverCropMode)),
+            NormalizeMovieWallDisplay(new(posterOrientation, posterSize, movieWallInput.WallImageSource, movieWallInput.DetailImageSource, movieWallInput.DefaultViewMode, movieWallInput.CoverCropMode, movieWallInput.BrowseMode, movieWallInput.CardScale)),
             NormalizeSearch(input.Search),
             NormalizeDataBackup(input.DataBackup),
             NormalizeScan(input.Scan),
@@ -430,12 +444,16 @@ public sealed class SettingsSaveCoordinator(
         string detailImageSource = SettingsDefaults.Unified.MovieWallDisplay.DetailImageSource;
         string defaultViewMode = SettingsDefaults.Unified.MovieWallDisplay.DefaultViewMode;
         string cropMode = SettingsDefaults.Unified.MovieWallDisplay.CoverCropMode;
+        string browseMode = SettingsDefaults.Unified.MovieWallDisplay.BrowseMode;
+        int? cardScale = null;
         string? rawOrientation = await ScalarTextAsync(connection, "SELECT ValueJson FROM AppSettings WHERE Key='movieWall.posterOrientation'", token);
         string? rawSize = await ScalarTextAsync(connection, "SELECT ValueJson FROM AppSettings WHERE Key='movieWall.posterSize'", token);
         string? rawWallImageSource = await ScalarTextAsync(connection, "SELECT ValueJson FROM AppSettings WHERE Key='movieWall.wallImageSource'", token);
         string? rawDetailImageSource = await ScalarTextAsync(connection, "SELECT ValueJson FROM AppSettings WHERE Key='movieWall.detailImageSource'", token);
         string? rawDefaultViewMode = await ScalarTextAsync(connection, "SELECT ValueJson FROM AppSettings WHERE Key='movieWall.defaultViewMode'", token);
         string? rawCropMode = await ScalarTextAsync(connection, "SELECT ValueJson FROM AppSettings WHERE Key='movieWall.coverCropMode'", token);
+        string? rawBrowseMode = await ScalarTextAsync(connection, "SELECT ValueJson FROM AppSettings WHERE Key='movieWall.browseMode'", token);
+        string? rawCardScale = await ScalarTextAsync(connection, "SELECT ValueJson FROM AppSettings WHERE Key='movieWall.cardScale'", token);
         if (!string.IsNullOrWhiteSpace(rawOrientation))
         {
             try { orientation = JsonSerializer.Deserialize<string>(rawOrientation) ?? orientation; }
@@ -462,7 +480,17 @@ public sealed class SettingsSaveCoordinator(
             catch (JsonException) { }
         }
         if (!string.IsNullOrWhiteSpace(rawCropMode)) { try { cropMode = JsonSerializer.Deserialize<string>(rawCropMode) ?? cropMode; } catch (JsonException) { } }
-        return NormalizeMovieWallDisplay(new(orientation, size, wallImageSource, detailImageSource, defaultViewMode, cropMode));
+        if (!string.IsNullOrWhiteSpace(rawBrowseMode))
+        {
+            try { browseMode = JsonSerializer.Deserialize<string>(rawBrowseMode) ?? browseMode; }
+            catch (JsonException) { }
+        }
+        if (!string.IsNullOrWhiteSpace(rawCardScale))
+        {
+            try { cardScale = JsonSerializer.Deserialize<int?>(rawCardScale); }
+            catch (JsonException) { }
+        }
+        return NormalizeMovieWallDisplay(new(orientation, size, wallImageSource, detailImageSource, defaultViewMode, cropMode, browseMode, cardScale));
     }
 
     private async Task<SearchSettingsDto> ReadSearchAsync(CancellationToken token)
@@ -616,7 +644,7 @@ public sealed class SettingsSaveCoordinator(
             LayoutChoiceConfirmed: layoutConfirmed);
     }
 
-    private static MovieWallDisplaySettingsDto NormalizeMovieWallDisplay(MovieWallDisplaySettingsDto? input)
+    internal static MovieWallDisplaySettingsDto NormalizeMovieWallDisplay(MovieWallDisplaySettingsDto? input)
     {
         input ??= SettingsDefaults.Unified.MovieWallDisplay;
         string orientation = string.Equals(input.PosterOrientation, "landscape", StringComparison.OrdinalIgnoreCase) ? "landscape" : "portrait";
@@ -624,8 +652,16 @@ public sealed class SettingsSaveCoordinator(
         string wallSource = NormalizeImageSource(input.WallImageSource, "poster");
         string detailSource = NormalizeImageSource(input.DetailImageSource, "fanart");
         string viewMode = string.Equals(input.DefaultViewMode, "list", StringComparison.OrdinalIgnoreCase) ? "list" : "grid";
-        string cropMode = input.CoverCropMode is "Left" or "Center" or "Right" ? input.CoverCropMode : "AutoFace";
-        return new(orientation, size, wallSource, detailSource, viewMode, cropMode);
+        // The global crop selector was removed; old persisted non-smart values
+        // must fall back to AutoFace. Per-movie overrides stay in
+        // MovieCoverCropSettings and are resolved separately.
+        string cropMode = "AutoFace";
+        string browseMode = string.Equals(input.BrowseMode, "waterfall", StringComparison.OrdinalIgnoreCase) ? "waterfall" : "pagination";
+        int presetScale = orientation == "landscape"
+            ? (size == "small" ? 73 : size == "large" ? 127 : 100)
+            : (size == "small" ? 79 : size == "large" ? 126 : 100);
+        int cardScale = Math.Clamp(input.CardScale is > 0 ? input.CardScale.Value : presetScale, 70, 150);
+        return new(orientation, size, wallSource, detailSource, viewMode, cropMode, browseMode, cardScale);
     }
 
     private static SearchSettingsDto NormalizeSearch(SearchSettingsDto? input)
@@ -794,10 +830,10 @@ public sealed class SettingsSaveCoordinator(
             VALUES($key,$value,$type,$at)
             ON CONFLICT(Key) DO UPDATE SET ValueJson=excluded.ValueJson,ValueType=excluded.ValueType,UpdatedAt=excluded.UpdatedAt
             """;
-        command.Parameters.AddWithValue("$key", key);
-        command.Parameters.AddWithValue("$value", JsonSerializer.Serialize(value));
-        command.Parameters.AddWithValue("$type", type);
-        command.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O"));
+        command.Parameters.AddWithValueSafe("$key", key);
+        command.Parameters.AddWithValueSafe("$value", JsonSerializer.Serialize(value));
+        command.Parameters.AddWithValueSafe("$type", type);
+        command.Parameters.AddWithValueSafe("$at", DateTimeOffset.UtcNow.ToString("O"));
         await command.ExecuteNonQueryAsync(token);
     }
 
@@ -813,7 +849,7 @@ public sealed class SettingsSaveCoordinator(
         await using SqliteCommand command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = sql;
-        foreach ((string name, object? value) in values) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        foreach ((string name, object? value) in values) command.Parameters.AddWithValueSafe(name, value ?? DBNull.Value);
         return (await command.ExecuteScalarAsync(token))?.ToString();
     }
 
@@ -915,6 +951,7 @@ public sealed class SettingsSaveCoordinator(
             before.BaseUrl != after.BaseUrl ||
             before.ApiToken != after.ApiToken ||
             before.TimeoutSeconds != after.TimeoutSeconds ||
+            before.MaxConcurrent != after.MaxConcurrent ||
             before.DownloadImages != after.DownloadImages ||
             before.FillMissingOnly != after.FillMissingOnly ||
             before.ActorProfilePriority != after.ActorProfilePriority ||
@@ -989,18 +1026,27 @@ public sealed class SettingsSaveCoordinator(
     private static bool SequenceEqual(IReadOnlyList<string>? before, IReadOnlyList<string>? after) =>
         (before ?? []).SequenceEqual(after ?? [], StringComparer.OrdinalIgnoreCase);
 
+    private volatile bool legacyJavBusChecked;
+
     private async Task MigrateLegacySettingsOnceAsync(CancellationToken token)
     {
         await using SqliteConnection connection = await OpenAsync(SqliteOpenMode.ReadWrite, token);
         string? migrated = await ScalarTextAsync(connection, "SELECT ValueJson FROM AppSettings WHERE Key='legacySettings.migration.completedAt'", token);
         if (!string.IsNullOrWhiteSpace(migrated)) {
-            try
-            {
-                await MigrateLegacyJavBusCookieIfMissingAsync(connection, token);
-            }
-            catch (Exception error)
-            {
-                Console.Error.WriteLine($"Legacy JavBus cookie migration skipped: {error.Message}");
+            if (!legacyJavBusChecked) {
+                legacyJavBusChecked = true;
+                try
+                {
+                    await MigrateLegacyJavBusCookieIfMissingAsync(connection, token);
+                }
+                catch (SqliteException error) when (error.Message.Contains("no such table", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Fresh installs have no legacy app_configs table; skip quietly.
+                }
+                catch (Exception error)
+                {
+                    Console.Error.WriteLine($"Legacy JavBus cookie migration skipped: {error.Message}");
+                }
             }
             return;
         }
@@ -1168,7 +1214,7 @@ public sealed class SettingsSaveCoordinator(
         await using SqliteCommand command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = sql;
-        foreach ((string name, object? value) in values) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        foreach ((string name, object? value) in values) command.Parameters.AddWithValueSafe(name, value ?? DBNull.Value);
         return Convert.ToInt64(await command.ExecuteScalarAsync(token) ?? 0L);
     }
 
@@ -1225,7 +1271,7 @@ public sealed class SettingsSaveCoordinator(
 
 public static class SettingsDefaults
 {
-    public static AmaneSettingsDto Amane => new(false, "http://amane:8000/", "", 120, true, true, 3, new AmaneSiteCookiesDto());
+    public static AmaneSettingsDto Amane => new(false, "http://127.0.0.1:18086/", "", 120, true, true, 3, new AmaneSiteCookiesDto());
     public static JavinizerSettingsDto Javinizer => new(false, "http://127.0.0.1:8765/", "", 60, true, true);
     public static Crawl4AiSettingsDto Crawl4Ai => new(false, "", 45, 20, true);
     public static AiProviderSettingsDto AiProvider => new();
@@ -1243,11 +1289,11 @@ public static class SettingsDefaults
         new("", true),
         new("dark"),
         MediaStorageForEnvironment(installRoot, databasePath),
-        new("portrait", "medium", "poster", "fanart", "grid"),
+        new("portrait", "medium", "poster", "fanart", "grid", "AutoFace", "pagination", 100),
         new("newest", "all"),
         new(true, 3, 10),
         new(0),
-        new("system", "exit", false, true, false, null),
+        new("system", "exit", false, true, true, null),
         Minnano,
         WikipediaJp,
         ProviderNetwork,

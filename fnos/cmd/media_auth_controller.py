@@ -493,7 +493,7 @@ class Controller:
         # There is no alternate/override root: a second source of truth for
         # /data is what previously moved Servers to an unrelated directory.
         self.template = trusted_file(SCRIPT.with_name('media-auth.compose.yaml'))
-        images = re.findall(r'^    image: (ghcr\.io/xiaoxuan19911030-commits/localmediamanager-server:[0-9]\.[0-9]\.[0-9])$', self.template, re.M)
+        images = re.findall(r'^    image: (ghcr\.io/xiaoxuan19911030-commits/localmediamanager-server:[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9]+)?)$', self.template, re.M)
         if len(images) != 1:
             raise SyncError('invalid-release-image')
         self.image = images[0]
@@ -1144,9 +1144,20 @@ def dispatch_scraper_deploy(pkgvar):
     env = {k: v for k, v in os.environ.items()
            if k in {'PATH', 'TRIM_PKGVAR', 'TRIM_APPDEST', 'DOCKER_HOST', 'HOME'}}
     env['TRIM_PKGVAR'] = pkgvar
-    subprocess.Popen(['/usr/bin/python3', '-I', str(helper), 'process'], env=env, cwd='/',
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     start_new_session=True, close_fds=True)
+    try:
+        os.makedirs(run_dir, mode=0o700, exist_ok=True)
+        log_fd = os.open(os.path.join(run_dir, 'scraper-deploy-helper.log'),
+                         os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+    except OSError:
+        return False
+    try:
+        subprocess.Popen(['/usr/bin/python3', '-I', str(helper), 'process'], env=env, cwd='/',
+                         stdin=subprocess.DEVNULL, stdout=log_fd, stderr=log_fd,
+                         start_new_session=True, close_fds=True)
+    except OSError:
+        return False
+    finally:
+        os.close(log_fd)
     return True
 
 

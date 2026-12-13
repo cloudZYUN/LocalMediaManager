@@ -233,8 +233,8 @@ export default function OrphanResourcePanel() {
                 </TableCell>
                 <TableCell sx={{ width: 105, fontWeight: 700 }}>类型</TableCell>
                 <TableCell sx={{ fontWeight: 700 }}>路径 / 归属</TableCell>
-                <TableCell sx={{ width: 100, fontWeight: 700 }}>大小</TableCell>
-                <TableCell sx={{ width: 220, fontWeight: 700, display: { xs: 'none', md: 'table-cell' } }}>说明</TableCell>
+                <TableCell sx={{ width: 96, fontWeight: 700 }}>大小</TableCell>
+                <TableCell sx={{ minWidth: 340, width: { md: 380, lg: 460 }, fontWeight: 700, display: { xs: 'none', md: 'table-cell' } }}>说明</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
@@ -272,8 +272,8 @@ export default function OrphanResourcePanel() {
                     <TableCell sx={{ whiteSpace: 'nowrap' }}>
                       <Typography variant="body2" color="text.secondary">{formatBytes(item.size, { empty: '0 MB' })}</Typography>
                     </TableCell>
-                    <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>
-                      <Typography variant="caption" color="text.secondary">{item.reason}</Typography>
+                    <TableCell sx={{ minWidth: 340, width: { md: 380, lg: 460 }, display: { xs: 'none', md: 'table-cell' } }}>
+                      <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.5 }}>{item.reason}</Typography>
                     </TableCell>
                   </TableRow>
                 )

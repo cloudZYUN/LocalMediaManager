@@ -40,6 +40,14 @@ public sealed class ProviderEngineTests
     }
 
     [Fact]
+    public void ManagerHonorsConfiguredJavBusPriority()
+    {
+        var manager = new ProviderManager([new FakeProvider("JavBus"), new FakeProvider("MetaTube")]);
+        MetadataProviderContext context = Context() with { JavBus = Context().JavBus with { Priority = 1 } };
+        Assert.Equal("JavBus", manager.OrderedMetadataProviders(context).First().Name);
+    }
+
+    [Fact]
     public async Task SdkProviderCanRegisterWithoutChangingSynchronizationDispatch()
     {
         var sdk = new DirectSdkProvider();

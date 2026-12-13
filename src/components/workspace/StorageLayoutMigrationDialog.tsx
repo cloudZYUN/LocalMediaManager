@@ -166,6 +166,7 @@ export function StorageLayoutMigrationDialog({
                 <Chip size="small" color="primary" label={`待整理 ${preview.actionableMovies} 部`}/>
                 <Chip size="small" color="success" variant="outlined" label={`已规范 ${preview.alreadyCompliantMovies} 部`}/>
                 {preview.videoMoves > 0 && <Chip size="small" variant="outlined" label={`移动视频 ${preview.videoMoves}`}/>}
+                {(preview.autoMergedAssets ?? 0) > 0 && <Chip size="small" color="info" variant="outlined" label={`自动合并重复图片/NFO：${preview.autoMergedAssets} 项`}/>}
                 {preview.conflictMovies > 0 && <Chip size="small" color="error" label={`冲突 ${preview.conflictMovies} 部`}/>}
               </Stack>
 
@@ -202,6 +203,9 @@ export function StorageLayoutMigrationDialog({
                         </Stack>
                         {item.conflict && (
                           <Typography variant="caption" color="error.main">{item.conflict}</Typography>
+                        )}
+                        {(item.autoMergedAssets ?? 0) > 0 && (
+                          <Typography variant="caption" color="info.main">自动合并 {item.autoMergedAssets} 项重复旁路文件</Typography>
                         )}
                         {item.sampleMoves.map(m => (
                           <Typography key={m} variant="caption" color="text.secondary" noWrap title={m}>

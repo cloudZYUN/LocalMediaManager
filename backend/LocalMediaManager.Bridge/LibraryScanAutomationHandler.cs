@@ -70,7 +70,7 @@ public sealed class LibraryScanAutomationHandler
     {
         IReadOnlyList<long> ids = await ReadEnabledLibraryIdsAsync(token);
         if (ids.Count == 0)
-            throw new InvalidOperationException("没有启用的媒体库，自动扫描未创建任务。");
+            throw new InvalidOperationException("没有启用的本地媒体库，自动扫描未创建任务（网盘媒体库由各自的定时扫描计划独立控制）。");
 
         var taskIds = new List<long>(ids.Count);
         foreach (long id in ids)
@@ -88,8 +88,11 @@ public sealed class LibraryScanAutomationHandler
     {
         await using var connection = new SqliteConnection($"Data Source={databasePath};Mode=ReadOnly;Cache=Private");
         await connection.OpenAsync(token);
+        bool hasStorageType = await SqlitePriority.ColumnExistsAsync(connection, "Libraries", "StorageType", token);
         await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "SELECT Id FROM Libraries WHERE IsEnabled=1 ORDER BY SortOrder,Id";
+        command.CommandText = hasStorageType
+            ? "SELECT Id FROM Libraries WHERE IsEnabled=1 AND COALESCE(StorageType,'local') NOT IN ('remote_cloud','cloud_mount') ORDER BY SortOrder,Id"
+            : "SELECT Id FROM Libraries WHERE IsEnabled=1 ORDER BY SortOrder,Id";
         var ids = new List<long>();
         await using SqliteDataReader reader = await command.ExecuteReaderAsync(token);
         while (await reader.ReadAsync(token)) ids.Add(reader.GetInt64(0));

@@ -43,7 +43,7 @@ public sealed class FfmpegPluginSettingsService(string databasePath, FfmpegLocat
         await using SqliteConnection connection = await OpenAsync(SqliteOpenMode.ReadOnly, token);
         await using SqliteCommand command = connection.CreateCommand();
         command.CommandText = "SELECT ValueJson FROM AppSettings WHERE Key=$key";
-        command.Parameters.AddWithValue("$key", Key);
+        command.Parameters.AddWithValueSafe("$key", Key);
         string? raw = Convert.ToString(await command.ExecuteScalarAsync(token));
         if (string.IsNullOrWhiteSpace(raw)) return UnconfiguredDefault();
         try { return Normalize(JsonSerializer.Deserialize<FfmpegPluginSettingsDto>(raw) ?? UnconfiguredDefault()); }
@@ -65,9 +65,9 @@ public sealed class FfmpegPluginSettingsService(string databasePath, FfmpegLocat
             INSERT INTO AppSettings(Key,ValueJson,ValueType,UpdatedAt) VALUES($key,$value,'json',$at)
             ON CONFLICT(Key) DO UPDATE SET ValueJson=excluded.ValueJson,ValueType='json',UpdatedAt=excluded.UpdatedAt
             """;
-        command.Parameters.AddWithValue("$key", Key);
-        command.Parameters.AddWithValue("$value", JsonSerializer.Serialize(clean));
-        command.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O"));
+        command.Parameters.AddWithValueSafe("$key", Key);
+        command.Parameters.AddWithValueSafe("$value", JsonSerializer.Serialize(clean));
+        command.Parameters.AddWithValueSafe("$at", DateTimeOffset.UtcNow.ToString("O"));
         await command.ExecuteNonQueryAsync(token);
         return clean;
     }

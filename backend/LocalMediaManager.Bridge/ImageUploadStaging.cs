@@ -68,7 +68,7 @@ public static class ImageUploadStaging
         try {
             await using (FileStream output = new(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 await file.CopyToAsync(output, token);
-            ImageValidationResult validation = await ImageFileValidator.ValidateAsync(temporary, declaredType, token);
+            ImageValidationResult validation = await ImageFileValidator.ValidateAsync(temporary, declaredType, token, verifyDecode: true);
             if (!validation.Valid) throw new InvalidDataException(validation.Error ?? "图片实际内容校验失败。");
             return new StagedImageUpload(temporary, validation);
         } catch {

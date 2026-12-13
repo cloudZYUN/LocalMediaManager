@@ -126,6 +126,10 @@ public sealed class MovieNumberExtractor : IMovieNumberExtractor
         string right = ComparisonCode(actual);
         if (left.Equals(right, StringComparison.OrdinalIgnoreCase)) return true;
         if (AreCanonicallyEquivalent(left, right)) return true;
+        // Tier-2 fallback only after exact/canonical checks: official one-letter
+        // release suffixes (IBW-647z ↔ IBW-647) are the same title, but numeric
+        // extensions (647 ↔ 6470) must never pass this gate.
+        if (MovieNumberFallback.AreOfficialSuffixEquivalent(left, right)) return true;
 
         // Some providers keep a numeric studio prefix in their external ID or omit
         // a FANZA/site numeric prefix from the canonical code. Require explicit
@@ -424,6 +428,60 @@ public static partial class MovieNumberFallback
         return result;
     }
 
+    private static void AddCandidate(List<string> result, HashSet<string> seen, string? value)
+    {
+        if (!string.IsNullOrWhiteSpace(value) && seen.Add(value)) result.Add(value);
+    }
+
+    /// <summary>Official release suffixes such as IBW-647z are one-letter
+    /// variants of the same base number. This is only a fallback after exact
+    /// matching; numeric extensions (647 → 6470) never compare equal.</summary>
+    public static bool AreOfficialSuffixEquivalent(string? left, string? right)
+    {
+        if (string.IsNullOrWhiteSpace(left) || string.IsNullOrWhiteSpace(right)) return false;
+        string a = left.Trim().ToUpperInvariant();
+        string b = right.Trim().ToUpperInvariant();
+        Match am = Regex.Match(a, @"^(?<base>[A-Z]{2,12}-\d{2,12})(?<suffix>[ZR])?$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
+        Match bm = Regex.Match(b, @"^(?<base>[A-Z]{2,12}-\d{2,12})(?<suffix>[ZR])?$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
+        if (!am.Success || !bm.Success
+            || !am.Groups["base"].Value.Equals(bm.Groups["base"].Value, StringComparison.OrdinalIgnoreCase)) return false;
+        string asuf = am.Groups["suffix"].Value;
+        string bsuf = bm.Groups["suffix"].Value;
+        return asuf.Length == 0 || bsuf.Length == 0;
+    }
+
+    /// <summary>Bidirectional official suffix candidates for Amane fallback
+    /// searches. Kept separate from QueryCandidates so unrelated providers keep
+    /// their existing query shape.</summary>
+    public static IReadOnlyList<string> QueryCandidatesWithOfficialSuffix(string? code)
+    {
+        var result = new List<string>(QueryCandidates(code));
+        var seen = new HashSet<string>(result, StringComparer.OrdinalIgnoreCase);
+        AddSuffixFallback(code, result, seen);
+        return result;
+    }
+
+    // Known studio prefixes whose official catalog codes frequently carry a
+    // trailing "Z" suffix (e.g., I.B.Works: IBW-647 -> IBW-647Z). Avoid
+    // blindly appending "Z" to arbitrary codes on miss.
+    private static readonly HashSet<string> OfficialZSuffixPrefixes = new(StringComparer.OrdinalIgnoreCase) {
+        "IBW",
+    };
+
+    private static void AddSuffixFallback(string? code, List<string> result, HashSet<string> seen)
+    {
+        if (string.IsNullOrWhiteSpace(code)) return;
+        string value = code.Trim().ToUpperInvariant();
+        Match suffixed = Regex.Match(value, @"^(?<base>[A-Z]{2,12}-\d{2,12})[ZR]$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
+        if (suffixed.Success) {
+            AddCandidate(result, seen, suffixed.Groups["base"].Value);
+            return;
+        }
+        Match plain = Regex.Match(value, @"^(?<prefix>[A-Z]{2,12})-\d{2,12}$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
+        if (plain.Success && OfficialZSuffixPrefixes.Contains(plain.Groups["prefix"].Value))
+            AddCandidate(result, seen, value + "Z");
+    }
+
     [GeneratedRegex(@"^\d{2,4}(?<canonical>[A-Z]{2,12}-\d{2,12})$", RegexOptions.CultureInvariant)]
     private static partial Regex NumericStudioPrefixPattern();
 
@@ -490,7 +548,7 @@ public sealed class MovieNumberManagementService(string databasePath, IMovieNumb
               LEFT JOIN Libraries l ON l.Id=f.LibraryId
              WHERE m.Id=$id LIMIT 1
             """;
-        read.Parameters.AddWithValue("$id", movieId);
+        read.Parameters.AddWithValueSafe("$id", movieId);
         await using var reader = await read.ExecuteReaderAsync();
         if (!await reader.ReadAsync()) throw new KeyNotFoundException("影片不存在。");
         string current = reader.GetString(0);
@@ -522,10 +580,10 @@ public sealed class MovieNumberManagementService(string databasePath, IMovieNumb
                                UpdatedAt=$at
                          WHERE Id=$id
                         """;
-                    update.Parameters.AddWithValue("$code", recognition.NormalizedNumber);
-                    update.Parameters.AddWithValue("$oldCode", current);
-                    update.Parameters.AddWithValue("$at", at);
-                    update.Parameters.AddWithValue("$id", movieId);
+                    update.Parameters.AddWithValueSafe("$code", recognition.NormalizedNumber);
+                    update.Parameters.AddWithValueSafe("$oldCode", current);
+                    update.Parameters.AddWithValueSafe("$at", at);
+                    update.Parameters.AddWithValueSafe("$id", movieId);
                     await update.ExecuteNonQueryAsync();
                 }
                 await ResetAutoSyncFailureAsync(connection, tx, movieId);
@@ -670,8 +728,8 @@ public sealed class MovieNumberManagementService(string databasePath, IMovieNumb
                       JOIN Libraries l ON l.Id=f.LibraryId AND {activeStandardScope}
                      WHERE lower(m.Code)=lower($code) AND m.Id<>$id
                     """;
-                check.Parameters.AddWithValue("$code", item.ProposedCode);
-                check.Parameters.AddWithValue("$id", item.MovieId);
+                check.Parameters.AddWithValueSafe("$code", item.ProposedCode);
+                check.Parameters.AddWithValueSafe("$id", item.MovieId);
                 collision = Convert.ToInt64(await check.ExecuteScalarAsync(cancellationToken) ?? 0L);
             }
             if (collision > 0) {
@@ -688,10 +746,10 @@ public sealed class MovieNumberManagementService(string databasePath, IMovieNumb
                            UpdatedAt=$at
                      WHERE Id=$id
                     """;
-                update.Parameters.AddWithValue("$code", item.ProposedCode);
-                update.Parameters.AddWithValue("$oldCode", item.CurrentCode);
-                update.Parameters.AddWithValue("$at", at);
-                update.Parameters.AddWithValue("$id", item.MovieId);
+                update.Parameters.AddWithValueSafe("$code", item.ProposedCode);
+                update.Parameters.AddWithValueSafe("$oldCode", item.CurrentCode);
+                update.Parameters.AddWithValueSafe("$at", at);
+                update.Parameters.AddWithValueSafe("$id", item.MovieId);
                 if (await update.ExecuteNonQueryAsync(cancellationToken) == 1) {
                     updated++;
                     appliedSummary.Add(new { item.MovieId, Before = item.CurrentCode, After = item.ProposedCode });
@@ -713,9 +771,9 @@ public sealed class MovieNumberManagementService(string databasePath, IMovieNumb
             await using var audit = connection.CreateCommand();
             audit.Transaction = (SqliteTransaction)tx;
             audit.CommandText = "INSERT INTO OperationAudit(OperationType,EntityType,EntityId,BeforeJson,AfterJson,CreatedAt) VALUES('BatchNumberRepair','Movies',0,$before,$after,$at)";
-            audit.Parameters.AddWithValue("$before", JsonSerializer.Serialize(new { Count = updated }));
-            audit.Parameters.AddWithValue("$after", JsonSerializer.Serialize(appliedSummary.Take(200)));
-            audit.Parameters.AddWithValue("$at", at);
+            audit.Parameters.AddWithValueSafe("$before", JsonSerializer.Serialize(new { Count = updated }));
+            audit.Parameters.AddWithValueSafe("$after", JsonSerializer.Serialize(appliedSummary.Take(200)));
+            audit.Parameters.AddWithValueSafe("$at", at);
             await audit.ExecuteNonQueryAsync(cancellationToken);
         }
         await tx.CommitAsync(cancellationToken);
@@ -740,7 +798,7 @@ public sealed class MovieNumberManagementService(string databasePath, IMovieNumb
         await using var cmd = connection.CreateCommand();
         cmd.Transaction = (SqliteTransaction)tx;
         cmd.CommandText = "DELETE FROM MetadataAutoSyncFailureStats WHERE MovieId=$id";
-        cmd.Parameters.AddWithValue("$id", movieId);
+        cmd.Parameters.AddWithValueSafe("$id", movieId);
         await cmd.ExecuteNonQueryAsync();
     }
 
@@ -750,9 +808,9 @@ public sealed class MovieNumberManagementService(string databasePath, IMovieNumb
         await using var cmd = connection.CreateCommand();
         cmd.Transaction = (SqliteTransaction)tx;
         cmd.CommandText = "INSERT OR REPLACE INTO MovieManualEdits(MovieId,FieldName,UpdatedAt) VALUES($id,$field,$at)";
-        cmd.Parameters.AddWithValue("$id", movieId);
-        cmd.Parameters.AddWithValue("$field", fieldName);
-        cmd.Parameters.AddWithValue("$at", at);
+        cmd.Parameters.AddWithValueSafe("$id", movieId);
+        cmd.Parameters.AddWithValueSafe("$field", fieldName);
+        cmd.Parameters.AddWithValueSafe("$at", at);
         await cmd.ExecuteNonQueryAsync();
     }
 

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Net.Http.Headers;
 using Microsoft.Data.Sqlite;
 using SkiaSharp;
@@ -76,7 +77,7 @@ public static class ActorAvatarPlaceholderDetector
 public sealed class MovieImageImporter(
     string databasePath,
     string imageRoot,
-    IHttpClientFactory clients)
+    IHttpClientFactory? clients = null)
 {
     internal string ImageRoot => imageRoot;
 
@@ -186,10 +187,16 @@ public sealed class MovieImageImporter(
                         using HttpResponseMessage response = await ImageDownloadService.SendWithRedirectsAsync(client, candidateUrl, requestOptions, cancellationToken);
                         response.EnsureSuccessStatusCode();
                         string? declaredType = response.Content.Headers.ContentType?.MediaType;
+                        long? expectedLen = response.Content.Headers.ContentEncoding.Count == 0 ? response.Content.Headers.ContentLength : null;
+                        if (expectedLen is > 64L * 1024 * 1024)
+                            throw new InvalidDataException("演员头像超过 64 MB 安全限制。");
+                        long copiedBytes;
                         await using (Stream source = await response.Content.ReadAsStreamAsync(cancellationToken))
                         await using (FileStream target = new(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                            await source.CopyToAsync(target, cancellationToken);
-                        ImageValidationResult validation = await ImageFileValidator.ValidateAsync(temporary, declaredType, cancellationToken);
+                            copiedBytes = await CopyWithLimitAsync(source, target, cancellationToken);
+                        if (expectedLen is > 0 && copiedBytes != expectedLen.Value)
+                            throw new InvalidDataException($"演员头像下载不完整：预期 {expectedLen.Value} 字节，实际仅接收 {copiedBytes} 字节。");
+                        ImageValidationResult validation = await ImageFileValidator.ValidateAsync(temporary, declaredType, cancellationToken, verifyDecode: true);
                         if (!validation.Valid) throw new InvalidDataException(validation.Error ?? "Actor image validation failed.");
                         string? placeholderReason = await ActorAvatarPlaceholderDetector.DetectPlaceholderImageAsync(temporary, validation, cancellationToken);
                         if (placeholderReason is not null)
@@ -234,7 +241,7 @@ public sealed class MovieImageImporter(
         // Fast indexed path: exact NormalizedName lookup before falling back to alias scan.
         await using (SqliteCommand fast = connection.CreateCommand()) {
             fast.CommandText = "SELECT Id FROM Actors WHERE Id>0 AND NormalizedName=$wanted LIMIT 2";
-            fast.Parameters.AddWithValue("$wanted", wanted);
+            fast.Parameters.AddWithValueSafe("$wanted", wanted);
             var fastIds = new List<long>(2);
             await using SqliteDataReader fastReader = await fast.ExecuteReaderAsync(cancellationToken);
             while (await fastReader.ReadAsync(cancellationToken)) fastIds.Add(fastReader.GetInt64(0));
@@ -269,7 +276,7 @@ public sealed class MovieImageImporter(
         await using (SqliteConnection connection = await OpenAsync(SqliteOpenMode.ReadOnly, cancellationToken)) {
             await using SqliteCommand command = connection.CreateCommand();
             command.CommandText = "SELECT FilePath,COALESCE(ValidationStatus,''),COALESCE(FileSize,0) FROM Images WHERE ActorId=$actor AND ImageType='ActorAvatar' AND trim(COALESCE(FilePath,''))<>'' ORDER BY IsPrimary DESC,Id";
-            command.Parameters.AddWithValue("$actor", actorId);
+            command.Parameters.AddWithValueSafe("$actor", actorId);
             await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
                 candidates.Add((reader.GetString(0), reader.GetString(1), reader.GetInt64(2)));
@@ -300,9 +307,9 @@ public sealed class MovieImageImporter(
         if (overwrite) {
             await using SqliteCommand demote = connection.CreateCommand();
             demote.CommandText = "UPDATE Images SET IsPrimary=0, UpdatedAt=$at WHERE MovieId IS NULL AND ActorId=$actor AND ImageType='ActorAvatar' AND IsLocked=0 AND COALESCE(Ownership,'')<>'User' AND lower(FilePath)<>lower($path)";
-            demote.Parameters.AddWithValue("$actor", actorId);
-            demote.Parameters.AddWithValue("$path", path);
-            demote.Parameters.AddWithValue("$at", at);
+            demote.Parameters.AddWithValueSafe("$actor", actorId);
+            demote.Parameters.AddWithValueSafe("$path", path);
+            demote.Parameters.AddWithValueSafe("$at", at);
             await demote.ExecuteNonQueryAsync(cancellationToken);
         }
         await using SqliteCommand command = connection.CreateCommand();
@@ -326,28 +333,47 @@ public sealed class MovieImageImporter(
                AND IsLocked=0 AND COALESCE(Ownership,'')<>'User'
                AND lower(FilePath)=lower($path);
             """;
-        command.Parameters.AddWithValue("$actor", actorId);
-        command.Parameters.AddWithValue("$path", path);
-        command.Parameters.AddWithValue("$url", sourceUrl);
-        command.Parameters.AddWithValue("$width", validation.Width);
-        command.Parameters.AddWithValue("$height", validation.Height);
-        command.Parameters.AddWithValue("$size", validation.FileSize);
-        command.Parameters.AddWithValue("$hash", validation.Sha256 ?? "");
-        command.Parameters.AddWithValue("$provider", provider);
-        command.Parameters.AddWithValue("$at", at);
-        command.Parameters.AddWithValue("$content", validation.ContentType ?? "application/octet-stream");
+        command.Parameters.AddWithValueSafe("$actor", actorId);
+        command.Parameters.AddWithValueSafe("$path", path);
+        command.Parameters.AddWithValueSafe("$url", sourceUrl);
+        command.Parameters.AddWithValueSafe("$width", validation.Width);
+        command.Parameters.AddWithValueSafe("$height", validation.Height);
+        command.Parameters.AddWithValueSafe("$size", validation.FileSize);
+        command.Parameters.AddWithValueSafe("$hash", validation.Sha256 ?? "");
+        command.Parameters.AddWithValueSafe("$provider", provider);
+        command.Parameters.AddWithValueSafe("$at", at);
+        command.Parameters.AddWithValueSafe("$content", validation.ContentType ?? "application/octet-stream");
         await command.ExecuteNonQueryAsync(cancellationToken);
         if (await SqlitePriority.ColumnExistsAsync(connection, "Actors", "AvatarFetchStatus", cancellationToken)) {
             await using SqliteCommand actorUpdate = connection.CreateCommand();
             actorUpdate.CommandText = "UPDATE Actors SET AvatarFetchStatus='Ready', AvatarFetchReason=NULL, AvatarCheckedAt=$at, UpdatedAt=$at WHERE Id=$actor";
-            actorUpdate.Parameters.AddWithValue("$actor", actorId);
-            actorUpdate.Parameters.AddWithValue("$at", at);
+            actorUpdate.Parameters.AddWithValueSafe("$actor", actorId);
+            actorUpdate.Parameters.AddWithValueSafe("$at", at);
             await actorUpdate.ExecuteNonQueryAsync(cancellationToken);
         }
     }
 
     private Task<SqliteConnection> OpenAsync(SqliteOpenMode mode, CancellationToken cancellationToken) =>
         SqlitePriority.OpenAsync(databasePath, mode, cancellationToken);
+
+    private static async Task<long> CopyWithLimitAsync(Stream source, Stream destination, CancellationToken token)
+    {
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(81920);
+        long total = 0;
+        try {
+            while (true) {
+                int read = await source.ReadAsync(buffer.AsMemory(0, 81920), token);
+                if (read == 0) break;
+                total += read;
+                if (total > 64L * 1024 * 1024)
+                    throw new InvalidDataException("演员头像超过 64 MB 安全限制。");
+                await destination.WriteAsync(buffer.AsMemory(0, read), token);
+            }
+            return total;
+        } finally {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
 
     private static string Normalize(string value) => string.Join(' ', value.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToUpperInvariant();
     private static string SafeFileName(string value)

@@ -60,15 +60,18 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useNavigate, useParams } from 'react-router'
 import { ResourceAvatar } from '@/components/ResourceAvatar'
 import { SmartImage } from '@/components/SmartImage'
+import { ActorAvatarCropper, type NormalizedCropRect } from '@/components/ActorAvatarCropDialog'
 import { MovieWall } from '@/components/workspace/MovieWall'
+import { MovieWallContextOverlay, useMovieWallBatchControls } from '@/components/workspace/MovieWallBatchControls'
 import { StatusBadge } from '@/components/workspace/StatusBadges'
 import { useMobileLayout } from '@/hooks/useMobileLayout'
-import { bridge } from '@/services/bridge'
+import { bridge, isUserStateOrPlaybackPath, LMM_DATA_CHANGED_EVENT, LMM_DELETION_CHANGED_EVENT } from '@/services/bridge'
 import { showToast } from '@/services/toast'
-import { chooseAndReplaceActorAvatar } from '@/services/imageReplacement'
+import { commitActorAvatarSelection, pickActorAvatarForCrop, type PendingActorAvatarSelection } from '@/services/imageReplacement'
 import { actorAvatarUrl, invalidateActorAvatar, invalidateImageResource, prefetchMovieImageTickets } from '@/services/imageResources'
 import type { ActorCategory, ActorDetail, ActorProfileCandidate, ActorProfileFieldSource, MediaItem } from '@/types/media'
 import { copyTextToClipboard } from '@/utils/clipboard'
+import { localizeMetadataText } from '@/utils/metadataTermLabels'
 
 const CUP_OPTIONS = ['', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N'] as const
 const BLOOD_OPTIONS = ['', 'A', 'B', 'O', 'AB'] as const
@@ -1050,6 +1053,8 @@ export default function ActorDetailPage() {
   const [coverPickerOpen, setCoverPickerOpen] = useState(false)
   const [coverPickerLoading, setCoverPickerLoading] = useState(false)
   const [coverCandidates, setCoverCandidates] = useState<MediaItem[]>([])
+  const [selectedCoverMovie, setSelectedCoverMovie] = useState<MediaItem>()
+  const [pendingAvatarUpload, setPendingAvatarUpload] = useState<PendingActorAvatarSelection>()
   const { isMobile } = useMobileLayout()
   const [moreMenuAnchor, setMoreMenuAnchor] = useState<HTMLElement | null>(null)
   const [avatarMenuAnchor, setAvatarMenuAnchor] = useState<HTMLElement | null>(null)
@@ -1061,7 +1066,18 @@ export default function ActorDetailPage() {
   const loadSeq = useRef(0)
 
   useEffect(() => {
-    if (editOpen || Boolean(candidateDialog) || coverPickerOpen) return
+    setSelectedCoverMovie(undefined)
+  }, [coverPickerOpen])
+
+  useEffect(() => {
+    const previewUrl = pendingAvatarUpload?.previewUrl
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl)
+    }
+  }, [pendingAvatarUpload?.previewUrl])
+
+  useEffect(() => {
+    if (editOpen || Boolean(candidateDialog) || coverPickerOpen || Boolean(pendingAvatarUpload)) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey || event.key !== 'Escape') return
       if (document.querySelector('.MuiModal-root, .MuiPopover-root')) return
@@ -1072,7 +1088,7 @@ export default function ActorDetailPage() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [candidateDialog, coverPickerOpen, editOpen, navigate])
+  }, [candidateDialog, coverPickerOpen, editOpen, navigate, pendingAvatarUpload])
 
   const copyActorName = (value: string) => {
     if (!value) return
@@ -1088,6 +1104,7 @@ export default function ActorDetailPage() {
     setBioOverflowing(false)
     setCandidateDialog(undefined)
     setCoverPickerOpen(false)
+    setPendingAvatarUpload(undefined)
     setMoreMenuAnchor(null)
     setAvatarMenuAnchor(null)
     setHasActionableConflict(false)
@@ -1153,6 +1170,42 @@ export default function ActorDetailPage() {
 
   const movieWallDefaults = useMemo(() => ({ actorId: validActorId ? actorId : 0 }), [actorId, validActorId])
 
+  const refreshActorAndWall = useCallback(() => {
+    setWallReloadSignal(value => value + 1)
+    if (!validActorId) return
+    const seq = ++loadSeq.current
+    bridge.actor(actorId)
+      .then(value => { if (seq === loadSeq.current) setActor(value) })
+      .catch(() => undefined)
+  }, [actorId, validActorId])
+
+  useEffect(() => {
+    const onDeletionChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ success?: number; failed?: number }>).detail
+      if ((detail?.success ?? 0) > 0) refreshActorAndWall()
+    }
+    const onDataChanged = (event: Event) => {
+      const path = (event as CustomEvent<{ path?: string }>).detail?.path ?? ''
+      if (isUserStateOrPlaybackPath(path)) return
+      refreshActorAndWall()
+    }
+    window.addEventListener(LMM_DELETION_CHANGED_EVENT, onDeletionChanged)
+    window.addEventListener(LMM_DATA_CHANGED_EVENT, onDataChanged)
+    return () => {
+      window.removeEventListener(LMM_DELETION_CHANGED_EVENT, onDeletionChanged)
+      window.removeEventListener(LMM_DATA_CHANGED_EVENT, onDataChanged)
+    }
+  }, [refreshActorAndWall])
+
+  const controls = useMovieWallBatchControls({
+    resetKey: validActorId ? `actor:${actorId}` : 'actor:invalid',
+    onNotice: (message) => { if (message) setNotice(message) },
+    onBatchUpdated: refreshActorAndWall,
+    enableEditEscape: true,
+    hasBlockingModal: Boolean(editOpen) || Boolean(candidateDialog) || coverPickerOpen || Boolean(pendingAvatarUpload),
+  })
+  const { selected } = controls
+
   if (!validActorId || (!loading && (error || !actor))) {
     return <Alert severity="error" action={<Stack direction="row" spacing={.75}>
       {validActorId && <Button color="inherit" size="small" onClick={() => {
@@ -1172,12 +1225,27 @@ export default function ActorDetailPage() {
 
   const uploadAvatar = async () => {
     if (!actor || uploadingAvatar) return
+    setCompletionMessage('')
+    setHasActionableConflict(false)
+    try {
+      const picked = await pickActorAvatarForCrop()
+      if (!picked) return
+      setPendingAvatarUpload(picked)
+    } catch (reason) {
+      setCompletionTone('error')
+      setCompletionMessage((reason as Error).message)
+    }
+  }
+
+  const confirmUploadedAvatar = async (crop: NormalizedCropRect) => {
+    if (!actor || !pendingAvatarUpload || uploadingAvatar) return
     setUploadingAvatar(true)
     setCompletionMessage('')
     setHasActionableConflict(false)
     try {
-      const result = await chooseAndReplaceActorAvatar(actor.id)
+      const result = await commitActorAvatarSelection(actor.id, pendingAvatarUpload, crop)
       if (!result) return
+      setPendingAvatarUpload(undefined)
       setAvatarVersion(value => value + 1)
       setCompletionTone('info')
       setCompletionMessage(result.message)
@@ -1193,6 +1261,7 @@ export default function ActorDetailPage() {
   const openCoverAvatarPicker = async () => {
     if (!actor) return
     setCoverPickerOpen(true)
+    setSelectedCoverMovie(undefined)
     setCoverPickerLoading(true)
     setCoverCandidates([])
     try {
@@ -1215,14 +1284,15 @@ export default function ActorDetailPage() {
     }
   }
 
-  const pickMovieCoverAsAvatar = async (movie: MediaItem) => {
+  const pickMovieCoverAsAvatar = async (movie: MediaItem, crop?: NormalizedCropRect) => {
     if (!actor || uploadingAvatar) return
     setUploadingAvatar(true)
     try {
-      const result = await bridge.setActorAvatarFromMovie(actor.id, movie.dataId)
+      const result = await bridge.setActorAvatarFromMovie(actor.id, movie.dataId, crop)
       invalidateActorAvatar(actor.id)
       setAvatarVersion(value => value + 1)
       setCoverPickerOpen(false)
+      setSelectedCoverMovie(undefined)
       setHasActionableConflict(false)
       setCompletionTone('info')
       setCompletionMessage(result.message)
@@ -1268,10 +1338,10 @@ export default function ActorDetailPage() {
       const conflictLabels = translateFieldList(result.conflicts)
       let message: string
       if (updatedLabels.length > 0 && conflictLabels.length > 0) {
-        message = `已补充：${updatedLabels.join('、')}；以下已有字段检测到来源值不同（已保留原值）：${conflictLabels.join('、')}。`
+        message = localizeMetadataText(`已补充：${updatedLabels.join('、')}；以下已有字段检测到来源值不同（已保留原值）：${conflictLabels.join('、')}。`)
         setHasActionableConflict(true)
       } else if (updatedLabels.length > 0) {
-        message = `已补充：${updatedLabels.join('、')}`
+        message = localizeMetadataText(`已补充：${updatedLabels.join('、')}`)
       } else if (conflictLabels.length > 0) {
         message = `已有资料受到保护，检测到来源值不同：${conflictLabels.join('、')}。`
         setHasActionableConflict(true)
@@ -1815,7 +1885,15 @@ export default function ActorDetailPage() {
       emptyTitle="暂无关联影片"
       emptyDescription="当前没有关联到该演员的影片，可点击右上角更多菜单中的“扫描关联匹配影片”自动从库内匹配。"
       reloadSignal={wallReloadSignal}
+      selectable={controls.editMode}
+      selectedIds={selected}
+      onSelect={controls.handleSelectMovie}
+      onContextMenu={controls.openContextMenu}
+      onOpenItem={controls.handleOpenMovie}
+      primaryActions={controls.buildPrimaryActions}
+      batchBar={controls.renderBatchBar}
     />
+    <MovieWallContextOverlay controls={controls} showSingleRename/>
 
     <Dialog open={Boolean(candidateDialog)} onClose={() => setCandidateDialog(undefined)} fullWidth maxWidth="sm">
       <DialogTitle>选择演员资料候选</DialogTitle>
@@ -1843,10 +1921,18 @@ export default function ActorDetailPage() {
       <DialogActions sx={{ flexWrap: 'wrap', gap: 1 }}><Button onClick={() => setCandidateDialog(undefined)}>取消</Button></DialogActions>
     </Dialog>
 
-    <Dialog open={coverPickerOpen} onClose={() => !uploadingAvatar && setCoverPickerOpen(false)} fullWidth maxWidth="md">
-      <DialogTitle>从关联作品封面选用头像</DialogTitle>
+    <Dialog open={coverPickerOpen} onClose={() => { if (!uploadingAvatar) { setCoverPickerOpen(false); setSelectedCoverMovie(undefined) } }} fullWidth maxWidth="md">
+      <DialogTitle>{selectedCoverMovie ? '调整头像裁切区域' : '从关联作品封面选用头像'}</DialogTitle>
       <DialogContent dividers>
-        {coverPickerLoading ? (
+        {selectedCoverMovie ? (
+          <ActorAvatarCropper
+            imageUrl={selectedCoverMovie.coverUrl || ''}
+            title={selectedCoverMovie.title || selectedCoverMovie.code || `#${selectedCoverMovie.dataId}`}
+            busy={uploadingAvatar}
+            onBack={() => setSelectedCoverMovie(undefined)}
+            onConfirm={(crop) => void pickMovieCoverAsAvatar(selectedCoverMovie, crop)}
+          />
+        ) : coverPickerLoading ? (
           <Box sx={{ minHeight: 160, display: 'grid', placeItems: 'center' }}><CircularProgress size={28}/></Box>
         ) : coverCandidates.length === 0 ? (
           <Alert severity="info">该演员关联的影片暂无可用封面或截图，请直接点击“上传本地图片”选择图片。</Alert>
@@ -1854,7 +1940,7 @@ export default function ActorDetailPage() {
           <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 1.25 }}>
             {coverCandidates.map((item) => (
               <Card key={item.dataId} variant="outlined">
-                <CardActionArea disabled={uploadingAvatar} onClick={() => void pickMovieCoverAsAvatar(item)}>
+                <CardActionArea disabled={uploadingAvatar} onClick={() => setSelectedCoverMovie(item)}>
                   <Box sx={{ width: '100%', aspectRatio: '16 / 10', overflow: 'hidden', bgcolor: 'action.hover' }}>
                     <SmartImage src={item.coverUrl} alt={item.title || item.code} fit="cover"/>
                   </Box>
@@ -1869,7 +1955,22 @@ export default function ActorDetailPage() {
           </Box>
         )}
       </DialogContent>
-      <DialogActions sx={{ flexWrap: 'wrap', gap: 1 }}><Button disabled={uploadingAvatar} onClick={() => setCoverPickerOpen(false)}>关闭</Button></DialogActions>
+      {!selectedCoverMovie && <DialogActions sx={{ flexWrap: 'wrap', gap: 1 }}><Button disabled={uploadingAvatar} onClick={() => { setCoverPickerOpen(false); setSelectedCoverMovie(undefined) }}>关闭</Button></DialogActions>}
+    </Dialog>
+
+    <Dialog open={Boolean(pendingAvatarUpload)} onClose={() => { if (!uploadingAvatar) setPendingAvatarUpload(undefined) }} fullWidth maxWidth="md">
+      <DialogTitle>调整头像裁切区域</DialogTitle>
+      <DialogContent dividers>
+        {pendingAvatarUpload && (
+          <ActorAvatarCropper
+            imageUrl={pendingAvatarUpload.previewUrl}
+            title={pendingAvatarUpload.fileName}
+            busy={uploadingAvatar}
+            onBack={() => void uploadAvatar()}
+            onConfirm={(crop) => void confirmUploadedAvatar(crop)}
+          />
+        )}
+      </DialogContent>
     </Dialog>
 
     <ActorEditDialog

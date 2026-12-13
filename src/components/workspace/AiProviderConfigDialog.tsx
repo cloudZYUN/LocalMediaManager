@@ -206,7 +206,7 @@ export function AiProviderConfigDialog({
           </Alert>
 
           <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
-            <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
+            <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
               <Button
                 size="small"
                 variant="outlined"
@@ -219,11 +219,49 @@ export function AiProviderConfigDialog({
                   enableWebSearch: true,
                 }))}
               >
-                填入 xAI Grok 默认（grok-4）
+                xAI Grok
               </Button>
               <Button
                 size="small"
                 variant="outlined"
+                onClick={() => setDraft(prev => ({
+                  ...prev,
+                  baseUrl: 'https://api.openai.com/v1',
+                  model: 'gpt-4o-mini',
+                  protocolMode: 'chat_completions',
+                }))}
+              >
+                OpenAI
+              </Button>
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => setDraft(prev => ({
+                  ...prev,
+                  baseUrl: 'https://api.deepseek.com/v1',
+                  model: 'deepseek-chat',
+                  protocolMode: 'chat_completions',
+                  enableWebSearch: false,
+                }))}
+              >
+                DeepSeek
+              </Button>
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => setDraft(prev => ({
+                  ...prev,
+                  baseUrl: 'https://openrouter.ai/api/v1',
+                  model: 'openai/gpt-4o-mini',
+                  protocolMode: 'chat_completions',
+                }))}
+              >
+                OpenRouter
+              </Button>
+              <Button
+                size="small"
+                variant="contained"
+                color="secondary"
                 disabled={testing}
                 onClick={() => void runTest()}
               >

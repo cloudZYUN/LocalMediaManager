@@ -105,6 +105,7 @@ public sealed class MetadataRepairWorkflow(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var errorBackoff = new WorkerErrorBackoff("Metadata repair worker");
         try { await SqliteBusyRetry.ExecuteAsync(RecoverInterruptedAsync, stoppingToken); }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
         catch (Exception error) { Console.Error.WriteLine($"Metadata repair recovery skipped: {error}"); }
@@ -113,6 +114,7 @@ public sealed class MetadataRepairWorkflow(
                 await SqlitePriority.WaitForBackgroundTurnAsync(stoppingToken);
                 long wakeVersion = TaskQueueWakeup.Capture(TaskQueueWakeup.MetadataRepair);
                 long? taskId = await SqliteBusyRetry.ExecuteAsync(ClaimNextAsync, stoppingToken);
+                errorBackoff.Reset();
                 if (taskId is null) { await TaskQueueWakeup.WaitAsync(TaskQueueWakeup.MetadataRepair, wakeVersion, TimeSpan.FromSeconds(3), stoppingToken); continue; }
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
                 cancellations[taskId.Value] = linked;
@@ -121,8 +123,7 @@ public sealed class MetadataRepairWorkflow(
             } catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception error) {
                 SqliteLockDiagnostics.ObserveException(error, "metadata repair worker", worker: "MetadataRepairWorkflow");
-                Console.Error.WriteLine($"Metadata repair worker: {error}");
-                await Task.Delay(750, stoppingToken);
+                await errorBackoff.DelayAfterFailureAsync(error, stoppingToken);
             }
         }
     }
@@ -344,7 +345,7 @@ public sealed class MetadataRepairWorkflow(
             string movieIdsJson = JsonSerializer.Serialize(safe.Select(i => i.MovieId).Distinct().ToArray());
             await using (SqliteCommand q = connection.CreateCommand()) {
                 q.CommandText = "SELECT FilePath FROM Images WHERE MovieId IN (SELECT value FROM json_each($mids)) AND FilePath IS NOT NULL UNION ALL SELECT NfoPath FROM Movies WHERE Id IN (SELECT value FROM json_each($mids)) AND NfoPath IS NOT NULL";
-                q.Parameters.AddWithValue("$mids", movieIdsJson);
+                q.Parameters.AddWithValueSafe("$mids", movieIdsJson);
                 await using SqliteDataReader r = await q.ExecuteReaderAsync(token);
                 while (await r.ReadAsync(token)) {
                     if (!r.IsDBNull(0)) pathsToProbe.Add(r.GetString(0));
@@ -944,7 +945,7 @@ public sealed class MetadataRepairWorkflow(
         var values = ResourceTypes.ToDictionary(type => type, _ => new List<ResourceRecord>(), StringComparer.OrdinalIgnoreCase);
         await using (SqliteCommand command = connection.CreateCommand()) {
             command.CommandText = "SELECT Id,ImageType,FilePath FROM Images WHERE MovieId=$movie AND ImageType IN ('Poster','Fanart','BigPic','Preview','ExtraPic','Screenshot') ORDER BY Id";
-            command.Parameters.AddWithValue("$movie", movieId);
+            command.Parameters.AddWithValueSafe("$movie", movieId);
             await using SqliteDataReader reader = await command.ExecuteReaderAsync(token);
             while (await reader.ReadAsync(token)) {
                 string type = MediaStoragePathResolver.NormalizeResourceType(reader.GetString(1));
@@ -953,13 +954,13 @@ public sealed class MetadataRepairWorkflow(
         }
         await using (SqliteCommand movie = connection.CreateCommand()) {
             movie.CommandText = "SELECT NfoPath FROM Movies WHERE Id=$movie";
-            movie.Parameters.AddWithValue("$movie", movieId);
+            movie.Parameters.AddWithValueSafe("$movie", movieId);
             string? path = (await movie.ExecuteScalarAsync(token))?.ToString();
             if (!string.IsNullOrWhiteSpace(path)) values["NFO"].Add(new(null, path));
         }
         await using (SqliteCommand documents = connection.CreateCommand()) {
             documents.CommandText = "SELECT Id,FilePath FROM NfoDocuments WHERE MovieId=$movie ORDER BY Id";
-            documents.Parameters.AddWithValue("$movie", movieId);
+            documents.Parameters.AddWithValueSafe("$movie", movieId);
             await using SqliteDataReader reader = await documents.ExecuteReaderAsync(token);
             while (await reader.ReadAsync(token)) values["NFO"].Add(new(reader.GetInt64(0), reader.GetString(1)));
         }
@@ -1006,7 +1007,7 @@ public sealed class MetadataRepairWorkflow(
                     CASE WHEN {MetadataHealthDefinition.ImagePhysical("m", "Screenshot")} THEN 1 ELSE 0 END
                   FROM Movies m WHERE m.Id=$id
                 """;
-            command.Parameters.AddWithValue("$id", movieId);
+            command.Parameters.AddWithValueSafe("$id", movieId);
             await using SqliteDataReader reader = await command.ExecuteReaderAsync(token);
             if (!await reader.ReadAsync(token)) continue;
             bool existingPoster = reader.GetInt64(1) == 1, existingFanart = reader.GetInt64(2) == 1, existingNfo = reader.GetInt64(3) == 1;
@@ -1119,7 +1120,7 @@ public sealed class MetadataRepairWorkflow(
         await using SqliteCommand current = connection.CreateCommand();
         current.Transaction = transaction;
         current.CommandText = "SELECT NfoPath FROM Movies WHERE Id=$movie";
-        current.Parameters.AddWithValue("$movie", item.MovieId);
+        current.Parameters.AddWithValueSafe("$movie", item.MovieId);
         string? existing = (await current.ExecuteScalarAsync(token))?.ToString();
         if (!string.IsNullOrWhiteSpace(existing) && precheckedExisting.Contains(existing)) return false;
         string at = Now();
@@ -1148,8 +1149,8 @@ public sealed class MetadataRepairWorkflow(
                    WHERE f.MovieId=m.Id AND f.IsPrimary=1 AND f.MediaType='Video' AND l.IsEnabled=1
                      AND l.LibraryType='Standard'{folderFilter}{onlineFilter} AND COALESCE(f.ExistsState,'')<>'Missing')
             """;
-        command.Parameters.AddWithValue("$movie", item.MovieId);
-        command.Parameters.AddWithValue("$code", item.Number);
+        command.Parameters.AddWithValueSafe("$movie", item.MovieId);
+        command.Parameters.AddWithValueSafe("$code", item.Number);
         return Convert.ToInt64(await command.ExecuteScalarAsync(token) ?? 0L) == 1;
     }
 
@@ -1164,8 +1165,8 @@ public sealed class MetadataRepairWorkflow(
         await using SqliteCommand command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = $"SELECT FilePath FROM Images WHERE MovieId=$movie AND {condition} AND FilePath IS NOT NULL";
-        command.Parameters.AddWithValue("$movie", movieId);
-        command.Parameters.AddWithValue("$type", type);
+        command.Parameters.AddWithValueSafe("$movie", movieId);
+        command.Parameters.AddWithValueSafe("$type", type);
         await using SqliteDataReader reader = await command.ExecuteReaderAsync(token);
         while (await reader.ReadAsync(token)) {
             if (!reader.IsDBNull(0) && precheckedExisting.Contains(reader.GetString(0)))
@@ -1179,9 +1180,9 @@ public sealed class MetadataRepairWorkflow(
         await using SqliteCommand command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = "SELECT COUNT(*) FROM Images WHERE MovieId=$movie AND ImageType=$type AND lower(FilePath)=lower($path)";
-        command.Parameters.AddWithValue("$movie", movieId);
-        command.Parameters.AddWithValue("$type", type);
-        command.Parameters.AddWithValue("$path", path);
+        command.Parameters.AddWithValueSafe("$movie", movieId);
+        command.Parameters.AddWithValueSafe("$type", type);
+        command.Parameters.AddWithValueSafe("$path", path);
         return Convert.ToInt64(await command.ExecuteScalarAsync(token) ?? 0L) > 0;
     }
 
@@ -1190,8 +1191,8 @@ public sealed class MetadataRepairWorkflow(
         await using SqliteCommand command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = "SELECT COUNT(*) FROM Images WHERE MovieId<>$movie AND lower(FilePath)=lower($path)";
-        command.Parameters.AddWithValue("$movie", movieId);
-        command.Parameters.AddWithValue("$path", path);
+        command.Parameters.AddWithValueSafe("$movie", movieId);
+        command.Parameters.AddWithValueSafe("$path", path);
         return Convert.ToInt64(await command.ExecuteScalarAsync(token) ?? 0L) > 0;
     }
 
@@ -1204,10 +1205,10 @@ public sealed class MetadataRepairWorkflow(
             command.CommandText = item.ExistingRecordId is not null
                 ? "SELECT Id,MovieId,ImageType,FilePath,FileSize,IsPrimary,Ownership,IsLocked,ValidationStatus,ValidatedAt,UpdatedAt FROM Images WHERE Id=$id"
                 : "SELECT Id,MovieId,ImageType,FilePath,FileSize,IsPrimary,Ownership,IsLocked,ValidationStatus,ValidatedAt,UpdatedAt FROM Images WHERE MovieId=$movie AND ImageType=$type AND lower(FilePath)=lower($path) ORDER BY Id DESC LIMIT 1";
-            command.Parameters.AddWithValue("$id", item.ExistingRecordId ?? 0);
-            command.Parameters.AddWithValue("$movie", item.MovieId);
-            command.Parameters.AddWithValue("$type", item.ResourceType);
-            command.Parameters.AddWithValue("$path", item.CandidatePath ?? string.Empty);
+            command.Parameters.AddWithValueSafe("$id", item.ExistingRecordId ?? 0);
+            command.Parameters.AddWithValueSafe("$movie", item.MovieId);
+            command.Parameters.AddWithValueSafe("$type", item.ResourceType);
+            command.Parameters.AddWithValueSafe("$path", item.CandidatePath ?? string.Empty);
             await using SqliteDataReader reader = await command.ExecuteReaderAsync(token);
             if (await reader.ReadAsync(token)) image = new(reader.GetInt64(0), reader.GetInt64(1), reader.GetString(2),
                 reader.IsDBNull(3) ? null : reader.GetString(3), reader.IsDBNull(4) ? null : reader.GetInt64(4), reader.GetInt64(5),
@@ -1219,13 +1220,13 @@ public sealed class MetadataRepairWorkflow(
             await using SqliteCommand movie = connection.CreateCommand();
             movie.Transaction = transaction;
             movie.CommandText = "SELECT NfoPath FROM Movies WHERE Id=$movie";
-            movie.Parameters.AddWithValue("$movie", item.MovieId);
+            movie.Parameters.AddWithValueSafe("$movie", item.MovieId);
             movieNfo = (await movie.ExecuteScalarAsync(token))?.ToString();
             await using SqliteCommand document = connection.CreateCommand();
             document.Transaction = transaction;
             document.CommandText = "SELECT Id,MovieId,FilePath,Ownership,IsLocked,SourceProvider,LastReadAt,UpdatedAt FROM NfoDocuments WHERE MovieId=$movie AND lower(FilePath)=lower($path) LIMIT 1";
-            document.Parameters.AddWithValue("$movie", item.MovieId);
-            document.Parameters.AddWithValue("$path", item.CandidatePath ?? string.Empty);
+            document.Parameters.AddWithValueSafe("$movie", item.MovieId);
+            document.Parameters.AddWithValueSafe("$path", item.CandidatePath ?? string.Empty);
             await using SqliteDataReader reader = await document.ExecuteReaderAsync(token);
             if (await reader.ReadAsync(token)) nfo = new(reader.GetInt64(0), reader.GetInt64(1), reader.GetString(2), reader.GetString(3),
                 reader.GetInt64(4), reader.IsDBNull(5) ? null : reader.GetString(5), reader.IsDBNull(6) ? null : reader.GetString(6), reader.GetString(7));
@@ -1331,7 +1332,7 @@ public sealed class MetadataRepairWorkflow(
     {
         await using SqliteCommand command = connection.CreateCommand();
         command.CommandText = "SELECT Status,COALESCE(Stage,''),Progress,PayloadJson,ResultJson,ErrorMessage,CreatedAt,CompletedAt FROM Tasks WHERE Id=$id AND TaskType='MetadataRepair'";
-        command.Parameters.AddWithValue("$id", id);
+        command.Parameters.AddWithValueSafe("$id", id);
         await using SqliteDataReader reader = await command.ExecuteReaderAsync(token);
         if (!await reader.ReadAsync(token)) throw new KeyNotFoundException("元数据修复任务不存在。");
         return new(reader.GetString(0), reader.GetString(1), reader.GetDouble(2), reader.IsDBNull(3) ? null : reader.GetString(3),
@@ -1343,7 +1344,7 @@ public sealed class MetadataRepairWorkflow(
     {
         await using SqliteCommand command = connection.CreateCommand();
         command.CommandText = "SELECT Id,BeforeJson,AfterJson FROM OperationAudit WHERE OperationType='MetadataRepair' AND RollbackToken=$token AND RevertedAt IS NULL ORDER BY Id";
-        command.Parameters.AddWithValue("$token", tokenValue);
+        command.Parameters.AddWithValueSafe("$token", tokenValue);
         var values = new List<AuditRow>();
         await using SqliteDataReader reader = await command.ExecuteReaderAsync(token);
         while (await reader.ReadAsync(token)) values.Add(new(reader.GetInt64(0), reader.GetString(1), reader.GetString(2)));
@@ -1411,7 +1412,7 @@ public sealed class MetadataRepairWorkflow(
         await using SqliteCommand command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = sql;
-        foreach ((string name, object? value) in parameters) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        foreach ((string name, object? value) in parameters) command.Parameters.AddWithValueSafe(name, value ?? DBNull.Value);
         try { return await command.ExecuteNonQueryAsync(token); } catch (Exception error) { SqliteLockDiagnostics.ObserveException(error, "metadata-repair"); throw; }
     }
 
@@ -1421,7 +1422,7 @@ public sealed class MetadataRepairWorkflow(
         await using SqliteCommand command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = sql;
-        foreach ((string name, object? value) in parameters) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        foreach ((string name, object? value) in parameters) command.Parameters.AddWithValueSafe(name, value ?? DBNull.Value);
         try { return Convert.ToInt64(await command.ExecuteScalarAsync(token)); } catch (Exception error) { SqliteLockDiagnostics.ObserveException(error, "metadata-repair"); throw; }
     }
 
@@ -1431,7 +1432,7 @@ public sealed class MetadataRepairWorkflow(
         await using SqliteCommand command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = sql;
-        foreach ((string name, object? value) in parameters) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        foreach ((string name, object? value) in parameters) command.Parameters.AddWithValueSafe(name, value ?? DBNull.Value);
         return Convert.ToInt64(await command.ExecuteScalarAsync(token) ?? 0L);
     }
 
