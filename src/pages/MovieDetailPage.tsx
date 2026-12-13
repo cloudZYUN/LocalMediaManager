@@ -5,11 +5,13 @@ import AddRoundedIcon from '@mui/icons-material/AddRounded'
 import ArrowBackRoundedIcon from '@mui/icons-material/ArrowBackRounded'
 import ArrowDropDownRoundedIcon from '@mui/icons-material/ArrowDropDownRounded'
 import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded'
+import BrokenImageRoundedIcon from '@mui/icons-material/BrokenImageRounded'
 import CameraAltRoundedIcon from '@mui/icons-material/CameraAltRounded'
 import CheckRoundedIcon from '@mui/icons-material/CheckRounded'
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded'
 import ContentCopyRoundedIcon from '@mui/icons-material/ContentCopyRounded'
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded'
+import DownloadRoundedIcon from '@mui/icons-material/DownloadRounded'
 import DriveFileRenameOutlineRoundedIcon from '@mui/icons-material/DriveFileRenameOutlineRounded'
 import EditRoundedIcon from '@mui/icons-material/EditRounded'
 import ExpandLessRoundedIcon from '@mui/icons-material/ExpandLessRounded'
@@ -78,7 +80,7 @@ import { LMM_DATA_CHANGED_EVENT, bridge } from '@/services/bridge'
 import { showToast } from '@/services/toast'
 import { desktopPlatform } from '@/services/desktopPlatform'
 import { LMM_ACTIVE_PLAYBACK_EVENT, getActivePlayback, playMovie, playMovieFile, resolveWebPlaybackStream, type ActivePlaybackState } from '@/services/desktopPlayback'
-import { launchExternalWebPlayer, type ExternalWebPlayerKind } from '@/services/externalPlayerLinks'
+import { downloadM3uPlaylist, launchExternalWebPlayer, type ExternalWebPlayerKind } from '@/services/externalPlayerLinks'
 import { isFnosIframeHost, isFnosMobileApp, tryOpenInFnosNativePlayer } from '@/services/fnosHostPlayback'
 import { invalidateCoverCrop } from '@/services/coverCropBatch'
 import { chooseAndReplaceMovieImage } from '@/services/imageReplacement'
@@ -101,23 +103,30 @@ const formatDuration = (seconds: number) => {
   return hours ? `${hours} 小时 ${minutes} 分钟` : `${minutes} 分钟`
 }
 
+function isUsableImageAsset(asset: ImageAsset): boolean {
+  if (!asset.url) return false
+  const status = (asset.validationStatus ?? '').trim().toLowerCase()
+  return status !== 'missing' && status !== 'corrupt' && status !== 'unsupported'
+}
+
 function resolveHeroImageUrl(movie: MovieDetail | undefined, imageAssets: ImageAsset[], detailImageSource: MovieWallDisplaySettings['detailImageSource'] = 'fanart') {
-  const manualDetail = imageAssets.find(asset => asset.type === 'Fanart' && asset.provider === 'ManualDisplay' && asset.url)?.url
-    ?? imageAssets.find(asset => asset.type === 'Preview' && asset.provider === 'ManualDisplay' && asset.url)?.url
+  const usable = imageAssets.filter(isUsableImageAsset)
+  const manualDetail = usable.find(asset => asset.type === 'Fanart' && asset.provider === 'ManualDisplay')?.url
+    ?? usable.find(asset => asset.type === 'Preview' && asset.provider === 'ManualDisplay')?.url
   if (manualDetail) return manualDetail
-  const fanart = imageAssets.find(asset => asset.type === 'Fanart' && asset.primary && asset.url)?.url
-    ?? imageAssets.find(asset => asset.type === 'Fanart' && asset.url)?.url
-  const poster = imageAssets.find(asset => asset.type === 'Poster' && asset.primary && asset.url)?.url
-    ?? imageAssets.find(asset => asset.type === 'Poster' && asset.url)?.url
-  const generatedCard = imageAssets.find(asset => asset.type === 'GeneratedCard' && asset.provider === 'ManualDisplay' && asset.url)?.url
-    ?? imageAssets.find(asset => asset.type === 'GeneratedCard' && asset.url)?.url
-  const screenshot = imageAssets.find(asset => asset.type === 'Screenshot' && asset.primary && asset.url)?.url
-    ?? imageAssets.find(asset => asset.type === 'Screenshot' && asset.url)?.url
-  const thumbnail = imageAssets.find(asset => asset.type === 'Thumbnail' && asset.primary && asset.url)?.url
-    ?? imageAssets.find(asset => asset.type === 'Thumbnail' && asset.url)?.url
-    ?? imageAssets.find(asset => asset.type === 'Poster' && asset.thumbnailUrl)?.thumbnailUrl
-  const landscape = imageAssets.find(asset => ['Landscape', 'Banner'].includes(asset.type) && asset.url)?.url
-  const preview = imageAssets.find(asset => asset.type === 'Preview' && asset.url)?.url
+  const fanart = usable.find(asset => asset.type === 'Fanart' && asset.primary)?.url
+    ?? usable.find(asset => asset.type === 'Fanart')?.url
+  const poster = usable.find(asset => asset.type === 'Poster' && asset.primary)?.url
+    ?? usable.find(asset => asset.type === 'Poster')?.url
+  const generatedCard = usable.find(asset => asset.type === 'GeneratedCard' && asset.provider === 'ManualDisplay')?.url
+    ?? usable.find(asset => asset.type === 'GeneratedCard')?.url
+  const screenshot = usable.find(asset => asset.type === 'Screenshot' && asset.primary)?.url
+    ?? usable.find(asset => asset.type === 'Screenshot')?.url
+  const thumbnail = usable.find(asset => asset.type === 'Thumbnail' && asset.primary)?.url
+    ?? usable.find(asset => asset.type === 'Thumbnail')?.url
+    ?? usable.find(asset => asset.type === 'Poster' && asset.thumbnailUrl)?.thumbnailUrl
+  const landscape = usable.find(asset => ['Landscape', 'Banner'].includes(asset.type))?.url
+  const preview = usable.find(asset => asset.type === 'Preview')?.url
   if (detailImageSource === 'poster') return poster ?? generatedCard ?? fanart ?? screenshot ?? landscape ?? preview ?? movie?.coverUrl
   if (detailImageSource === 'thumbnail') return thumbnail ?? screenshot ?? poster ?? generatedCard ?? fanart ?? landscape ?? preview ?? movie?.coverUrl
   return fanart ?? screenshot ?? landscape ?? preview ?? generatedCard ?? poster ?? movie?.coverUrl
@@ -183,6 +192,7 @@ type PlaybackFile = {
   existsState: string
   partIndex?: number
   edition?: string
+  sourceType?: string
 }
 
 function playbackFileTooltip(file: PlaybackFile, isPlaying: boolean, isSuspectDup = false) {
@@ -329,7 +339,10 @@ function buildPlaybackLabelMap(files: PlaybackFile[], movieCode?: string | null,
     groupFiles.forEach((file, idx) => {
       const part = parts[idx]
       const edition = file.edition?.trim() || (file.primary ? '原版' : (hasMixed ? '其他版本' : '标准版'))
-      const base = file.primary ? `主 · ${edition}` : edition
+      const source = file.sourceType === 'RemoteCloud' ? '远程' : file.sourceType === 'RemoteMount' ? '挂载' : ''
+      const base = source
+        ? (file.primary ? `主 · ${source} · ${edition}` : `${source} · ${edition}`)
+        : (file.primary ? `主 · ${edition}` : edition)
       let label = base
       if (isValidMultiPart && part > 0) {
         label = `${base} · 第 ${part} 段`
@@ -508,6 +521,7 @@ function DetailImageRail({ imageTab, stillsCount, screenshotsCount, gifsCount, d
   const trackRef = useRef<HTMLDivElement | null>(null)
   const [scrollMetrics, setScrollMetrics] = useState({ canScroll: false, thumbPercent: 100, thumbLeftPercent: 0 })
   const [draggingScroll, setDraggingScroll] = useState(false)
+  const [failedTiles, setFailedTiles] = useState<Record<string, boolean>>({})
 
   useEffect(() => {
     const active = railRef.current?.querySelector<HTMLElement>('[data-active-thumb="true"]')
@@ -618,8 +632,10 @@ function DetailImageRail({ imageTab, stillsCount, screenshotsCount, gifsCount, d
         const isActive = Boolean(activeImageUrl && asset.url === activeImageUrl)
         const isPinnedUserShot = asset.type === 'Screenshot' && (asset.locked || asset.ownership === 'User')
         const isDefaultHeroThumb = imageTab === 'stills' && index === 0 && Boolean(defaultHeroUrl && asset.url === defaultHeroUrl)
+        const tileKey = `${asset.type}-${asset.id}-${asset.url ?? ''}`
+        const tileFailed = Boolean(failedTiles[tileKey])
         return <Box
-          key={`${asset.type}-${asset.id}`}
+          key={tileKey}
           data-active-thumb={isActive ? 'true' : undefined}
           onClick={() => onSelect(asset)}
           onDoubleClick={() => onOpenViewer(index)}
@@ -654,7 +670,38 @@ function DetailImageRail({ imageTab, stillsCount, screenshotsCount, gifsCount, d
             '&:hover .shot-cover-actions, &:focus-within .shot-cover-actions': { opacity: 1 },
           }}
         >
-        <SmartImage src={asset.thumbnailUrl || asset.url} alt={asset.type}/>
+        <SmartImage
+          src={asset.thumbnailUrl || asset.url}
+          alt={asset.type}
+          bgcolor="background.default"
+          onError={() => setFailedTiles(current => current[tileKey] ? current : { ...current, [tileKey]: true })}
+          onLoad={() => setFailedTiles(current => {
+            if (!current[tileKey]) return current
+            const next = { ...current }
+            delete next[tileKey]
+            return next
+          })}
+        />
+        {tileFailed && (
+          <Box
+            sx={{
+              position: 'absolute',
+              inset: 0,
+              zIndex: 2,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 0.4,
+              bgcolor: 'action.hover',
+              color: 'text.secondary',
+              pointerEvents: 'none',
+            }}
+          >
+            <BrokenImageRoundedIcon sx={{ fontSize: { xs: 20, md: 26 } }}/>
+            <Typography variant="caption" sx={{ fontWeight: 700, fontSize: { xs: '0.66rem', md: '0.74rem' } }}>图片损坏</Typography>
+          </Box>
+        )}
         {isDefaultHeroThumb && !isPinnedUserShot && (
           <Box
             component="span"
@@ -1143,6 +1190,7 @@ export default function MovieDetailPage() {
   const [savingActors, setSavingActors] = useState(false)
 
   const [deleteCommand, setDeleteCommand] = useState<SafeDeletePreviewCommand>()
+  const [cloudMissingOpen, setCloudMissingOpen] = useState(false)
   const [serverDeleteCaps, setServerDeleteCaps] = useState<{ permanentDelete: boolean; recycleBin: boolean }>({ permanentDelete: !capabilities.canRevealLocalFile, recycleBin: capabilities.canRevealLocalFile })
   const [activePlayback, setActivePlayback] = useState<ActivePlaybackState | undefined>(() => getActivePlayback())
   const [subtitleTracks, setSubtitleTracks] = useState<VideoSubtitleTrack[]>([])
@@ -1506,7 +1554,7 @@ export default function MovieDetailPage() {
     const seenHashes = new Set<string>()
     const seenUrls = new Set<string>()
     return imageAssets.filter((asset) => {
-      if (asset.type !== 'Preview' || !asset.url) return false
+      if (asset.type !== 'Preview' || !asset.url || !isUsableImageAsset(asset)) return false
       if (seenUrls.has(asset.url)) return false
       const hash = asset.fileHash?.trim().toLowerCase() ?? ''
       if (hash && seenHashes.has(hash)) return false
@@ -1515,8 +1563,8 @@ export default function MovieDetailPage() {
       return true
     })
   }, [imageAssets])
-  const screenshots = useMemo(() => imageAssets.filter(asset => asset.type === 'Screenshot' && asset.url), [imageAssets])
-  const gifs = useMemo(() => imageAssets.filter(asset => asset.type === 'GIF' && asset.url), [imageAssets])
+  const screenshots = useMemo(() => imageAssets.filter(asset => asset.type === 'Screenshot' && isUsableImageAsset(asset)), [imageAssets])
+  const gifs = useMemo(() => imageAssets.filter(asset => asset.type === 'GIF' && isUsableImageAsset(asset)), [imageAssets])
 
   useEffect(() => {
     const currentId = movie?.id ?? 0
@@ -1570,7 +1618,7 @@ export default function MovieDetailPage() {
   useEffect(() => {
     if (heroOverrideUrl && !displayedImages.some((asset) => asset.url === heroOverrideUrl)) setHeroOverrideUrl(undefined)
   }, [displayedImages, heroOverrideUrl])
-  const primaryFile = movie?.mediaFiles.find(file => file.primary) ?? movie?.mediaFiles[0]
+  const [selectedMediaFileId, setSelectedMediaFileId] = useState<number>()
   const playableFiles = useMemo(() => (movie?.mediaFiles ?? [])
     .filter(file => file.extension && file.existsState !== 'Missing' && /\.(mp4|m4v|mkv|webm|mov|avi|wmv|ts|m2ts|flv|vob|mpg|mpeg)$/i.test(file.fileName || file.extension || ''))
     .slice()
@@ -1583,6 +1631,22 @@ export default function MovieDetailPage() {
         || left.fileName.localeCompare(right.fileName, 'zh-Hans')
         || left.id - right.id
     }), [movie?.mediaFiles])
+  const selectedFile = playableFiles.find(file => file.id === selectedMediaFileId) ?? playableFiles[0]
+  const primaryFile = selectedFile ?? movie?.mediaFiles.find(file => file.primary) ?? movie?.mediaFiles[0]
+  const selectedIsRemoteCloud = primaryFile?.sourceType === 'RemoteCloud'
+  const selectedIsCloud = selectedIsRemoteCloud || primaryFile?.sourceType === 'RemoteMount'
+  const [playbackPreference, setPlaybackPreference] = useState<string | undefined>(() => {
+    try { return window.localStorage.getItem('lmm.playback.preference') || undefined } catch { return undefined }
+  })
+  const rememberPlaybackPreference = (kind: string) => {
+    setPlaybackPreference(kind)
+    try { window.localStorage.setItem('lmm.playback.preference', kind) } catch { }
+  }
+  useEffect(() => {
+    const libraryId = context?.filters?.libraryId
+    const preferred = libraryId ? playableFiles.find(file => file.libraryId === libraryId) : undefined
+    setSelectedMediaFileId(preferred?.id)
+  }, [movie?.id, context?.filters?.libraryId, playableFiles])
   useEffect(() => {
     if (!movie || playableFiles.length <= 1) return
     if (!playableFiles.some(file => !file.durationSeconds || file.durationSeconds <= 0)) return
@@ -1598,7 +1662,7 @@ export default function MovieDetailPage() {
       } : current)
     }).catch(() => undefined)
   }, [movie?.id, playableFiles])
-  const selectedPrimaryFileId = playableFiles[0]?.id
+  const selectedPrimaryFileId = selectedFile?.id
   const playbackLabels = useMemo(
     () => buildPlaybackLabelMap(playableFiles, movie?.code, movie?.durationSeconds),
     [playableFiles, movie?.code, movie?.durationSeconds],
@@ -1613,8 +1677,14 @@ export default function MovieDetailPage() {
     let active = true
     const controller = new AbortController()
     const refreshSubtitles = () => {
-      void bridge.videoSubtitles(movieId, selectedPrimaryFileId, controller.signal)
-        .then(res => { if (active) setSubtitleTracks(res?.items ?? []) })
+      const cloud = selectedFile?.sourceType === 'RemoteCloud'
+      const localRequest = bridge.videoSubtitles(movieId, selectedPrimaryFileId, controller.signal)
+        .then(res => res?.items ?? []).catch(() => [])
+      const cloudRequest = cloud
+        ? bridge.cloudSubtitles(movieId, selectedPrimaryFileId, controller.signal).then(res => res?.items ?? []).catch(() => [])
+        : Promise.resolve([])
+      void Promise.all([localRequest, cloudRequest])
+        .then(([local, remote]) => { if (active) setSubtitleTracks([...local, ...remote]) })
         .catch(() => { if (active) setSubtitleTracks([]) })
     }
     refreshSubtitles()
@@ -1628,7 +1698,7 @@ export default function MovieDetailPage() {
       controller.abort()
       window.removeEventListener('lmm:movie-subtitles-updated', onSubtitlesUpdated)
     }
-  }, [movie?.id, selectedPrimaryFileId])
+  }, [movie?.id, selectedPrimaryFileId, selectedFile?.sourceType])
 
   const handleUploadSubtitles = async (fileList: FileList | null) => {
     if (!movie || !fileList?.length || subtitleBusy) return
@@ -1665,15 +1735,16 @@ export default function MovieDetailPage() {
   }
   const metadataChecks = movie?.metadataStatus?.checks ?? []
   const metadataComplete = (matcher: (value: string) => boolean) => metadataChecks.some(item => matcher(`${item.key} ${item.label}`.toLowerCase()) && item.complete)
-  const hasImageType = (type: string) => imageAssets.some(asset => asset.type === type && asset.url)
+  const hasImageType = (type: string) => imageAssets.some(asset => asset.type === type && isUsableImageAsset(asset))
   const hasManualGeneratedCard = imageAssets.some(
     asset => asset.type === 'GeneratedCard'
-      && Boolean(asset.url)
+      && isUsableImageAsset(asset)
       && ['manualdisplay', 'manualcrop', 'localreplace'].includes((asset.provider ?? '').toLowerCase()),
   )
   const isNonStandardLibrary = movie?.libraryType === 'Local' || movie?.libraryType === 'Folder'
   const isReadOnlyLibrary = movie?.libraryType === 'Imported'
-  const statusRows = movie ? (isNonStandardLibrary ? [
+  const cloudOnDemandScreenshots = !isNonStandardLibrary && selectedIsCloud && screenshots.length === 0
+  const statusRows: Array<{ label: string; complete: boolean; optional?: boolean }> = movie ? (isNonStandardLibrary ? [
     { label: '影片墙封面', complete: hasImageType('GeneratedCard') || hasImageType('Poster') || screenshots.length > 0 },
     { label: '详情封面', complete: hasImageType('Fanart') || screenshots.length > 0 || hasImageType('Poster') },
     { label: '截图', complete: screenshots.length > 0 },
@@ -1683,7 +1754,7 @@ export default function MovieDetailPage() {
     { label: '背景图', complete: hasImageType('Fanart') || hasImageType('BigPic') || hasImageType('Thumbnail') },
     { label: '演员', complete: movie.actors.length > 0 || metadataComplete(value => value.includes('actor') || value.includes('演员')) },
     { label: '剧照', complete: stills.length > 0 },
-    { label: '截图', complete: screenshots.length > 0 },
+    { label: cloudOnDemandScreenshots ? '按需截图' : '截图', complete: screenshots.length > 0, ...(cloudOnDemandScreenshots ? { optional: true } : {}) },
     { label: 'NFO 文件', complete: Boolean(movie.nfoPath) || metadataComplete(value => value.includes('nfo')) },
   ]) : []
 
@@ -1693,6 +1764,7 @@ export default function MovieDetailPage() {
   const go = (movieId?: number) => movieId && navigate(`/movies/${movieId}`, { state: { context }, replace: true })
   const playSelectedFile = (mediaFileId?: number) => {
     if (!movie) return
+    if (mediaFileId) setSelectedMediaFileId(mediaFileId)
     const filters = context?.filters ?? { query: context?.search ?? '', sort: context?.sort ?? 'newest' }
     const isMultiFile = playableFiles.length > 1
     const queue = isMultiFile
@@ -1716,14 +1788,22 @@ export default function MovieDetailPage() {
       isMultiFile,
       queue,
       queueIndex: queue ? Math.max(0, selectedIdx) : undefined,
+      sourceType: selectedFile?.sourceType,
     }
     const action = mediaFileId ? playMovieFile(movie.id, mediaFileId, filters, movieMeta) : playMovie(movie.id, filters, undefined, movieMeta)
-    action.then(() => setNotice(`正在打开：${movie.code || movie.title}`)).catch((reason: Error) => setNotice(reason.message))
+    action.then(() => setNotice(`正在打开：${movie.code || movie.title}`)).catch((reason: Error) => {
+      const message = reason.message || ''
+      if (/CLOUD_FILE_MISSING|云端文件已不存在/.test(message)) {
+        setCloudMissingOpen(true)
+        setNotice('云端文件已不存在或路径已变更。')
+      } else setNotice(message)
+    })
   }
-  const openWithExternalWebPlayer = async (kind: 'fnos' | 'web' | ExternalWebPlayerKind | 'copy') => {
+  const openWithExternalWebPlayer = async (kind: 'fnos' | 'web' | ExternalWebPlayerKind | 'copy' | 'm3u') => {
     setWebPlayerMenuAnchor(null)
+    if (kind !== 'copy' && kind !== 'm3u') rememberPlaybackPreference(kind)
     if (!movie) return
-    const selectedFileId = playableFiles[0]?.id
+    const selectedFileId = selectedFile?.id
     const filters = context?.filters ?? { query: context?.search ?? '', sort: context?.sort ?? 'newest' }
     const isMultiFile = playableFiles.length > 1
     if (kind === 'web') {
@@ -1750,6 +1830,10 @@ export default function MovieDetailPage() {
           }
           setNotice(`已在飞牛自带播放器中打开：${movie.code || movie.title}`)
         }
+      } else if (kind === 'm3u') {
+        const downloaded = downloadM3uPlaylist(stream.url, movie.code || movie.title)
+        setNotice(downloaded ? '已下载 .m3u 播放清单，双击即可用本机播放器打开' : '下载 .m3u 播放清单失败，请改用复制播放直链。')
+        return
       } else if (kind === 'copy') {
         const copied = await copyTextToClipboard(stream.url)
         setNotice(copied ? '已复制视频播放直链' : '复制直链失败，请手动复制。')
@@ -1771,7 +1855,11 @@ export default function MovieDetailPage() {
   }
   const play = () => {
     if (!movie) return
-    playSelectedFile(playableFiles[0]?.id)
+    if (playbackPreference && playbackPreference !== 'web') {
+      void openWithExternalWebPlayer(playbackPreference as 'fnos' | ExternalWebPlayerKind)
+      return
+    }
+    playSelectedFile(selectedFile?.id)
   }
   playRef.current = play
   const mutate = (action: Promise<unknown>, movieOnly = false) => {
@@ -2033,8 +2121,8 @@ export default function MovieDetailPage() {
   )
   const openRenameDialog = () => {
     if (!movie) return
-    if (isReadOnlyLibrary) {
-      setNotice('只读资料库禁止重命名或移动原文件。')
+    if (isReadOnlyLibrary || selectedIsCloud) {
+      setNotice(selectedIsCloud ? '网盘影片为只读模式，禁止重命名或移动原文件。' : '只读资料库禁止重命名或移动原文件。')
       return
     }
     const targetId = movie.id
@@ -2084,6 +2172,14 @@ export default function MovieDetailPage() {
     })
   }
   const copyFilePath = () => copyText(primaryFile?.path ? formatVisiblePath(primaryFile.path) : undefined, '已复制文件路径')
+  const copyDirectLink = async () => {
+    if (!movie) return
+    try {
+      const stream = await resolveWebPlaybackStream(movie.id, selectedFile?.id)
+      await copyTextToClipboard(stream.url)
+      setNotice('已复制视频播放直链')
+    } catch (reason) { setNotice(reason instanceof Error ? reason.message : '复制直链失败。') }
+  }
   const openMovieFolder = () => {
     if (!capabilities.canRevealLocalFile) {
       setNotice('远程媒体无法直接打开文件位置。')
@@ -2221,9 +2317,13 @@ export default function MovieDetailPage() {
       setBusy(false)
     }
   }
-  const previewDelete = () => {
+  const previewDelete = (forceMetadataOnly = false) => {
     if (!movie) return
-    const command = isReadOnlyLibrary
+    if (!forceMetadataOnly && selectedFile && playableFiles.length > 1) {
+      previewDeleteMediaFile(selectedFile)
+      return
+    }
+    const command = forceMetadataOnly || isReadOnlyLibrary || (selectedIsCloud && !selectedIsRemoteCloud)
       ? { movieIds: [movie.id], mode: 'metadata', deleteDatabaseInfo: true } satisfies SafeDeletePreviewCommand
       : { movieIds: [movie.id], mode: 'permanent', deleteDatabaseInfo: true } satisfies SafeDeletePreviewCommand
     setDeleteCommand(command)
@@ -2558,9 +2658,9 @@ export default function MovieDetailPage() {
               <ListItemIcon sx={{ minWidth: 32 }}><CameraAltRoundedIcon fontSize="small"/></ListItemIcon>
               <ListItemText primary={screenshotButtonLabel}/>
             </MenuItem>
-            <MenuItem disabled={busy || playableFiles.length === 0 || isReadOnlyLibrary} onClick={() => { setMobileMoreAnchor(null); openRenameDialog() }}>
+            <MenuItem disabled={busy || playableFiles.length === 0 || isReadOnlyLibrary || selectedIsCloud} onClick={() => { setMobileMoreAnchor(null); openRenameDialog() }}>
               <ListItemIcon sx={{ minWidth: 32 }}><DriveFileRenameOutlineRoundedIcon fontSize="small"/></ListItemIcon>
-              <ListItemText primary={isReadOnlyLibrary ? '重命名（只读锁定）' : '重命名'}/>
+              <ListItemText primary={isReadOnlyLibrary || selectedIsCloud ? '重命名（只读锁定）' : '重命名'}/>
             </MenuItem>
             <MenuItem disabled={busy} onClick={() => { setMobileMoreAnchor(null); setMetadataEditorOpen(true) }}>
               <ListItemIcon sx={{ minWidth: 32 }}><EditRoundedIcon fontSize="small"/></ListItemIcon>
@@ -2591,14 +2691,14 @@ export default function MovieDetailPage() {
             <Divider/>
             <MenuItem onClick={() => { setMobileMoreAnchor(null); previewDelete() }}>
               <ListItemIcon sx={{ minWidth: 32 }}><DeleteOutlineRoundedIcon fontSize="small" color="error"/></ListItemIcon>
-              <ListItemText primary={isReadOnlyLibrary ? '仅从资料库移除' : '永久删除原始影片'} sx={{ color: 'error.main' }}/>
+              <ListItemText primary={isReadOnlyLibrary ? '仅从资料库移除' : selectedIsRemoteCloud ? '删除影片 / 网盘文件' : selectedIsCloud ? '仅从资料库移除' : '永久删除原始影片'} sx={{ color: 'error.main' }}/>
             </MenuItem>
           </Menu>
         </Stack>
       )}
-      <Box sx={{ position: 'relative', borderRadius: { xs: 2, md: 3 }, overflow: 'clip' }}>
+      <Box sx={{ position: 'relative' }}>
         {!isMobile && displayedHeroImageUrl && !posterFailed && (
-          <Box aria-hidden="true" sx={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 0, overflow: 'hidden' }}>
+          <Box aria-hidden="true" sx={{ position: 'absolute', inset: 0, borderRadius: { xs: 2, md: 3 }, pointerEvents: 'none', zIndex: 0, overflow: 'hidden' }}>
             <Box sx={{ position: 'absolute', inset: -24, filter: 'blur(42px) saturate(145%)', transform: 'scale(1.1)', opacity: (theme) => theme.palette.mode === 'dark' ? 0.28 : 0.14 }}>
               <SmartImage src={displayedHeroImageUrl} alt="" eager fit="cover" bgcolor="transparent"/>
             </Box>
@@ -2788,6 +2888,8 @@ export default function MovieDetailPage() {
                     </IconButton>
                   </Tooltip>
                 )}
+                {primaryFile?.sourceType === 'RemoteMount' && <Chip size="small" color="info" variant="outlined" label="网盘挂载 · 防风控"/>}
+                {primaryFile?.sourceType === 'RemoteCloud' && <Chip size="small" color="info" variant="outlined" label="远程网盘"/>}
                 {movie.playCount > 0 && (
                   <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0, px: 1, py: .25, borderRadius: 999, bgcolor: 'action.hover', fontWeight: 700 }}>
                     {`已播 ${movie.playCount} 次`}
@@ -2875,28 +2977,32 @@ export default function MovieDetailPage() {
             {!isNonStandardLibrary && !isSyncing && movie.lastSyncFailure && (syncFailureDismissTick >= 0) && !isSyncFailureDismissed(movie.id, movie.lastSyncFailure) && (
               <Alert
                 severity={movie.lastSyncFailure.category === 'NotFound' ? 'info' : 'warning'}
+                sx={{ '& .MuiAlert-message': { minWidth: 0, flex: 1 } }}
                 action={
-                  <Stack direction="row" spacing={0.5} sx={{ flexShrink: 0, alignItems: 'center' }}>
-                    <Button size="small" color="inherit" onClick={() => setCandidateDialogOpen(true)}>选择候选</Button>
-                    <Button size="small" color="inherit" onClick={() => syncMetadata()}>重试</Button>
-                    <IconButton
-                      size="small"
-                      color="inherit"
-                      aria-label="关闭同步失败提示"
-                      title="关闭（仅隐藏本次提示，不删除任务记录）"
-                      onClick={() => {
-                        if (!movie.lastSyncFailure) return
-                        dismissSyncFailure(movie.id, movie.lastSyncFailure)
-                        setSyncFailureDismissTick(tick => tick + 1)
-                      }}
-                    >
-                      <CloseRoundedIcon fontSize="small"/>
-                    </IconButton>
-                  </Stack>
+                  <IconButton
+                    size="small"
+                    color="inherit"
+                    aria-label="关闭同步失败提示"
+                    title="关闭（仅隐藏本次提示，不删除任务记录）"
+                    onClick={() => {
+                      if (!movie.lastSyncFailure) return
+                      dismissSyncFailure(movie.id, movie.lastSyncFailure)
+                      setSyncFailureDismissTick(tick => tick + 1)
+                    }}
+                  >
+                    <CloseRoundedIcon fontSize="small"/>
+                  </IconButton>
                 }
               >
-                <Typography variant="body2" sx={{ fontWeight: 750 }}>
-                  上次同步：{movie.lastSyncFailure.label}
+                <Typography variant="body2" sx={{ fontWeight: 750, overflowWrap: 'anywhere' }}>
+                  上次同步：{movie.lastSyncFailure.provider ? `${movie.lastSyncFailure.provider} · ` : ''}{movie.lastSyncFailure.label}
+                </Typography>
+                <Typography variant="caption" component="div" color="text.secondary">
+                  {[
+                    movie.lastSyncFailure.proxyMode ? `代理模式：${movie.lastSyncFailure.proxyMode}` : '',
+                    movie.lastSyncFailure.httpStatus ? `HTTP ${movie.lastSyncFailure.httpStatus}` : '',
+                    movie.lastSyncFailure.category ? `分类：${movie.lastSyncFailure.category}` : '',
+                  ].filter(Boolean).join(' · ')}
                 </Typography>
                 <Typography variant="caption" component="div" color="text.secondary">
                   {movie.lastSyncFailure.advice}
@@ -2911,6 +3017,12 @@ export default function MovieDetailPage() {
                     </Typography>
                   </Box>
                 )}
+                <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center', mt: 0.75 }}>
+                  <Button size="small" variant="outlined" color="inherit" onClick={() => setCandidateDialogOpen(true)}>选择候选</Button>
+                  <Button size="small" variant="text" color="inherit" onClick={() => navigate('/settings?section=plugins')}>网络代理 / 插件</Button>
+                  <Button size="small" variant="text" color="inherit" onClick={() => navigate('/settings?section=plugins')}>部署面板</Button>
+                  <Button size="small" variant="outlined" color="inherit" onClick={() => syncMetadata()}>重试</Button>
+                </Stack>
               </Alert>
             )}
             {isMobile ? (
@@ -3013,6 +3125,7 @@ export default function MovieDetailPage() {
                     }
                   />
                 </DetailField>
+                <Box sx={{ height: { xs: 0, md: 18 } }}/>
               </>
             )}
             {playableFiles.length > 1 && <Box sx={{ minWidth: 0, p: 1.25, border: 1, borderColor: 'divider', borderRadius: 1 }}>
@@ -3020,18 +3133,19 @@ export default function MovieDetailPage() {
               <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 76px), 1fr))', maxWidth: 568, maxHeight: 220, overflowY: 'auto', pr: 0.25, gap: .75, minWidth: 0 }}>
                 {playableFiles.map((file) => {
                   const isPlaying = Boolean(activePlayback && activePlayback.movieId === movie.id && (activePlayback.mediaFileId === file.id || (activePlayback.mediaFileId === 0 && file.primary)))
+                  const isSelected = primaryFile?.id === file.id
                   const labelMeta = playbackLabels.get(file.id)
                   const fileLabel = labelMeta?.label || (file.primary ? '主' : '其他版本')
                   return <Tooltip key={file.id} title={playbackFileTooltip(file, isPlaying, labelMeta?.isSuspectDup)} placement="top" arrow>
                     <Button
-                      variant={isPlaying || file.primary ? 'contained' : 'outlined'}
+                      variant={isPlaying || isSelected ? 'contained' : 'outlined'}
                       color={isPlaying ? 'success' : 'primary'}
                       onClick={() => playSelectedFile(file.id)}
                       onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); setMediaFileContext({ file, x: event.clientX, y: event.clientY }) }}
                       sx={{
                         minWidth: 0, minHeight: 58, px: .5, py: .5, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
                         textTransform: 'none', overflow: 'hidden', lineHeight: 1.2,
-                        ...(isPlaying ? { boxShadow: (theme) => `0 0 0 2px ${theme.palette.success.light}` } : {}),
+                        ...(isPlaying ? { boxShadow: (theme) => `0 0 0 2px ${theme.palette.success.light}` } : isSelected ? { boxShadow: (theme) => `0 0 0 2px ${theme.palette.primary.light}` } : {}),
                       }}
                     >
                       <Typography component="span" variant="caption" sx={{ fontWeight: 800, lineHeight: 1.25, whiteSpace: 'nowrap', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', display: 'inline-flex', alignItems: 'center', gap: .25 }}>
@@ -3096,17 +3210,21 @@ export default function MovieDetailPage() {
             <Typography variant="subtitle2" sx={{ fontWeight: 850 }}>资料状态</Typography>
           </Stack>
           {statusRows.map(item => {
-            const pillDisabled = item.label === '截图' && (busy || isGeneratingScreenshots)
-            const clickable = item.label === 'NFO' || (!item.complete && !pillDisabled && (item.label === '截图' || item.label === '演员'))
+            const screenshotPill = item.label === '截图' || item.label === '按需截图'
+            const optional = Boolean(item.optional)
+            const pillDisabled = screenshotPill && (busy || isGeneratingScreenshots)
+            const clickable = item.label === 'NFO' || ((optional || !item.complete) && !pillDisabled && (screenshotPill || item.label === '演员'))
             const tip = item.label === 'NFO'
               ? '点击打开元数据 / NFO 编辑器'
-              : !item.complete
-                ? (item.label === '截图' ? (isGeneratingScreenshots ? '正在生成截图…' : '点击生成截图') : item.label === '演员' ? '点击编辑演员' : '')
-                : ''
+              : optional
+                ? (selectedIsCloud ? '按需单部低频抽帧（最多 4 张，防风控）' : '点击按需生成截图')
+                : !item.complete
+                  ? (screenshotPill ? (isGeneratingScreenshots ? '正在生成截图…' : '点击生成截图') : item.label === '演员' ? '点击编辑演员' : '')
+                  : ''
             const onPillClick = item.label === 'NFO'
               ? () => setMetadataEditorOpen(true)
-              : !item.complete && !pillDisabled
-                ? (item.label === '截图' ? generateScreenshots : item.label === '演员' ? openActors : undefined)
+              : clickable
+                ? (screenshotPill ? generateScreenshots : item.label === '演员' ? openActors : undefined)
                 : undefined
             const pill = <Box
               component={clickable ? 'button' : 'span'}
@@ -3120,9 +3238,9 @@ export default function MovieDetailPage() {
                 py: .35,
                 borderRadius: 999,
                 border: 1,
-                borderColor: item.complete ? alpha(theme.palette.success.main, 0.35) : alpha(theme.palette.warning.main, 0.45),
-                bgcolor: item.complete ? alpha(theme.palette.success.main, 0.1) : alpha(theme.palette.warning.main, 0.12),
-                color: item.complete ? 'success.main' : 'warning.main',
+                borderColor: item.complete ? alpha(theme.palette.success.main, 0.35) : optional ? alpha(theme.palette.info.main, 0.35) : alpha(theme.palette.warning.main, 0.45),
+                bgcolor: item.complete ? alpha(theme.palette.success.main, 0.1) : optional ? alpha(theme.palette.info.main, 0.08) : alpha(theme.palette.warning.main, 0.12),
+                color: item.complete ? 'success.main' : optional ? 'text.secondary' : 'warning.main',
                 font: 'inherit',
                 fontSize: '0.78rem',
                 fontWeight: 700,
@@ -3132,24 +3250,28 @@ export default function MovieDetailPage() {
                 transition: theme.transitions.create(['background-color', 'border-color'], { duration: theme.transitions.duration.shortest }),
                 ...(clickable ? {
                   '&:hover': {
-                    bgcolor: item.complete ? alpha(theme.palette.success.main, 0.18) : alpha(theme.palette.warning.main, 0.2),
-                    borderColor: item.complete ? 'success.main' : 'warning.main',
+                    bgcolor: item.complete ? alpha(theme.palette.success.main, 0.18) : optional ? alpha(theme.palette.info.main, 0.14) : alpha(theme.palette.warning.main, 0.2),
+                    borderColor: item.complete ? 'success.main' : optional ? 'info.main' : 'warning.main',
                   },
                 } : {}),
               })}
             >
-              {item.complete ? <CheckRoundedIcon sx={{ fontSize: 14 }}/> : <WarningAmberRoundedIcon sx={{ fontSize: 14 }}/>}
-              <span>{item.complete ? item.label : `${item.label} 缺失`}</span>
+              {item.complete ? <CheckRoundedIcon sx={{ fontSize: 14 }}/> : optional ? <InfoOutlinedIcon sx={{ fontSize: 14 }}/> : <WarningAmberRoundedIcon sx={{ fontSize: 14 }}/>}
+              <span>{item.complete || optional ? item.label : `${item.label} 缺失`}</span>
             </Box>
             return tip ? <Tooltip key={item.label} title={tip}>{pill}</Tooltip> : <Box key={item.label} sx={{ display: 'inline-flex' }}>{pill}</Box>
           })}
           <Divider orientation="vertical" flexItem sx={{ mx: .25, my: .25, display: { xs: 'none', sm: 'block' } }}/>
           <Button variant="outlined" size="small" startIcon={<EditRoundedIcon/>} onClick={() => setMetadataEditorOpen(true)}>编辑 / NFO</Button>
           <Button variant="outlined" size="small" startIcon={<AutoAwesomeRoundedIcon/>} disabled={busy} onClick={() => setAiEnrichOpen(true)}>AI 补全</Button>
-          <Button variant="outlined" size="small" startIcon={<CameraAltRoundedIcon/>} disabled={busy || isGeneratingScreenshots} onClick={generateScreenshots}>{screenshotButtonLabel}</Button>
-          <Tooltip placement="top" title={isReadOnlyLibrary ? '只读资料库禁止重命名或移动原文件' : ''}>
+          <Tooltip placement="top" title={selectedIsCloud ? '按需单部低频抽帧（最多 4 张，防风控）' : ''}>
             <span>
-              <Button variant="outlined" size="small" startIcon={<DriveFileRenameOutlineRoundedIcon/>} disabled={busy || playableFiles.length === 0 || isReadOnlyLibrary} onClick={openRenameDialog}>重命名</Button>
+              <Button variant="outlined" size="small" startIcon={<CameraAltRoundedIcon/>} disabled={busy || isGeneratingScreenshots} onClick={generateScreenshots}>{screenshotButtonLabel}</Button>
+            </span>
+          </Tooltip>
+          <Tooltip placement="top" title={selectedIsCloud ? '网盘影片为只读模式，禁止重命名或移动原文件' : isReadOnlyLibrary ? '只读资料库禁止重命名或移动原文件' : ''}>
+            <span>
+              <Button variant="outlined" size="small" startIcon={<DriveFileRenameOutlineRoundedIcon/>} disabled={busy || playableFiles.length === 0 || isReadOnlyLibrary || selectedIsCloud} onClick={openRenameDialog}>重命名</Button>
             </span>
           </Tooltip>
           <input
@@ -3180,7 +3302,13 @@ export default function MovieDetailPage() {
               <ListItemIcon sx={{ minWidth: 32 }}><ImageSearchRoundedIcon fontSize="small"/></ListItemIcon>
               <ListItemText primary="AI 识图查番号"/>
             </MenuItem>
-            {capabilities.canRevealLocalFile && (
+            {primaryFile?.sourceType === 'RemoteCloud' && (
+              <MenuItem onClick={() => { setDetailMoreAnchor(null); void copyDirectLink() }}>
+                <ListItemIcon sx={{ minWidth: 32 }}><ContentCopyRoundedIcon fontSize="small"/></ListItemIcon>
+                <ListItemText primary="复制直链"/>
+              </MenuItem>
+            )}
+            {capabilities.canRevealLocalFile && primaryFile?.sourceType !== 'RemoteCloud' && (
               <MenuItem onClick={() => { setDetailMoreAnchor(null); openMovieFolder() }}>
                 <ListItemIcon sx={{ minWidth: 32 }}><FolderRoundedIcon fontSize="small"/></ListItemIcon>
                 <ListItemText primary="打开目录"/>
@@ -3207,7 +3335,7 @@ export default function MovieDetailPage() {
             <Divider/>
             <MenuItem onClick={() => { setDetailMoreAnchor(null); previewDelete() }}>
               <ListItemIcon sx={{ minWidth: 32 }}><DeleteOutlineRoundedIcon fontSize="small" color="error"/></ListItemIcon>
-              <ListItemText primary={isReadOnlyLibrary ? '仅从资料库移除' : '永久删除原始影片'} sx={{ color: 'error.main' }}/>
+              <ListItemText primary={isReadOnlyLibrary ? '仅从资料库移除' : selectedIsRemoteCloud ? '删除影片 / 网盘文件' : selectedIsCloud ? '仅从资料库移除' : '永久删除原始影片'} sx={{ color: 'error.main' }}/>
             </MenuItem>
           </Menu>
         </Stack>
@@ -3322,23 +3450,18 @@ export default function MovieDetailPage() {
             <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 750 }}>外挂字幕</Typography>
             <Stack direction="row" spacing={.75} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap', minWidth: 0 }}>
               {subtitleTracks.length > 0 ? subtitleTracks.map(track => (
-                <Chip
-                  key={`${track.source ?? 'sidecar'}:${track.fileName}:${track.index}`}
-                  size="small"
-                  variant="outlined"
-                  color={track.source === 'managed' ? 'primary' : 'default'}
-                  label={`${track.label} · ${track.source === 'managed' ? '托管' : '同目录'}`}
-                  title={track.fileName}
-                  onDelete={track.deletable && !subtitleBusy ? () => void handleDeleteSubtitle(track) : undefined}
-                  sx={{
-                    maxWidth: 240,
-                    '& .MuiChip-label': {
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                    },
-                  }}
-                />
+                <Box key={`${track.source ?? 'sidecar'}:${track.fileName}:${track.index}`} sx={{ display: 'inline-flex', alignItems: 'center', gap: .25 }}>
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    color={track.source === 'managed' ? 'primary' : 'default'}
+                    label={`${track.label} · ${track.source === 'managed' ? '托管' : track.source === 'cloud' ? '网盘' : '同目录'}`}
+                    title={track.fileName}
+                    onDelete={track.deletable && !subtitleBusy ? () => void handleDeleteSubtitle(track) : undefined}
+                    sx={{ maxWidth: 240, '& .MuiChip-label': { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }}
+                  />
+                  {track.source === 'cloud' && <IconButton size="small" aria-label="下载字幕" title="下载字幕" onClick={() => window.open(`${track.url}&download=1`, '_blank')}><DownloadRoundedIcon sx={{ fontSize: 16 }}/></IconButton>}
+                </Box>
               )) : <Typography variant="body2" color="text.secondary">暂无</Typography>}
             </Stack>
           </Box>
@@ -3664,10 +3787,16 @@ export default function MovieDetailPage() {
         <MenuItem onClick={() => void openWithExternalWebPlayer('nplayer')}>nPlayer 打开</MenuItem>
         <MenuItem onClick={() => void openWithExternalWebPlayer('infuse')}>Infuse 打开</MenuItem>
         <Divider/>
+        <MenuItem onClick={() => void openWithExternalWebPlayer('m3u')}>下载 .m3u 播放清单</MenuItem>
         <MenuItem onClick={() => void openWithExternalWebPlayer('copy')}>复制播放直链</MenuItem>
       </Menu>
     )}
 
+    <Dialog open={cloudMissingOpen} onClose={() => setCloudMissingOpen(false)} maxWidth="xs" fullWidth>
+      <DialogTitle>云端文件不可用</DialogTitle>
+      <DialogContent><Typography>云端文件已不存在或路径已变更。可以从媒体库移除这份影片记录，不会删除网盘上的任何文件。</Typography></DialogContent>
+      <DialogActions><Button onClick={() => setCloudMissingOpen(false)}>取消</Button><Button color="warning" variant="contained" onClick={() => { setCloudMissingOpen(false); previewDelete(true) }}>从媒体库移除</Button></DialogActions>
+    </Dialog>
     <SafeDeleteDialog command={deleteCommand} onClose={closeDeleteDialog} onLaunched={handleDeleteLaunched}/>
 
     {!isNonStandardLibrary && (
@@ -3865,6 +3994,7 @@ export default function MovieDetailPage() {
           keepMetadataEditorOpenRef.current = true
           go(neighbors.nextId)
         } else {
+          setMetadataEditorOpen(false)
           await loadMovie(savedMovieId)
         }
       }}

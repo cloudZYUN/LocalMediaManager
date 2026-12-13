@@ -27,6 +27,21 @@ export async function closeDesktopApp() {
   await invoke('close_local_media_manager').catch(() => getCurrentWindow().destroy())
 }
 
+export async function markDesktopFrontendReady() {
+  if (!clientCapabilities().isDesktop) return
+  await invoke('mark_frontend_ready').catch(() => undefined)
+}
+
+export async function pauseDesktopExitWatchdog() {
+  if (!clientCapabilities().isDesktop) return
+  await invoke('pause_exit_watchdog').catch(() => undefined)
+}
+
+export async function cancelDesktopExitWatchdog() {
+  if (!clientCapabilities().isDesktop) return
+  await invoke('cancel_exit_watchdog').catch(() => undefined)
+}
+
 export async function destroyDesktopWindow() {
   requireDesktop()
   await getCurrentWindow().destroy()

@@ -1,6 +1,6 @@
 import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded'
 import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded'
-import { Box, Button, Card, CardContent, Checkbox, Rating, Stack, Tooltip, Typography } from '@mui/material'
+import { Box, Button, Card, CardContent, Checkbox, Chip, Rating, Stack, Tooltip, Typography } from '@mui/material'
 import { memo, useEffect, useMemo, useRef } from 'react'
 import type { MouseEvent } from 'react'
 import { useNavigate } from 'react-router'
@@ -114,7 +114,7 @@ function MovieList({ items, selectable, selectedSet, onSelect, onPlay, onOpen, o
       return <Card key={isCollection ? `folder-${item.folderLibraryId ?? 0}-${item.folderPath ?? item.dataId}` : item.dataId} variant="outlined" onClick={() => onOpen(item)} onContextMenu={(event) => { if (!isCollection) onContextMenu?.(event, item) }} sx={{ cursor: 'pointer', borderColor: isSelected ? 'primary.main' : undefined }}><CardContent sx={{ py: 1.25, '&:last-child': { pb: 1.25 } }}>
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: selectable && onSelect ? 'auto minmax(130px,.7fr) minmax(220px,1.3fr) 120px auto' : 'minmax(130px,.7fr) minmax(220px,1.3fr) 120px auto' }, gap: 1.25, alignItems: 'center' }}>
           {selectable && onSelect && (isCollection ? <Box sx={{ width: 26 }} /> : <Checkbox size="small" checked={isSelected} onClick={(event) => event.stopPropagation()} onChange={(_, checked) => onSelect(item, checked)} slotProps={{ input: { 'aria-label': `选择 ${title}` } }} sx={{ p: .25 }}/>)}
-          <Box sx={{ minWidth: 0 }}><Typography noWrap sx={{ fontWeight: 800 }}>{isCollection ? `合集 · ${episodeCount} 集` : (item.code || `#${item.dataId}`)}</Typography><Typography variant="caption" color="text.secondary">{isCollection ? (item.folderLibraryName || '文件夹合集') : `ID ${item.dataId}`}</Typography></Box>
+          <Box sx={{ minWidth: 0 }}><Stack direction="row" spacing={.5} sx={{ alignItems: 'center' }}><Typography noWrap sx={{ fontWeight: 800 }}>{isCollection ? `合集 · ${episodeCount} 集` : (item.code || `#${item.dataId}`)}</Typography>{!isCollection && item.storageType === 'cloud_mount' && <Chip size="small" label="挂载" variant="outlined"/>}{!isCollection && item.storageType === 'remote_cloud' && <Chip size="small" label="远程" color="info" variant="outlined"/>}</Stack><Typography variant="caption" color="text.secondary">{isCollection ? (item.folderLibraryName || '文件夹合集') : `ID ${item.dataId}`}</Typography></Box>
           <Tooltip title={title}><Typography noWrap>{title}</Typography></Tooltip>
           <Box onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}>
             <Rating size="small" readOnly={!onRatingClick || isCollection} value={Math.max(0, Math.min(5, item.grade || 0))} onChange={(_, value) => onRatingClick?.(item, value)}/>

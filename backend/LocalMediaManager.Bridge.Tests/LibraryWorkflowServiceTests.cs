@@ -567,14 +567,69 @@ public sealed class LibraryWorkflowServiceTests : IAsyncLifetime
 
         LibraryDeletePreview preview = await service.PreviewDeleteLibraryAsync(library.Id);
         Assert.Equal(1, preview.LinkedFiles);
-        await service.DeleteLibraryAsync(library.Id, new(preview.ConfirmationToken));
+        await service.DeleteLibraryAsync(library.Id, new LibraryDeleteCommand(preview.ConfirmationToken, RemoveExclusiveMovies: false));
 
         await using var connection = await Open();
         Assert.Equal(0, await Scalar(connection, "SELECT COUNT(*) FROM Libraries"));
         Assert.Equal(1, await Scalar(connection, "SELECT COUNT(*) FROM Movies"));
-        Assert.Equal(1, await Scalar(connection, "SELECT COUNT(*) FROM MediaFiles WHERE LibraryId IS NULL"));
+        Assert.Equal(0, await Scalar(connection, "SELECT COUNT(*) FROM MediaFiles WHERE LibraryId IS NULL"));
         string operations = Path.Combine(root, "backups", "operations");
         Assert.False(Directory.Exists(operations) && Directory.GetFiles(operations, "library-delete-*.db", SearchOption.AllDirectories).Length > 0);
+    }
+
+    [Fact]
+    public async Task LibraryDeleteRemovesOnlyExclusiveMoviesCancelsTasksAndNeverDeletesDiskFiles()
+    {
+        string exclusiveFile = Path.Combine(MediaRoot, "EXCLUSIVE-001.mp4");
+        string sharedFile = Path.Combine(MediaRoot, "SHARED-001.mp4");
+        string otherFile = Path.Combine(MediaRoot, "OTHER-001.mp4");
+        string secondRoot = Path.Combine(root, "second-library");
+        Directory.CreateDirectory(secondRoot);
+        string sharedFileInSecond = Path.Combine(secondRoot, "SHARED-001.mp4");
+        await File.WriteAllBytesAsync(exclusiveFile, [1]);
+        await File.WriteAllBytesAsync(sharedFile, [2]);
+        await File.WriteAllBytesAsync(otherFile, [3]);
+        await File.WriteAllBytesAsync(sharedFileInSecond, [2]);
+        LibraryMutationResult first = await service.CreateLibraryAsync(new("First", null, true, [new(MediaRoot)]));
+        LibraryMutationResult second = await service.CreateLibraryAsync(new("Second", null, true, [new(secondRoot)]));
+
+        await using (var seed = await Open()) {
+            string at = DateTimeOffset.UtcNow.ToString("O");
+            await Execute(seed, "INSERT INTO Movies(Id,Code,Title,DurationSeconds,IsScraped,ScrapeStatus,CreatedAt,UpdatedAt) VALUES(201,'EXCLUSIVE-001','Exclusive',0,1,'complete',$at,$at),(202,'SHARED-001','Shared',0,1,'complete',$at,$at),(203,'OTHER-001','Other',0,1,'complete',$at,$at)", ("$at", at));
+            await Execute(seed, "INSERT INTO MediaFiles(Id,MovieId,LibraryId,FilePath,NormalizedPath,FileName,Extension,FileSize,MediaType,SourceType,IsPrimary,ExistsState,CreatedAt,UpdatedAt) VALUES(1201,201,$first,$f1,$f1,'EXCLUSIVE-001.mp4','.mp4',1,'Video','Local',1,'Present',$at,$at),(1202,202,$first,$f2,$f2,'SHARED-001.mp4','.mp4',1,'Video','Local',1,'Present',$at,$at),(2202,202,$second,$f2b,$f2b,'SHARED-001.mp4','.mp4',1,'Video','Local',1,'Present',$at,$at),(2203,203,$second,$f3,$f3,'OTHER-001.mp4','.mp4',1,'Video','Local',1,'Present',$at,$at)",
+                ("$first", first.Id), ("$second", second.Id), ("$f1", exclusiveFile), ("$f2", sharedFile), ("$f2b", sharedFileInSecond), ("$f3", otherFile), ("$at", at));
+            await Execute(seed, "INSERT INTO Tasks(TaskType,Status,Stage,Progress,TotalItems,CompletedItems,PayloadJson,CreatedAt,UpdatedAt) VALUES('Scan','Pending','Pending',0,0,0,$payload,$at,$at)", ("$payload", System.Text.Json.JsonSerializer.Serialize(new { LibraryId = first.Id })), ("$at", at));
+            await Execute(seed, "INSERT INTO Tasks(TaskType,Status,Stage,Progress,TotalItems,CompletedItems,PayloadJson,CreatedAt,UpdatedAt,CurrentMovieId) VALUES('Sync','Running','FetchingMetadata',0,1,0,'{}',$at,$at,201)", ("$at", at));
+            await Execute(seed, "INSERT INTO Tasks(TaskType,Status,Stage,Progress,TotalItems,CompletedItems,PayloadJson,CreatedAt,UpdatedAt) VALUES('DeleteMedia','Pending','Pending',0,1,0,'{\"MovieIds\":[201]}',$at,$at)", ("$at", at));
+            await Execute(seed, "INSERT INTO Tags(Id,Name,NormalizedName,CreatedAt,UpdatedAt) VALUES(301,'Exclusive tag','exclusive tag',$at,$at)", ("$at", at));
+            await Execute(seed, "INSERT INTO MovieTags(MovieId,TagId,CreatedAt) VALUES(201,301,$at)", ("$at", at));
+            await Execute(seed, "INSERT INTO UserMovieState(MovieId,IsFavorite,UserRating,PlayCount,LastPositionSeconds,UpdatedAt,HasUserRating) VALUES(201,1,5,1,0,$at,1)", ("$at", at));
+        }
+
+        LibraryDeletePreview preview = await service.PreviewDeleteLibraryAsync(first.Id);
+        Assert.Equal(1, preview.ExclusiveMovieCount);
+        Assert.Equal(1, preview.SharedMovieCount);
+        long cacheBefore = LibraryCacheVersion.MetadataVersionFor(Database);
+
+        await service.DeleteLibraryAsync(first.Id, new LibraryDeleteCommand(preview.ConfirmationToken));
+
+        await using var verify = await Open();
+        Assert.Equal(0, await Scalar(verify, "SELECT COUNT(*) FROM Libraries WHERE Id=$id", ("$id", first.Id)));
+        Assert.Equal(1, await Scalar(verify, "SELECT COUNT(*) FROM Libraries WHERE Id=$id", ("$id", second.Id)));
+        Assert.Equal(0, await Scalar(verify, "SELECT COUNT(*) FROM Movies WHERE Id=201"));
+        Assert.Equal(1, await Scalar(verify, "SELECT COUNT(*) FROM Movies WHERE Id=202"));
+        Assert.Equal(1, await Scalar(verify, "SELECT COUNT(*) FROM Movies WHERE Id=203"));
+        Assert.Equal(1, await Scalar(verify, "SELECT COUNT(*) FROM MediaFiles WHERE MovieId=202 AND LibraryId=$id", ("$id", second.Id)));
+        Assert.Equal(0, await Scalar(verify, "SELECT COUNT(*) FROM MediaFiles WHERE LibraryId=$id", ("$id", first.Id)));
+        Assert.Equal(1, await Scalar(verify, "SELECT COUNT(*) FROM MediaFiles WHERE MovieId=202 AND IsPrimary=1 AND LibraryId=$id", ("$id", second.Id)));
+        Assert.Equal(3, await Scalar(verify, "SELECT COUNT(*) FROM Tasks WHERE Status='Cancelled'"));
+        Assert.Equal(0, await Scalar(verify, "SELECT COUNT(*) FROM MovieTags WHERE MovieId=201"));
+        Assert.Equal(0, await Scalar(verify, "SELECT COUNT(*) FROM UserMovieState WHERE MovieId=201"));
+        Assert.True(LibraryCacheVersion.MetadataVersionFor(Database) > cacheBefore);
+        Assert.True(File.Exists(exclusiveFile));
+        Assert.True(File.Exists(sharedFile));
+        Assert.True(File.Exists(sharedFileInSecond));
+        Assert.True(File.Exists(otherFile));
     }
 
     [Fact]
@@ -589,14 +644,37 @@ public sealed class LibraryWorkflowServiceTests : IAsyncLifetime
         LibraryMissingCleanupPreview preview = await service.PreviewMissingCleanupAsync(library.Id);
         Assert.Equal(1, preview.MissingFileCount);
         Assert.Equal(1, preview.AffectedMovies);
+        Assert.Equal(1, preview.OrphanMovies);
         LibraryMissingCleanupResult result = await service.CleanupMissingAsync(library.Id, new(preview.ConfirmationToken));
         Assert.Equal(1, result.RemovedFiles);
+        Assert.Equal(1, result.RemovedMovies);
 
         await using var verify = await Open();
         Assert.Equal(0, await Scalar(verify, "SELECT COUNT(*) FROM MediaFiles WHERE ExistsState='Missing'"));
-        Assert.Equal(1, await Scalar(verify, "SELECT COUNT(*) FROM Movies WHERE Code='MISS-001'"));
+        Assert.Equal(0, await Scalar(verify, "SELECT COUNT(*) FROM Movies WHERE Code='MISS-001'"));
         string operations = Path.Combine(root, "backups", "operations");
         Assert.False(Directory.Exists(operations) && Directory.GetFiles(operations, "library-missing-cleanup-*.db", SearchOption.AllDirectories).Length > 0);
+    }
+
+    [Fact]
+    public async Task MissingCleanupKeepsMovieWhenAnotherUsableFileRemains()
+    {
+        LibraryMutationResult library = await service.CreateLibraryAsync(new("Missing cleanup shared", null, true, [new(MediaRoot)]));
+        await using (var seed = await Open()) {
+            string at = DateTimeOffset.UtcNow.ToString("O");
+            await Execute(seed, "INSERT INTO Movies(Code,Title,DurationSeconds,IsScraped,ScrapeStatus,CreatedAt,UpdatedAt) VALUES('MISS-002','Shared',0,0,'pending',$at,$at)", ("$at", at));
+            await Execute(seed, "INSERT INTO MediaFiles(MovieId,LibraryId,FilePath,NormalizedPath,FileName,MediaType,ExistsState,IsPrimary,CreatedAt,UpdatedAt) VALUES((SELECT Id FROM Movies WHERE Code='MISS-002'),$library,'M:\\gone.mp4','m:\\gone.mp4','gone.mp4','Video','Missing',0,$at,$at),((SELECT Id FROM Movies WHERE Code='MISS-002'),$library,'M:\\present.mp4','m:\\present.mp4','present.mp4','Video','Present',1,$at,$at)", ("$library", library.Id), ("$at", at));
+        }
+        LibraryMissingCleanupPreview preview = await service.PreviewMissingCleanupAsync(library.Id);
+        Assert.Equal(1, preview.MissingFileCount);
+        Assert.Equal(1, preview.AffectedMovies);
+        Assert.Equal(0, preview.OrphanMovies);
+        LibraryMissingCleanupResult result = await service.CleanupMissingAsync(library.Id, new(preview.ConfirmationToken));
+        Assert.Equal(1, result.RemovedFiles);
+        Assert.Equal(0, result.RemovedMovies);
+        await using var verify = await Open();
+        Assert.Equal(1, await Scalar(verify, "SELECT COUNT(*) FROM Movies WHERE Code='MISS-002'"));
+        Assert.Equal(1, await Scalar(verify, "SELECT COUNT(*) FROM MediaFiles WHERE MovieId=(SELECT Id FROM Movies WHERE Code='MISS-002') AND ExistsState='Present'"));
     }
 
     [Fact]
@@ -1275,6 +1353,8 @@ public sealed class LibraryWorkflowServiceTests : IAsyncLifetime
 
         IReadOnlyList<LibraryDto> libraries = await ProductReader.ReadLibrariesAsync(Database);
         LibraryDto libDto = Assert.Single(libraries, l => l.Id == lib.Id);
+        // MissingCount remains the number of movies with any missing link;
+        // orphanMovies is the smaller set that will actually be removed.
         Assert.Equal(1, libDto.MissingCount);
         Assert.Equal(2, libDto.MissingFileCount);
 

@@ -48,7 +48,7 @@ public sealed class Release348WorkflowTests : IDisposable
         MovieDetailDto? detail = await ProductReader.ReadMovieAsync(Database, "http://127.0.0.1:47831", 1);
         Assert.NotNull(detail?.LastSyncFailure);
         Assert.Equal(77L, detail!.LastSyncFailure!.TaskId);
-        Assert.Equal("ServiceError", detail.LastSyncFailure.Category);
+        Assert.Equal("Http5xx", detail.LastSyncFailure.Category);
         Assert.Contains("设置 → 系统诊断", detail.LastSyncFailure.Advice);
         Assert.DoesNotContain("查看诊断卡片", detail.LastSyncFailure.Advice);
 

@@ -1,4 +1,4 @@
-﻿param(
+param(
   [string]$ComposeFile = "fnos\app\docker\docker-compose.yaml",
   [string]$FpkFile = "",
   [string]$ImageTar = "",
@@ -9,7 +9,7 @@
 )
 $ErrorActionPreference = 'Stop'
 $version = (Get-Content -Raw 'VERSION').Trim()
-if ($version -notmatch '^[0-9]\.[0-9]\.[0-9]$') { throw "Invalid VERSION (must be x.y.z with single digits): $version" }
+if ($version -notmatch '^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(?:\.[0-9]{1,3})?$') { throw "Invalid VERSION (must be x.y.z with single digits): $version" }
 if ([string]::IsNullOrWhiteSpace($ServerImage)) {
   $ServerImage = "ghcr.io/xiaoxuan19911030-commits/localmediamanager-server:$version"
 }

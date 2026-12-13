@@ -14,10 +14,12 @@ public sealed class AutomationMaintenanceHandler
     private readonly string? reportsRoot;
     private readonly LogMaintenanceService? logMaintenance;
     private readonly MediaStoragePathResolver? pathResolver;
+    private readonly RuntimeLogService? runtimeLogs;
 
     public AutomationMaintenanceHandler(DataSafetyService safety, string databasePath,
         AutomationCleanupStatusStore? cleanupStatus = null, string? reportsRoot = null,
-        LogMaintenanceService? logMaintenance = null, MediaStoragePathResolver? pathResolver = null)
+        LogMaintenanceService? logMaintenance = null, MediaStoragePathResolver? pathResolver = null,
+        RuntimeLogService? runtimeLogs = null)
     {
         this.safety = safety;
         this.databasePath = databasePath;
@@ -25,6 +27,7 @@ public sealed class AutomationMaintenanceHandler
         this.reportsRoot = reportsRoot;
         this.logMaintenance = logMaintenance;
         this.pathResolver = pathResolver;
+        this.runtimeLogs = runtimeLogs;
     }
 
     public async Task<long?> BackupAsync(AutomationPlan plan, AutomationSchedule schedule, CancellationToken token)
@@ -59,18 +62,32 @@ public sealed class AutomationMaintenanceHandler
             await cleanupStatus.RecordAsync("failed_tasks", counts.Failed, counts.Failed, null, token);
         }
 
-        if (logMaintenance is not null)
+        if (logMaintenance is not null || runtimeLogs is not null)
         {
             try
             {
-                LogCleanupPreviewDto preview = logMaintenance.Preview(FixedLogRetentionDays, includeAllHistory: false);
-                LogCleanupResult logResult = preview.DeletableCount > 0
-                    ? logMaintenance.Cleanup(new(FixedLogRetentionDays, false, preview.ConfirmationToken))
-                    : new(0, 0, 0, [], "没有到期的历史日志文件。");
-                string? reason = logResult.FailedFiles > 0
-                    ? $"{logResult.FailedFiles} 个日志文件清理失败：{string.Join("；", logResult.Failures.Take(3))}" : null;
+                int checkedLogs = 0;
+                int deletedLogs = 0;
+                string? reason = null;
+                if (logMaintenance is not null)
+                {
+                    LogCleanupPreviewDto preview = logMaintenance.Preview(FixedLogRetentionDays, includeAllHistory: false);
+                    LogCleanupResult logResult = preview.DeletableCount > 0
+                        ? logMaintenance.Cleanup(new(FixedLogRetentionDays, false, preview.ConfirmationToken))
+                        : new(0, 0, 0, [], "没有到期的历史日志文件。");
+                    checkedLogs += preview.FileCount;
+                    deletedLogs += logResult.DeletedFiles;
+                    if (logResult.FailedFiles > 0)
+                        reason = $"{logResult.FailedFiles} 个日志文件清理失败：{string.Join("；", logResult.Failures.Take(3))}";
+                }
+                if (runtimeLogs is not null)
+                {
+                    RuntimeLogCleanupResultDto rtCleanup = runtimeLogs.CleanupExpiredArtifacts(FixedLogRetentionDays, exportRetentionHours: 24);
+                    checkedLogs += rtCleanup.DeletedFiles;
+                    deletedLogs += rtCleanup.DeletedFiles;
+                }
                 if (cleanupStatus is not null)
-                    await cleanupStatus.RecordAsync("app_logs", preview.FileCount, logResult.DeletedFiles, reason, token);
+                    await cleanupStatus.RecordAsync("app_logs", checkedLogs, deletedLogs, reason, token);
                 if (reason is not null) errors.Add(reason);
             }
             catch (Exception error) when (error is not OperationCanceledException)
@@ -172,8 +189,8 @@ public sealed class AutomationMaintenanceHandler
             await using var selectCommand = connection.CreateCommand();
             selectCommand.Transaction = tx;
             selectCommand.CommandText = select;
-            selectCommand.Parameters.AddWithValue("$now", now);
-            selectCommand.Parameters.AddWithValue("$batchSize", TaskCleanupBatchSize);
+            selectCommand.Parameters.AddWithValueSafe("$now", now);
+            selectCommand.Parameters.AddWithValueSafe("$batchSize", TaskCleanupBatchSize);
             await selectCommand.ExecuteNonQueryAsync(token);
 
             int batchCompleted = 0, batchFailed = 0;
@@ -215,7 +232,7 @@ public sealed class AutomationMaintenanceHandler
                               AND (AutomationPlanRuns.FinishedAt IS NULL OR julianday(t.CompletedAt) > julianday(AutomationPlanRuns.FinishedAt))
                        )
                     """;
-                syncRuns.Parameters.AddWithValue("$now", now);
+                syncRuns.Parameters.AddWithValueSafe("$now", now);
                 await syncRuns.ExecuteNonQueryAsync(token);
             }
 
@@ -289,7 +306,7 @@ public sealed class AutomationMaintenanceHandler
                  WHERE julianday(CreatedAt) < julianday($now, '-90 days')
                    AND Id NOT IN (SELECT Id FROM AutomationPlanRuns ORDER BY Id DESC LIMIT 500)
                 """;
-            prune.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O"));
+            prune.Parameters.AddWithValueSafe("$now", DateTimeOffset.UtcNow.ToString("O"));
             int prunedRuns = await prune.ExecuteNonQueryAsync(token);
             checkedCount += prunedRuns;
             deletedCount += prunedRuns;

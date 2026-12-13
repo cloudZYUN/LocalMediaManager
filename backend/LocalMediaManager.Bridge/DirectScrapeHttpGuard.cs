@@ -342,6 +342,16 @@ internal sealed class DirectScrapeDomainHealth
             .ToArray();
     }
 
+    public void Clear(string? baseUrl = null)
+    {
+        if (string.IsNullOrWhiteSpace(baseUrl)) {
+            states.Clear();
+            return;
+        }
+        string key = AuthorityKey(baseUrl);
+        if (!string.IsNullOrWhiteSpace(key)) states.TryRemove(key, out _);
+    }
+
     public void RecordSuccess(string baseUrl, long elapsedMs)
     {
         string key = AuthorityKey(baseUrl);

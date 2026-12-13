@@ -17,6 +17,9 @@ public sealed class MovieNumberExtractorTests
         ["ABC-123-2K.mp4", "ABC-123", "QualitySuffix", null],
         ["ABC-123-U.mp4", "ABC-123", "UncensoredSuffix", null],
         ["ABC-123-UC.mp4", "ABC-123", "UncensoredSuffix", null],
+        ["IBW-647z.mp4", "IBW-647Z", "OfficialSuffix", null],
+        ["IBW-647z-C.mp4", "IBW-647Z", "OfficialSuffix", null],
+        ["IBW-6470.mp4", "IBW-6470", "StandardSeparated", null],
         ["ABC-123CH.mp4", "ABC-123", "SubtitleSuffix", null],
         ["ABC-123C.mp4", "ABC-123", "EditionSuffix", null],
         ["ABC-123-AI.mp4", "ABC-123", "QualitySuffix", null],
@@ -263,6 +266,11 @@ public sealed class MovieNumberExtractorTests
     [Fact]
     public void FallbackCandidatesAndEquivalenceHandleNumericPrefixesAndLeadingZerosSafely()
     {
+        Assert.Equal(["IBW-647"], MovieNumberFallback.QueryCandidates("IBW-647"));
+        Assert.Equal(["IBW-647", "IBW-647Z"], MovieNumberFallback.QueryCandidatesWithOfficialSuffix("IBW-647"));
+        Assert.Equal(["IBW-647Z", "IBW-647"], MovieNumberFallback.QueryCandidatesWithOfficialSuffix("IBW-647Z"));
+        Assert.True(MovieNumberFallback.AreOfficialSuffixEquivalent("IBW-647", "IBW-647Z"));
+        Assert.False(MovieNumberFallback.AreOfficialSuffixEquivalent("IBW-647", "IBW-6470"));
         Assert.Equal(["865URKN-01402", "URKN-01402", "URKN-1402"], MovieNumberFallback.QueryCandidates("865URKN-01402"));
         Assert.Equal(["908JDH-007", "JDH-007"], MovieNumberFallback.QueryCandidates("908JDH-007"));
         Assert.Equal(["URKN-01402", "URKN-1402"], MovieNumberFallback.QueryCandidates("URKN-01402"));

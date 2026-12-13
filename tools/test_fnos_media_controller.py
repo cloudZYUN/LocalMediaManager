@@ -344,7 +344,7 @@ class ControllerTests(unittest.TestCase):
 
     def test_versioned_gateway_image_comes_from_template(self):
         gateway = m.template_service_image(TEMPLATE, m.GATEWAY)
-        self.assertRegex(gateway, r'^ghcr\.io/xiaoxuan19911030-commits/localmediamanager-gateway:[0-9]\.[0-9]\.[0-9]$')
+        self.assertRegex(gateway, r'^ghcr\.io/xiaoxuan19911030-commits/localmediamanager-gateway:[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9]+)?$')
         self.assertEqual(gateway.rsplit(':', 1)[1], (ROOT / 'VERSION').read_text().strip())
         self.assertNotIn('image: nginx:', TEMPLATE)
         self.c.paths = ['/one']

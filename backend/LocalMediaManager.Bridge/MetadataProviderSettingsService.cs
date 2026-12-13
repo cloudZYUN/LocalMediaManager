@@ -29,7 +29,8 @@ public sealed record AmaneSettingsDto(
     bool FillMissingOnly = true,
     int ActorProfilePriority = 3,
     AmaneSiteCookiesDto? SiteCookies = null,
-    bool SiteCookiesUpdateRequested = false);
+    bool SiteCookiesUpdateRequested = false,
+    int MaxConcurrent = 3);
 
 public sealed record JavBusSettingsDto(
     bool Enabled,
@@ -47,10 +48,14 @@ public sealed record WebMetadataSettingsDto(
     bool Enabled, int Priority, string BaseUrl, int TimeoutSeconds, int RetryCount,
     string Cookie, bool DownloadImages, bool FillMissingOnly, IReadOnlyList<string>? MirrorUrls = null);
 
-public sealed record ProviderNetworkSettingsDto(string ProxyMode, string ProxyUrl, string Username = "", string Password = "")
+public sealed record ProviderNetworkSettingsDto(string ProxyMode, string ProxyUrl, string Username = "", string Password = "",
+    string DirectBypassDomains = "")
 {
     public static ProviderNetworkSettingsDto Default => new("System", "");
 }
+
+public sealed record MetadataCompletion(bool Exhausted, IReadOnlyList<string> MissingFields,
+    IReadOnlyList<string> RemainingProviders, IReadOnlyList<string> FailedProviders, string? StopReason);
 
 public sealed record MetadataProviderContext(MetaTubeSettingsDto MetaTube, JavBusSettingsDto JavBus, string? PreferredSource = null,
     ProviderNetworkSettingsDto? Network = null)
@@ -73,7 +78,10 @@ public sealed record MetadataProviderContext(MetaTubeSettingsDto MetaTube, JavBu
     public Func<string, long, CancellationToken, Task>? SaveAmaneRemoteTaskId { get; init; }
     public Func<CancellationToken, Task>? ClearAmaneRemoteTaskId { get; init; }
     public bool DeepRetry { get; init; }
+    public bool AllowIncompleteCacheBypass { get; init; }
+    public bool DiagnosticDryRun { get; init; }
     public Action<string>? RecordDiagnosticHint { get; init; }
+    public Action<MetadataCompletion>? Completion { get; init; }
     public ProviderNetworkSettingsDto NetworkSettings => Network ?? ProviderNetworkSettingsDto.Default;
 
     public int TimeoutSeconds(string provider) =>
@@ -89,7 +97,8 @@ public sealed record MetadataProviderContext(MetaTubeSettingsDto MetaTube, JavBu
         : MetaTube.DownloadImages;
 }
 
-public sealed record ProviderConnectionResult(bool Success, string Provider, string Message, long ElapsedMilliseconds);
+public sealed record ProviderConnectionResult(bool Success, string Provider, string Message, long ElapsedMilliseconds,
+    string? DiagnosticCode = null);
 
 public sealed class MetadataProviderSettingsService(string databasePath)
 {
@@ -194,7 +203,8 @@ public sealed class MetadataProviderSettingsService(string databasePath)
                 Text(values, "metadata.amane.cookie.javlibrary", ""),
                 Text(values, "metadata.amane.cookie.dmm", ""),
                 Text(values, "metadata.amane.cookie.fc2", "")),
-            SiteCookiesUpdateRequested: false));
+            SiteCookiesUpdateRequested: false,
+            MaxConcurrent: Int(values, "metadata.amane.maxConcurrent", defaults.MaxConcurrent)));
     }
 
     private static ProviderNetworkSettingsDto BuildNetwork(IReadOnlyDictionary<string, string> values) =>
@@ -202,7 +212,8 @@ public sealed class MetadataProviderSettingsService(string databasePath)
             Text(values, "metadata.network.proxyMode", ProviderNetworkSettingsDto.Default.ProxyMode),
             Text(values, "metadata.network.proxyUrl", ProviderNetworkSettingsDto.Default.ProxyUrl),
             Text(values, "metadata.network.username", ""),
-            Text(values, "metadata.network.password", "")));
+            Text(values, "metadata.network.password", ""),
+            Text(values, "metadata.network.directBypassDomains", "")));
 
     private static WebMetadataSettingsDto BuildWeb(IReadOnlyDictionary<string, string> values, string id, WebMetadataSettingsDto defaults)
     {
@@ -305,6 +316,7 @@ public sealed class MetadataProviderSettingsService(string databasePath)
             FillMissingOnly = true,
             ActorProfilePriority = Math.Clamp(input.ActorProfilePriority, 1, 99),
             SiteCookies = NormalizeAmaneCookies(input.SiteCookies),
+            MaxConcurrent = input.MaxConcurrent <= 0 ? 3 : Math.Clamp(input.MaxConcurrent, 1, 12),
         };
     }
 
@@ -318,6 +330,7 @@ public sealed class MetadataProviderSettingsService(string databasePath)
         await StoreAsync(connection, transaction, "metadata.amane.downloadImages", clean.DownloadImages, "boolean");
         await StoreAsync(connection, transaction, "metadata.amane.fillMissingOnly", true, "boolean");
         await StoreAsync(connection, transaction, "metadata.amane.actorProfilePriority", clean.ActorProfilePriority, "integer");
+        await StoreAsync(connection, transaction, "metadata.amane.maxConcurrent", clean.MaxConcurrent, "integer");
         await StoreAsync(connection, transaction, "metadata.amane.cookie.javdb", cookies.JavDb, "secret");
         await StoreAsync(connection, transaction, "metadata.amane.cookie.javbus", cookies.JavBus, "secret");
         await StoreAsync(connection, transaction, "metadata.amane.cookie.javlibrary", cookies.JavLibrary, "secret");
@@ -372,7 +385,13 @@ public sealed class MetadataProviderSettingsService(string databasePath)
         string proxyUrl = (input.ProxyUrl ?? "").Trim();
         if (mode == "Manual" && (!Uri.TryCreate(proxyUrl, UriKind.Absolute, out Uri? proxy) || proxy.Scheme is not ("http" or "https")))
             throw new ArgumentException("手动代理地址必须是有效的 http 或 https URL。");
-        return new(mode, mode == "Manual" ? proxyUrl : "", input.Username?.Trim() ?? "", input.Password?.Trim() ?? "");
+        string bypass = string.Join(',', (input.DirectBypassDomains ?? "")
+            .Split([',', ';', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(value => value.Trim().TrimStart('.').ToLowerInvariant())
+            .Where(value => value.Length is > 0 and <= 253 && value.All(character => char.IsAsciiLetterOrDigit(character) || character is '.' or '-'))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(100));
+        return new(mode, mode == "Manual" ? proxyUrl : "", input.Username?.Trim() ?? "", input.Password?.Trim() ?? "", bypass);
     }
 
     public static async Task StoreWebAsync(SqliteConnection connection, System.Data.Common.DbTransaction transaction,
@@ -397,6 +416,7 @@ public sealed class MetadataProviderSettingsService(string databasePath)
         await StoreAsync(connection, transaction, "metadata.network.proxyUrl", clean.ProxyUrl, "string");
         await StoreAsync(connection, transaction, "metadata.network.username", clean.Username, "secret");
         await StoreAsync(connection, transaction, "metadata.network.password", clean.Password, "secret");
+        await StoreAsync(connection, transaction, "metadata.network.directBypassDomains", clean.DirectBypassDomains, "string");
     }
 
     public static async Task StoreAsync(SqliteConnection connection, System.Data.Common.DbTransaction transaction,
@@ -408,10 +428,10 @@ public sealed class MetadataProviderSettingsService(string databasePath)
             INSERT INTO AppSettings(Key,ValueJson,ValueType,UpdatedAt) VALUES($key,$value,$type,$at)
             ON CONFLICT(Key) DO UPDATE SET ValueJson=excluded.ValueJson,ValueType=excluded.ValueType,UpdatedAt=excluded.UpdatedAt
             """;
-        command.Parameters.AddWithValue("$key", key);
-        command.Parameters.AddWithValue("$value", JsonSerializer.Serialize(value));
-        command.Parameters.AddWithValue("$type", type);
-        command.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O"));
+        command.Parameters.AddWithValueSafe("$key", key);
+        command.Parameters.AddWithValueSafe("$value", JsonSerializer.Serialize(value));
+        command.Parameters.AddWithValueSafe("$type", type);
+        command.Parameters.AddWithValueSafe("$at", DateTimeOffset.UtcNow.ToString("O"));
         await command.ExecuteNonQueryAsync();
     }
 

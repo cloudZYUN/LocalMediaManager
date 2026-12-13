@@ -83,7 +83,7 @@ public static class AmaneCookieParser
 
 public sealed class AmaneConfigSyncService(
     string databasePath,
-    IHttpClientFactory httpClients,
+    IHttpClientFactory? httpClients,
     MetadataProviderSettingsService settingsService,
     Func<ProviderNetworkSettingsDto, string?, int, HttpClient>? siteProbeClientFactory = null)
 {
@@ -526,7 +526,10 @@ public sealed class AmaneConfigSyncService(
         if (!string.IsNullOrWhiteSpace(explicitProxyUri)
             && Uri.TryCreate(explicitProxyUri, UriKind.Absolute, out Uri? proxyUri)) {
             handler.UseProxy = true;
-            handler.Proxy = new WebProxy(proxyUri);
+            var proxy = new PublicResourceProxy(proxyUri);
+            if (!string.IsNullOrWhiteSpace(network.Username))
+                proxy.Credentials = new NetworkCredential(network.Username, network.Password);
+            handler.Proxy = proxy;
         } else {
             ProviderHttpClients.ApplyProxy(handler, network, includeImageEnvFallbacks: true);
         }
@@ -924,7 +927,7 @@ public sealed class AmaneConfigSyncService(
             await using SqliteConnection connection = await SqlitePriority.OpenAsync(databasePath, SqliteOpenMode.ReadOnly, token);
             await using SqliteCommand command = connection.CreateCommand();
             command.CommandText = "SELECT ValueJson FROM AppSettings WHERE Key=$key LIMIT 1";
-            command.Parameters.AddWithValue("$key", SnapshotAppSettingKey);
+            command.Parameters.AddWithValueSafe("$key", SnapshotAppSettingKey);
             string? raw = (await command.ExecuteScalarAsync(token))?.ToString();
             if (string.IsNullOrWhiteSpace(raw)) return null;
             return JsonSerializer.Deserialize<AmaneDeepSyncSnapshot>(raw);
@@ -959,7 +962,7 @@ public sealed class AmaneConfigSyncService(
                 await using SqliteConnection connection = await SqlitePriority.OpenAsync(databasePath, SqliteOpenMode.ReadWrite, ct);
                 await using SqliteCommand command = connection.CreateCommand();
                 command.CommandText = "DELETE FROM AppSettings WHERE Key=$key";
-                command.Parameters.AddWithValue("$key", SnapshotAppSettingKey);
+                command.Parameters.AddWithValueSafe("$key", SnapshotAppSettingKey);
                 await command.ExecuteNonQueryAsync(ct);
             }, token, maxAttempts: 4);
         } catch {
@@ -969,7 +972,7 @@ public sealed class AmaneConfigSyncService(
     private HttpClient CreateClient(AmaneSettingsDto settings, ProviderNetworkSettingsDto network, int timeoutSeconds)
     {
         ProviderNetworkSettingsDto effectiveNetwork = ProviderHttpClients.ForEndpoint(settings.BaseUrl, network);
-        HttpClient client = network.ProxyMode.Equals("System", StringComparison.OrdinalIgnoreCase)
+        HttpClient client = httpClients is not null && network.ProxyMode.Equals("System", StringComparison.OrdinalIgnoreCase)
             ? httpClients.CreateClient("Amane")
             : ProviderHttpClients.Create(timeoutSeconds, effectiveNetwork);
         client.Timeout = TimeSpan.FromSeconds(timeoutSeconds);

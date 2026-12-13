@@ -255,6 +255,34 @@ public sealed class SettingsSaveCoordinatorTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task MovieWallBrowseModeAndCardScalePersistWithoutBeingDropped()
+    {
+        UnifiedSettingsDto current = await coordinator.ReadAsync();
+        UnifiedSettingsDto draft = current with { MovieWallDisplay = current.MovieWallDisplay with { BrowseMode = "waterfall", CardScale = 87 } };
+
+        await coordinator.SaveAsync(draft);
+        UnifiedSettingsDto saved = await coordinator.ReadAsync();
+
+        Assert.Equal("waterfall", saved.MovieWallDisplay.BrowseMode);
+        Assert.Equal(87, saved.MovieWallDisplay.CardScale);
+    }
+
+    [Fact]
+    public async Task SystemSettingsAutoCheckUpdatesDefaultsToTrueAndCanBeDisabled()
+    {
+        UnifiedSettingsDto initial = await coordinator.ReadAsync();
+        Assert.True(initial.System.AutoCheckUpdates);
+
+        UnifiedSettingsDto draft = initial with
+        {
+            System = initial.System with { AutoCheckUpdates = false },
+        };
+        await coordinator.SaveAsync(draft);
+        UnifiedSettingsDto saved = await coordinator.ReadAsync();
+        Assert.False(saved.System.AutoCheckUpdates);
+    }
+
+    [Fact]
     public async Task SystemSettingsPersistAndNormalize()
     {
         UnifiedSettingsDto current = await coordinator.ReadAsync();

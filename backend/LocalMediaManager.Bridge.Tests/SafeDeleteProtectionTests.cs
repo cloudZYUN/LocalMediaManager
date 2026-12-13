@@ -120,6 +120,22 @@ public sealed partial class SafeDeleteWorkflowTests
     }
 
     [Fact]
+    public async Task AdmissionCreatesMissingDataDirectoryOnFirstStartup()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "lmm-admission-" + Guid.NewGuid().ToString("N"));
+        string database = Path.Combine(root, "data", "LocalMediaManager.db");
+        try
+        {
+            using var lease = await MediaMutationGuard.AdmissionAsync(database, true, default);
+            Assert.True(File.Exists(database + ".delete-admission"));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
     public async Task AdmissionDrainsExistingFileWriterBeforeFenceWithoutTakingSqliteLock()
     {
         using var writing=await MediaMutationGuard.EnterAsync(Database,1,[media],default);

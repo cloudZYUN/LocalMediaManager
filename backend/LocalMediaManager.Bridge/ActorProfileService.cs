@@ -125,7 +125,7 @@ public sealed class ActorProfileService(string databasePath)
             await using var read = connection.CreateCommand();
             read.Transaction = (SqliteTransaction)transaction;
             read.CommandText = "SELECT ProfileFieldSourcesJson FROM Actors WHERE Id=$id AND Id>0";
-            read.Parameters.AddWithValue("$id", actorId);
+            read.Parameters.AddWithValueSafe("$id", actorId);
             object? raw = await read.ExecuteScalarAsync(ct);
             if (raw is null) return;
             Dictionary<string, ActorProfileFieldSource> sources = ParseSources(raw is DBNull ? null : Convert.ToString(raw));
@@ -149,8 +149,8 @@ public sealed class ActorProfileService(string databasePath)
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = $"UPDATE Actors SET {string.Join(",", values.Keys.Select(key => $"{key}=${key}"))} WHERE Id=$id AND Id>0";
-        foreach ((string key, object? value) in values) command.Parameters.AddWithValue($"${key}", value ?? DBNull.Value);
-        command.Parameters.AddWithValue("$id", actorId);
+        foreach ((string key, object? value) in values) command.Parameters.AddWithValueSafe($"${key}", value ?? DBNull.Value);
+        command.Parameters.AddWithValueSafe("$id", actorId);
         if (await command.ExecuteNonQueryAsync(cancellationToken) != 1) throw new InvalidOperationException("Actor profile update did not affect exactly one actor.");
     }
 
@@ -160,7 +160,7 @@ public sealed class ActorProfileService(string databasePath)
         command.Transaction = transaction;
         string extendedCols = hasExtended ? ",Measurements,BloodType,DebutDate,SourceUrl" : ",NULL,NULL,NULL,NULL";
         command.CommandText = $"SELECT Alias,BirthDate,Description,HeightCm,Cup,BirthPlace,ActivityPeriod,ProfileFieldSourcesJson,Gender{extendedCols} FROM Actors WHERE Id=$id AND Id>0";
-        command.Parameters.AddWithValue("$id", actorId);
+        command.Parameters.AddWithValueSafe("$id", actorId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken)
             ? new(Text(reader, 0), Text(reader, 1), Text(reader, 2), Int(reader, 3), Text(reader, 4), Text(reader, 5), Text(reader, 6), reader.GetString(7), Int(reader, 8),

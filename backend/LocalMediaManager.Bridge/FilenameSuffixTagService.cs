@@ -354,6 +354,9 @@ public sealed class FilenameSuffixTagService
             ? await ReadMovieGenresAsync(connection, transaction, movieId, cancellationToken)
             : Array.Empty<string>();
         var files = await ReadMovieVideoFilesAsync(connection, transaction, movieId, cancellationToken);
+        HashSet<long>? cloudSubtitleFileIds = files.Any(f => f.IsCloudStorage)
+            ? await ReadCloudSubtitleMediaFileIdsAsync(connection, transaction, movieId, cancellationToken)
+            : null;
 
         bool anySubtitle = false;
         bool anyUncensored = false;
@@ -364,8 +367,10 @@ public sealed class FilenameSuffixTagService
             foreach (var file in files) {
                 string pathOrName = string.IsNullOrWhiteSpace(file.FilePath) ? file.FileName : file.FilePath;
                 string? folder = ExtractDedicatedFolderHint(file.FilePath) ?? parentFolderName;
-                FileEditionInfo ed = DetectFileEditionCore(pathOrName, folder, isStandardScraped: false, movieCode, genres, checkSidecarSubtitles: true, directoryCache);
-                anySubtitle |= ed.HasSubtitle;
+                FileEditionInfo ed = DetectFileEditionCore(pathOrName, folder, isStandardScraped: false, movieCode, genres,
+                    checkSidecarSubtitles: !file.IsCloudStorage, directoryCache);
+                bool hasCloudSub = file.IsCloudStorage && cloudSubtitleFileIds is not null && cloudSubtitleFileIds.Contains(file.Id);
+                anySubtitle |= ed.HasSubtitle || hasCloudSub;
                 anyUncensored |= ed.IsUncensored;
                 anyCracked |= ed.IsCracked;
                 anyExplicitCensored |= ed.IsCensored;
@@ -476,7 +481,8 @@ public sealed class FilenameSuffixTagService
         foreach (var file in files) {
             string pathOrName = string.IsNullOrWhiteSpace(file.FilePath) ? file.FileName : file.FilePath;
             string? folder = ExtractDedicatedFolderHint(file.FilePath);
-            FileEditionInfo ed = DetectFileEditionCore(pathOrName, folder, isScraped && isStandardLibrary, movieCode, genres, checkSidecarSubtitles: true, directoryCache);
+            FileEditionInfo ed = DetectFileEditionCore(pathOrName, folder, isScraped && isStandardLibrary, movieCode, genres,
+                checkSidecarSubtitles: !file.IsCloudStorage, directoryCache);
             if (!string.Equals(file.Edition ?? string.Empty, ed.EditionLabel ?? string.Empty, StringComparison.Ordinal)) {
                 await ExecuteNonQueryAsync(connection, transaction,
                     "UPDATE MediaFiles SET Edition=$ed, UpdatedAt=$at WHERE Id=$id",
@@ -532,7 +538,7 @@ public sealed class FilenameSuffixTagService
                    AND ($library IS NULL OR f.LibraryId=$library)
                  ORDER BY f.MovieId
                 """;
-            read.Parameters.AddWithValue("$library", libraryId.HasValue ? libraryId.Value : DBNull.Value);
+            read.Parameters.AddWithValueSafe("$library", libraryId.HasValue ? libraryId.Value : DBNull.Value);
             await using SqliteDataReader reader = await read.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
                 if (!reader.IsDBNull(0)) movieIds.Add(reader.GetInt64(0));
@@ -647,7 +653,7 @@ public sealed class FilenameSuffixTagService
         return SettingsDefaults.MediaStorageForEnvironment(AppContext.BaseDirectory, dbPath).RootPath;
     }
 
-    private sealed record MovieVideoFile(long Id, string FilePath, string FileName, int? PartIndex, string? Edition, bool IsPrimary, string CreatedAt = "");
+    private sealed record MovieVideoFile(long Id, string FilePath, string FileName, int? PartIndex, string? Edition, bool IsPrimary, string CreatedAt = "", bool IsCloudStorage = false);
 
     private static async Task<(string? Code, bool IsScraped, bool IsStandardLibrary)> ReadMovieScopeAsync(
         SqliteConnection c, System.Data.Common.DbTransaction? tx, long movieId, CancellationToken token)
@@ -667,7 +673,7 @@ public sealed class FilenameSuffixTagService
              ORDER BY f.IsPrimary DESC, f.Id
              LIMIT 1
             """;
-        cmd.Parameters.AddWithValue("$id", movieId);
+        cmd.Parameters.AddWithValueSafe("$id", movieId);
         await using SqliteDataReader r = await cmd.ExecuteReaderAsync(token);
         if (!await r.ReadAsync(token)) return (null, false, false);
         string? code = r.IsDBNull(0) ? null : r.GetString(0);
@@ -685,7 +691,7 @@ public sealed class FilenameSuffixTagService
         await using SqliteCommand cmd = c.CreateCommand();
         cmd.Transaction = tx as SqliteTransaction;
         cmd.CommandText = "SELECT g.Name FROM MovieGenres mg JOIN Genres g ON g.Id=mg.GenreId WHERE mg.MovieId=$id";
-        cmd.Parameters.AddWithValue("$id", movieId);
+        cmd.Parameters.AddWithValueSafe("$id", movieId);
         await using SqliteDataReader r = await cmd.ExecuteReaderAsync(token);
         while (await r.ReadAsync(token)) if (!r.IsDBNull(0)) list.Add(r.GetString(0));
         return list;
@@ -696,20 +702,28 @@ public sealed class FilenameSuffixTagService
     {
         bool hasPartIndex = await ColumnExistsAsync(c, tx, "MediaFiles", "PartIndex", token);
         bool hasEdition = await ColumnExistsAsync(c, tx, "MediaFiles", "Edition", token);
+        bool hasStorageType = await TableExistsAsync(c, tx, "Libraries", token)
+            && await ColumnExistsAsync(c, tx, "Libraries", "StorageType", token);
         string partExpr = hasPartIndex ? "f.PartIndex" : "NULL";
         string editionExpr = hasEdition ? "f.Edition" : "NULL";
+        string storageExpr = hasStorageType ? "COALESCE(l.StorageType,'local')" : "'local'";
+        string joinLibraries = hasStorageType ? "LEFT JOIN Libraries l ON l.Id=f.LibraryId" : "";
         var files = new List<MovieVideoFile>();
         await using SqliteCommand cmd = c.CreateCommand();
         cmd.Transaction = tx as SqliteTransaction;
         cmd.CommandText = $"""
-            SELECT f.Id, COALESCE(f.FilePath,''), COALESCE(f.FileName,''), {partExpr}, {editionExpr}, COALESCE(f.IsPrimary,0), COALESCE(f.CreatedAt,'')
+            SELECT f.Id, COALESCE(f.FilePath,''), COALESCE(f.FileName,''), {partExpr}, {editionExpr}, COALESCE(f.IsPrimary,0), COALESCE(f.CreatedAt,''), {storageExpr}
               FROM MediaFiles f
+              {joinLibraries}
              WHERE f.MovieId=$id AND f.MediaType='Video' AND COALESCE(f.ExistsState,'')<>'Missing'
              ORDER BY f.IsPrimary DESC, f.Id
             """;
-        cmd.Parameters.AddWithValue("$id", movieId);
+        cmd.Parameters.AddWithValueSafe("$id", movieId);
         await using SqliteDataReader r = await cmd.ExecuteReaderAsync(token);
         while (await r.ReadAsync(token)) {
+            string storage = r.IsDBNull(7) ? "local" : r.GetString(7);
+            bool isCloud = storage.Equals("cloud_mount", StringComparison.OrdinalIgnoreCase)
+                || storage.Equals("remote_cloud", StringComparison.OrdinalIgnoreCase);
             files.Add(new(
                 r.GetInt64(0),
                 r.GetString(1),
@@ -717,9 +731,27 @@ public sealed class FilenameSuffixTagService
                 r.IsDBNull(3) ? null : Convert.ToInt32(r.GetInt64(3)),
                 r.IsDBNull(4) ? null : r.GetString(4),
                 r.GetInt64(5) == 1,
-                r.GetString(6)));
+                r.GetString(6),
+                isCloud));
         }
         return files;
+    }
+
+    private static async Task<HashSet<long>> ReadCloudSubtitleMediaFileIdsAsync(
+        SqliteConnection c, System.Data.Common.DbTransaction? tx, long movieId, CancellationToken token)
+    {
+        var ids = new HashSet<long>();
+        if (!await TableExistsAsync(c, tx, "CloudSubtitleFiles", token))
+            return ids;
+        await using SqliteCommand cmd = c.CreateCommand();
+        cmd.Transaction = tx as SqliteTransaction;
+        cmd.CommandText = "SELECT DISTINCT MediaFileId FROM CloudSubtitleFiles WHERE MovieId=$id";
+        cmd.Parameters.AddWithValueSafe("$id", movieId);
+        await using SqliteDataReader r = await cmd.ExecuteReaderAsync(token);
+        while (await r.ReadAsync(token)) {
+            if (!r.IsDBNull(0)) ids.Add(r.GetInt64(0));
+        }
+        return ids;
     }
 
     private static async Task<HashSet<string>> ReadExistingTagNamesAsync(
@@ -729,7 +761,7 @@ public sealed class FilenameSuffixTagService
         await using SqliteCommand cmd = c.CreateCommand();
         cmd.Transaction = tx as SqliteTransaction;
         cmd.CommandText = "SELECT t.Name FROM MovieTags mt JOIN Tags t ON t.Id=mt.TagId WHERE mt.MovieId=$id";
-        cmd.Parameters.AddWithValue("$id", movieId);
+        cmd.Parameters.AddWithValueSafe("$id", movieId);
         await using SqliteDataReader r = await cmd.ExecuteReaderAsync(token);
         while (await r.ReadAsync(token)) if (!r.IsDBNull(0)) names.Add(r.GetString(0).Trim());
         return names;
@@ -825,8 +857,8 @@ public sealed class FilenameSuffixTagService
             check.CommandText = hasCategoryColumn
                 ? "SELECT Id, COALESCE(Source,''), CategoryId FROM Tags WHERE NormalizedName=$name COLLATE NOCASE OR Name=$raw COLLATE NOCASE ORDER BY CASE WHEN Source IN ('User','LegacyLabel') THEN 0 ELSE 1 END, Id LIMIT 1"
                 : "SELECT Id, COALESCE(Source,''), NULL FROM Tags WHERE NormalizedName=$name COLLATE NOCASE OR Name=$raw COLLATE NOCASE ORDER BY CASE WHEN Source IN ('User','LegacyLabel') THEN 0 ELSE 1 END, Id LIMIT 1";
-            check.Parameters.AddWithValue("$name", normalized);
-            check.Parameters.AddWithValue("$raw", tagName);
+            check.Parameters.AddWithValueSafe("$name", normalized);
+            check.Parameters.AddWithValueSafe("$raw", tagName);
             await using SqliteDataReader reader = await check.ExecuteReaderAsync(token);
             if (await reader.ReadAsync(token)) {
                 long id = reader.GetInt64(0);
@@ -908,7 +940,7 @@ public sealed class FilenameSuffixTagService
         await using SqliteCommand cmd = c.CreateCommand();
         cmd.Transaction = tx as SqliteTransaction;
         cmd.CommandText = sql;
-        foreach ((string k, object? v) in parameters) cmd.Parameters.AddWithValue(k, v ?? DBNull.Value);
+        foreach ((string k, object? v) in parameters) cmd.Parameters.AddWithValueSafe(k, v ?? DBNull.Value);
         return await cmd.ExecuteNonQueryAsync(token);
     }
 
@@ -917,7 +949,7 @@ public sealed class FilenameSuffixTagService
         await using SqliteCommand cmd = c.CreateCommand();
         cmd.Transaction = tx as SqliteTransaction;
         cmd.CommandText = sql;
-        foreach ((string k, object? v) in parameters) cmd.Parameters.AddWithValue(k, v ?? DBNull.Value);
+        foreach ((string k, object? v) in parameters) cmd.Parameters.AddWithValueSafe(k, v ?? DBNull.Value);
         object? raw = await cmd.ExecuteScalarAsync(token);
         return raw is null or DBNull ? 0L : Convert.ToInt64(raw);
     }

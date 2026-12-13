@@ -1766,7 +1766,7 @@ checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 
 [[package]]
 name = "local-media-manager"
-version = "3.5.6"
+version = "3.6.1"
 dependencies = [
  "serde",
  "serde_json",

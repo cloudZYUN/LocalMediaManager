@@ -63,7 +63,7 @@ public sealed class Release347SyncSpeedTests : IDisposable
     }
 
     [Fact]
-    public async Task CompositeRegularSync_SkipsJavBusWhenSeriesIsNotInEnabledHealthFields()
+    public async Task CompositeRegularSync_ContinuesJavBusWhenCompletableFieldsRemainDespiteHealthFields()
     {
         int javBusRequests = 0;
         var handler = new StubHttpHandler(req =>
@@ -96,7 +96,7 @@ public sealed class Release347SyncSpeedTests : IDisposable
 
         ProviderMetadata? result = await comp.GetMetadataAsync(new("Composite", "SSIS-001", "SSIS-001", null), ctx, CancellationToken.None);
         Assert.NotNull(result);
-        Assert.Equal(0, javBusRequests);
+        Assert.True(javBusRequests > 0, "Missing rating/preview/series must continue to the next enabled source.");
     }
 
     [Fact]

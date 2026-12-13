@@ -203,6 +203,8 @@ public sealed partial class MetadataSyncWorkflowTests : IAsyncLifetime
             provider.GetMetadataAsync(new("Composite", "ABP-001", "ABP-001", null), context, CancellationToken.None));
 
         Assert.Contains("尚不能认定全部来源均无结果", error.Message);
+        Assert.Contains("MetaTube: 无结果", error.Message);
+        Assert.Contains("JavBus: 请求失败", error.Message);
     }
 
     [Fact]
@@ -222,10 +224,12 @@ public sealed partial class MetadataSyncWorkflowTests : IAsyncLifetime
             provider.GetMetadataAsync(new("Composite", "ABP-001", "ABP-001", null), context, CancellationToken.None));
 
         Assert.Contains("尚不能认定全部来源均无结果", error.Message);
+        Assert.Contains("MetaTube: 详情失败", error.Message);
+        Assert.Contains("JavBus: 无结果", error.Message);
     }
 
     [Fact]
-    public async Task CompositeProviderFillsMissingFieldsWithoutAppendingExistingCollections()
+    public async Task CompositeProviderUnionsCollectionsAndFillsMissingFields()
     {
         int javBusRequests = 0;
         var providerLogs = new List<string>();
@@ -251,11 +255,11 @@ public sealed partial class MetadataSyncWorkflowTests : IAsyncLifetime
         Assert.NotNull(metadata);
         Assert.Equal("MetaTube title", metadata.Title);
         Assert.Contains("Meta genre", metadata.Genres);
-        Assert.DoesNotContain("Drama", metadata.Genres);
+        Assert.Contains("Drama", metadata.Genres);
         Assert.Contains("Meta actor", metadata.Actors);
-        Assert.DoesNotContain("Actor A", metadata.Actors);
+        Assert.Contains("Actor A", metadata.Actors);
         Assert.Contains(metadata.Images, image => image.Type == "Preview" && image.Url == "https://img.example/meta-preview.jpg");
-        Assert.Single(metadata.Images, image => image.Type == "Preview");
+        Assert.Equal(2, metadata.Images.Count(image => image.Type == "Preview"));
         Assert.Contains(metadata.Images, image => image.Type == "Poster");
         Assert.Contains(metadata.Images, image => image.Type == "Fanart");
         Assert.True(javBusRequests > 0);
@@ -263,6 +267,26 @@ public sealed partial class MetadataSyncWorkflowTests : IAsyncLifetime
         Assert.Contains(providerLogs, message => message.StartsWith("JavBus:开始"));
         Assert.Contains(providerLogs, message => message.StartsWith("元数据合并:最终字段"));
         Assert.Equal("MetaTube/FANZA", metadata.FieldSources!["Genres"]);
+    }
+
+    [Fact]
+    public async Task SecondarySourceFailureKeepsPrimaryMetadataInsteadOfFailingTheSync()
+    {
+        var metaTube = new FakeHttpClientFactory(request => {
+            string body = request.RequestUri!.AbsolutePath.Contains("search")
+                ? """{"data":[{"provider":"FANZA","id":"abp","number":"ABP-001","title":"Primary title"}]}"""
+                : """{"data":{"number":"ABP-001","title":"Primary title","director":"Director","maker":"Studio","release_date":"2026-01-01","actors":["Actor"],"genres":["Genre"],"cover_url":"https://img.example/poster.jpg","backdrop_url":"https://img.example/fanart.jpg"}}""";
+            return new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+        });
+        var javBus = new FakeHttpClientFactory(_ => new(HttpStatusCode.ServiceUnavailable));
+        var provider = new CompositeMetadataProvider(new MetaTubeProvider(metaTube), new JavBusProvider(javBus));
+        MetadataProviderContext context = Context(javBus: SettingsDefaults.JavBus with { Enabled = true, RetryCount = 0 });
+
+        ProviderMetadata? metadata = await provider.GetMetadataAsync(new("Composite", "ABP-001", "ABP-001", null), context, CancellationToken.None);
+
+        Assert.NotNull(metadata);
+        Assert.Equal("Primary title", metadata.Title);
+        Assert.Equal("Director", metadata.Director);
     }
 
     [Fact]
@@ -331,7 +355,7 @@ public sealed partial class MetadataSyncWorkflowTests : IAsyncLifetime
         ProviderMetadata? metadata = await provider.GetMetadataAsync(new("Composite", "ABP-001", "ABP-001", null), context, CancellationToken.None);
 
         Assert.NotNull(metadata);
-        Assert.Equal(0, javBusRequests);
+        Assert.True(javBusRequests > 0, "MetaTube lacked rating/poster/preview fields, so JavBus must be queried.");
         Assert.Equal("Series", metadata.Series);
     }
 
@@ -357,9 +381,9 @@ public sealed partial class MetadataSyncWorkflowTests : IAsyncLifetime
         Assert.NotNull(metadata);
         Assert.Equal(1, javBusRequests);
         Assert.Equal("Series A", metadata.Series);
-        Assert.Equal(["Primary Actor"], metadata.Actors);
-        Assert.Equal(["Primary Genre"], metadata.Genres);
-        Assert.Single(metadata.Images, image => image.Type == "Preview");
+        Assert.Equal(["Primary Actor", "Actor A", "Actor B"], metadata.Actors);
+        Assert.Equal(["Primary Genre", "Drama", "HD"], metadata.Genres);
+        Assert.Equal(2, metadata.Images.Count(image => image.Type == "Preview"));
         Assert.Contains(metadata.Images, image => image.Type == "Preview" && image.Url == "https://img.example/meta-preview.jpg");
         Assert.Equal("JavBus", metadata.FieldSources!["Series"]);
         Assert.Equal("MetaTube/FANZA", metadata.FieldSources["Actors"]);

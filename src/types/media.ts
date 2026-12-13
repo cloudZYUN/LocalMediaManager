@@ -54,6 +54,7 @@ export interface MediaItem {
   folderItemCount?: number
   folderSubfolderCount?: number
   folderTotalBytes?: number
+  storageType?: 'local' | 'cloud_mount' | 'remote_cloud'
 }
 
 export interface MediaPageResult {
@@ -223,6 +224,13 @@ export interface MediaLibrary {
   folders: LibraryFolder[]
   libraryType: LibraryType
   sourceType: LibrarySourceType
+  storageType?: 'local' | 'cloud_mount' | 'remote_cloud'
+  riskControlEnabled?: boolean
+  readRemoteNfo?: boolean
+  networkPolicy?: 'direct' | 'proxy'
+  remoteConnectionId?: number
+  remoteRootPath?: string
+  scanSchedule?: 'manual' | 'daily' | 'weekly'
   availabilityStatus: LibraryAvailabilityStatus
   lastAvailabilityCheckAt?: string
   uniqueMovieCount?: number
@@ -255,6 +263,8 @@ export interface TaskItem {
   failureCategory?: string
   failureLabel?: string
   failureAdvice?: string
+  proxyMode?: string
+  httpStatus?: number
 }
 
 export interface SyncFailureSummary {
@@ -264,6 +274,9 @@ export interface SyncFailureSummary {
   detail?: string
   failedAt?: string
   taskId?: number
+  provider?: string
+  proxyMode?: string
+  httpStatus?: number
 }
 
 export interface SuggestedMovieCode {
@@ -328,6 +341,13 @@ export interface LibraryInput {
   folders: LibraryFolderInput[]
   libraryType: LibraryType
   sourceType: LibrarySourceType
+  storageType?: 'local' | 'cloud_mount' | 'remote_cloud'
+  riskControlEnabled?: boolean
+  readRemoteNfo?: boolean
+  networkPolicy?: 'direct' | 'proxy'
+  remoteConnectionId?: number
+  remoteRootPath?: string
+  scanSchedule?: 'manual' | 'daily' | 'weekly'
   storageLayoutMode?: 'inherit' | 'centralized' | 'per_movie_folder'
 }
 
@@ -337,6 +357,8 @@ export interface LibraryDeletePreview {
   name: string
   folderCount: number
   linkedFiles: number
+  exclusiveMovieCount: number
+  sharedMovieCount: number
   confirmationToken: string
   warnings: string[]
 }
@@ -345,6 +367,7 @@ export interface LibraryMissingCleanupPreview {
   name: string
   missingFileCount: number
   affectedMovies: number
+  orphanMovies: number
   confirmationToken: string
   warnings: string[]
 }
@@ -352,6 +375,7 @@ export interface LibraryMissingCleanupResult {
   libraryId: number
   removedFiles: number
   affectedMovies: number
+  removedMovies: number
   auditId: number
   message: string
 }
@@ -417,6 +441,7 @@ export interface MediaFileItem {
   sourceType: string
   existsState: string
   primary: boolean
+  libraryId?: number
   fileHash?: string
   renamedByLmm?: boolean
   originalFileName?: string
@@ -725,6 +750,8 @@ export interface SafeDeletePreview {
   estimatedBytes: number
   deletesOriginalMedia: boolean
   requiresStrongConfirmation: boolean
+  downgradedToDatabaseOnly?: boolean
+  downgradeReason?: string
   confirmationToken: string
   warnings: string[]
   items: SafeDeleteMoviePreview[]
@@ -838,7 +865,7 @@ export interface OrphanResourcePage { items: OrphanResourceItem[]; total: number
 export interface OrphanCleanPreview { confirmationToken: string; estimatedBytes: number; items: OrphanResourceItem[] }
 export interface OrphanMissingCleanResult { cleaned: number; skipped: number; message: string }
 export interface SmartImageRepairTask { taskId: number; movieId: number; status: string; message?: string; taskType?: string }
-export interface SmartScreenshotBackfillResult { created: number; skipped: number; taskIds: number[]; message: string }
+export interface SmartScreenshotBackfillResult { created: number; skipped: number; taskIds: number[]; message: string; skippedCloudCount?: number }
 
 export interface SidecarImportOptions {
   libraryId?: number | null
@@ -1027,7 +1054,7 @@ export interface VideoSubtitleTrack {
   format: string
   fileName: string
   url: string
-  source?: 'managed' | 'sidecar'
+  source?: 'managed' | 'sidecar' | 'cloud'
   deletable?: boolean
 }
 
@@ -1244,4 +1271,15 @@ export interface RenameKeptDuplicateResult {
   filePath?: string | null
   message: string
 }
+
+export interface CloudLibraryScreenshotBatchResult {
+  created: number
+  reused: number
+  skippedExisting: number
+  remainingUnqueued: number
+  mode: 'cover' | 'normal'
+  taskIds: number[]
+  message: string
+}
+
 

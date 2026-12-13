@@ -66,6 +66,7 @@ export default function MediaPage() {
     if (taskIds?.length) setSyncTaskIds((current) => Array.from(new Set([...current, ...taskIds])))
   }
   const controls = useMovieWallBatchControls({
+    resetKey: JSON.stringify(category.defaults),
     onNotice: setNotice,
     onBatchUpdated: refresh,
     enableEditEscape: true,

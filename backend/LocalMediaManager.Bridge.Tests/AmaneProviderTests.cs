@@ -196,6 +196,67 @@ public sealed class AmaneProviderTests
     }
 
     [Fact]
+    public async Task OfficialSuffixFallbackWorksInBothDirectionsWithoutNumericOvermatch()
+    {
+        var logs = new List<string>();
+        var submitted = new List<string>();
+        var provider = new AmaneProvider(new Factory((request, _) => {
+            if (request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath == "/api/tasks") {
+                string body = request.Content!.ReadAsStringAsync().Result;
+                using var doc = System.Text.Json.JsonDocument.Parse(body);
+                string number = doc.RootElement.GetProperty("number").GetString()!;
+                submitted.Add(number);
+                return Task.FromResult(Json(number == "IBW-647"
+                    ? """{"id":201,"type":"scrape","status":"failed","payload":{"number":"IBW-647"},"error":"未找到","result":{"type":"scrape","metadata_id":null,"outcomes":[{"site":"dmm","outcome":"failed","reason":"no_usable_metadata"}]}}"""
+                    : """{"id":202,"type":"scrape","status":"done","payload":{"number":"IBW-647Z"},"result":{"type":"scrape","metadata_id":302,"outcomes":[{"site":"dmm","outcome":"ok","reason":null}]}}"""));
+            }
+            if (request.RequestUri!.AbsolutePath == "/api/tasks/202")
+                return Task.FromResult(Json("""{"id":202,"type":"scrape","status":"done","payload":{"number":"IBW-647Z"},"result":{"type":"scrape","metadata_id":302,"outcomes":[{"site":"dmm","outcome":"ok","reason":null}]}}"""));
+            if (request.RequestUri.AbsolutePath == "/api/metadata/302")
+                return Task.FromResult(Json("""{"metadata":{"id":302,"number":"IBW-647Z","title":"Suffix Hit","raw":{"dmm":{"number":"IBW-647Z"}}}}"""));
+            throw new InvalidOperationException("Unexpected request: " + request.RequestUri);
+        }));
+        MetadataProviderContext context = Context(logs, timeoutSeconds: 5);
+        MetadataSearchResult candidate = Assert.Single(await provider.SearchAsync("IBW-647", context, default));
+        ProviderMetadata? metadata = await provider.GetMetadataAsync(candidate, context, default);
+        Assert.NotNull(metadata);
+        Assert.Equal("Suffix Hit", metadata!.Title);
+        Assert.Equal(["IBW-647", "IBW-647Z"], submitted);
+        Assert.Contains(logs, line => line.Contains("尝试回退番号：IBW-647Z"));
+        Assert.False(MovieNumberFallback.AreOfficialSuffixEquivalent("IBW-647", "IBW-6470"));
+    }
+
+    [Fact]
+    public async Task OfficialSuffixFallbackCanStripSuffixWhenSourceOnlyHasBaseNumber()
+    {
+        var logs = new List<string>();
+        var submitted = new List<string>();
+        var provider = new AmaneProvider(new Factory((request, _) => {
+            if (request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath == "/api/tasks") {
+                string body = request.Content!.ReadAsStringAsync().Result;
+                using var doc = System.Text.Json.JsonDocument.Parse(body);
+                string number = doc.RootElement.GetProperty("number").GetString()!;
+                submitted.Add(number);
+                return Task.FromResult(Json(number == "IBW-647Z"
+                    ? """{"id":211,"type":"scrape","status":"failed","payload":{"number":"IBW-647Z"},"error":"未找到","result":{"type":"scrape","metadata_id":null,"outcomes":[{"site":"dmm","outcome":"failed","reason":"no_usable_metadata"}]}}"""
+                    : """{"id":212,"type":"scrape","status":"done","payload":{"number":"IBW-647"},"result":{"type":"scrape","metadata_id":312,"outcomes":[{"site":"dmm","outcome":"ok","reason":null}]}}"""));
+            }
+            if (request.RequestUri!.AbsolutePath == "/api/tasks/212")
+                return Task.FromResult(Json("""{"id":212,"type":"scrape","status":"done","payload":{"number":"IBW-647"},"result":{"type":"scrape","metadata_id":312,"outcomes":[{"site":"dmm","outcome":"ok","reason":null}]}}"""));
+            if (request.RequestUri.AbsolutePath == "/api/metadata/312")
+                return Task.FromResult(Json("""{"metadata":{"id":312,"number":"IBW-647","title":"Base Hit","raw":{"dmm":{"number":"IBW-647"}}}}"""));
+            throw new InvalidOperationException("Unexpected request: " + request.RequestUri);
+        }));
+        MetadataProviderContext context = Context(logs, timeoutSeconds: 5);
+        MetadataSearchResult candidate = Assert.Single(await provider.SearchAsync("IBW-647Z", context, default));
+        ProviderMetadata? metadata = await provider.GetMetadataAsync(candidate, context, default);
+        Assert.NotNull(metadata);
+        Assert.Equal("Base Hit", metadata!.Title);
+        Assert.Equal(["IBW-647Z", "IBW-647"], submitted);
+        Assert.Contains(logs, line => line.Contains("尝试回退番号：IBW-647"));
+    }
+
+    [Fact]
     public async Task EmptyPosterUrlsFallsBackToThumbUrlsForFc2AndPreservesExplicitPosterUrls()
     {
         var logs = new List<string>();
@@ -239,6 +300,45 @@ public sealed class AmaneProviderTests
         Assert.NotNull(m3);
         Assert.Contains(m3!.Images, i => i.Type == "Poster" && i.Url == "https://img.example/fanart.jpg");
         Assert.Contains(m3.Images, i => i.Type == "Fanart" && i.Url == "https://img.example/fanart.jpg");
+    }
+
+    [Fact]
+    public async Task IncompleteCacheHitIsBypassedOnceWhenUserRetryAllowsIt()
+    {
+        var posts = new List<string>();
+        int taskId = 60;
+        var factory = new Factory(async (request, _) => {
+            if (request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath == "/api/tasks") {
+                string body = await request.Content!.ReadAsStringAsync();
+                posts.Add(body);
+                int id = taskId++;
+                return Json("{\"id\":" + id + ",\"type\":\"scrape\",\"status\":\"queued\",\"payload\":{\"number\":\"ABP-933\"},\"result\":null}");
+            }
+            if (request.RequestUri!.AbsolutePath.StartsWith("/api/tasks/", StringComparison.Ordinal)) {
+                int id = int.Parse(request.RequestUri.AbsolutePath.Split('/').Last());
+                int metadataId = id == 60 ? 900 : 901;
+                string outcome = id == 60 ? "cache_hit" : "ok";
+                return Json("{\"id\":" + id + ",\"type\":\"scrape\",\"status\":\"done\",\"payload\":{\"number\":\"ABP-933\"},\"result\":{\"type\":\"scrape\",\"metadata_id\":" + metadataId + ",\"outcomes\":[{\"site\":\"dmm\",\"outcome\":\"" + outcome + "\"}]}}");
+            }
+            if (request.RequestUri.AbsolutePath.Contains("/api/metadata/900")) {
+                return Json("""{"metadata":{"id":900,"number":"ABP-933","title":"ABP-933","plot":"Only a plot"}}""");
+            }
+            return Json("""{"metadata":{"id":901,"number":"ABP-933","title":"Real Title","plot":"Plot","directors":["Director"],"maker":"Studio","series":"Series","runtime":120,"release":"2026-01-01","actors":["Actor"],"genres":["Genre"],"poster_urls":["https://img.example/poster.jpg"],"fanart_urls":["https://img.example/fanart.jpg"],"preview_urls":["https://img.example/preview.jpg"],"score":8,"score_max":10}}""");
+        });
+        var provider = new AmaneProvider(factory);
+        MetadataProviderContext context = Context([], timeoutSeconds: 10) with {
+            AllowIncompleteCacheBypass = true,
+            ForceRefresh = false,
+        };
+        MetadataSearchResult candidate = Assert.Single(await provider.SearchAsync("ABP-933", context, default));
+
+        ProviderMetadata? metadata = await provider.GetMetadataAsync(candidate, context, default);
+
+        Assert.NotNull(metadata);
+        Assert.Equal("Real Title", metadata.Title);
+        Assert.Equal(2, posts.Count);
+        Assert.Contains("\"metadata\"", posts[0]);
+        Assert.Contains("\"use_cache\":[]", posts[1]);
     }
 
     private static MetadataProviderContext Context(List<string> logs, int timeoutSeconds) => new(

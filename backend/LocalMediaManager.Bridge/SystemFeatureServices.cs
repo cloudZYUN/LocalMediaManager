@@ -157,9 +157,9 @@ public sealed class UpdateCheckService(
                   ('updates.lastResult',$result,'json',$at)
             ON CONFLICT(Key) DO UPDATE SET ValueJson=excluded.ValueJson,ValueType=excluded.ValueType,UpdatedAt=excluded.UpdatedAt
             """;
-        command.Parameters.AddWithValue("$checked", JsonSerializer.Serialize(result.CheckedAt));
-        command.Parameters.AddWithValue("$result", JsonSerializer.Serialize(result));
-        command.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O"));
+        command.Parameters.AddWithValueSafe("$checked", JsonSerializer.Serialize(result.CheckedAt));
+        command.Parameters.AddWithValueSafe("$result", JsonSerializer.Serialize(result));
+        command.Parameters.AddWithValueSafe("$at", DateTimeOffset.UtcNow.ToString("O"));
         await command.ExecuteNonQueryAsync(token);
         return result;
     }

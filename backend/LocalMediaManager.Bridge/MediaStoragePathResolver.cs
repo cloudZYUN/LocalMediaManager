@@ -57,7 +57,7 @@ public static class LibraryStorageLayoutStore
         await using SqliteCommand cmd = connection.CreateCommand();
         cmd.Transaction = transaction as SqliteTransaction;
         cmd.CommandText = "SELECT ValueJson FROM AppSettings WHERE Key=$key";
-        cmd.Parameters.AddWithValue("$key", OverridesAppSettingKey);
+        cmd.Parameters.AddWithValueSafe("$key", OverridesAppSettingKey);
         string? raw = (await cmd.ExecuteScalarAsync(token))?.ToString();
         if (string.IsNullOrWhiteSpace(raw)) return map;
         try
@@ -136,9 +136,9 @@ public static class LibraryStorageLayoutStore
             VALUES($key, $val, 'json', $at)
             ON CONFLICT(Key) DO UPDATE SET ValueJson=excluded.ValueJson, ValueType='json', UpdatedAt=excluded.UpdatedAt
             """;
-        cmd.Parameters.AddWithValue("$key", OverridesAppSettingKey);
-        cmd.Parameters.AddWithValue("$val", json);
-        cmd.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O"));
+        cmd.Parameters.AddWithValueSafe("$key", OverridesAppSettingKey);
+        cmd.Parameters.AddWithValueSafe("$val", json);
+        cmd.Parameters.AddWithValueSafe("$at", DateTimeOffset.UtcNow.ToString("O"));
         await cmd.ExecuteNonQueryAsync(token);
     }
 }
@@ -443,7 +443,7 @@ public sealed class MediaStoragePathResolver(string databasePath, string install
                  ORDER BY f.IsPrimary DESC, f.Id ASC
                  LIMIT 1
                 """;
-            cmd.Parameters.AddWithValue("$id", movieId);
+            cmd.Parameters.AddWithValueSafe("$id", movieId);
             await using SqliteDataReader r = await cmd.ExecuteReaderAsync(token);
             if (await r.ReadAsync(token))
             {
@@ -492,7 +492,7 @@ public sealed class MediaStoragePathResolver(string databasePath, string install
                     {
                         await using SqliteCommand lfCmd = connection.CreateCommand();
                         lfCmd.CommandText = "SELECT FolderPath FROM LibraryFolders WHERE LibraryId=$lib AND trim(COALESCE(FolderPath,''))<>''";
-                        lfCmd.Parameters.AddWithValue("$lib", libraryId.Value);
+                        lfCmd.Parameters.AddWithValueSafe("$lib", libraryId.Value);
                         await using SqliteDataReader lfR = await lfCmd.ExecuteReaderAsync(token);
                         while (await lfR.ReadAsync(token))
                         {
@@ -523,9 +523,9 @@ public sealed class MediaStoragePathResolver(string databasePath, string install
                              WHERE MovieId<>$id AND MediaType='Video' AND COALESCE(ExistsState,'')<>'Missing'
                                AND (lower(FilePath) LIKE $p1 ESCAPE '!' OR lower(FilePath) LIKE $p2 ESCAPE '!')
                             """;
-                        otherCmd.Parameters.AddWithValue("$id", movieId);
-                        otherCmd.Parameters.AddWithValue("$p1", EscapeLike(prefixBack) + "%");
-                        otherCmd.Parameters.AddWithValue("$p2", EscapeLike(prefixFwd) + "%");
+                        otherCmd.Parameters.AddWithValueSafe("$id", movieId);
+                        otherCmd.Parameters.AddWithValueSafe("$p1", EscapeLike(prefixBack) + "%");
+                        otherCmd.Parameters.AddWithValueSafe("$p2", EscapeLike(prefixFwd) + "%");
                         await using SqliteDataReader otherR = await otherCmd.ExecuteReaderAsync(token);
                         while (await otherR.ReadAsync(token))
                         {
@@ -563,7 +563,7 @@ public sealed class MediaStoragePathResolver(string databasePath, string install
     {
         await using SqliteCommand command = connection.CreateCommand();
         command.CommandText = "SELECT Id,COALESCE(Code,''),Title FROM Movies WHERE Id=$id";
-        command.Parameters.AddWithValue("$id", movieId);
+        command.Parameters.AddWithValueSafe("$id", movieId);
         await using SqliteDataReader reader = await command.ExecuteReaderAsync(token);
         if (!await reader.ReadAsync(token)) throw new KeyNotFoundException("Movie does not exist.");
         return new(reader.GetInt64(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2));
@@ -626,11 +626,13 @@ public sealed class MediaStoragePathResolver(string databasePath, string install
         "GeneratedCard" => settings.WallCropsDirectory,
         "GIF" => settings.GifDirectory,
         "NFO" => settings.NfoDirectory,
+        "Unknown" => settings.PostersDirectory,
         _ => settings.PostersDirectory,
     };
 
     public static string NormalizeResourceType(string type) => (type ?? "").Trim().ToLowerInvariant() switch
     {
+        "poster" or "cover" => "Poster",
         "thumb" or "thumbnail" or "smallpic" => "Thumbnail",
         "bigpic" or "fanart" or "background" => "Fanart",
         "extrapic" or "preview" => "Preview",
@@ -638,7 +640,7 @@ public sealed class MediaStoragePathResolver(string databasePath, string install
         "gif" => "GIF",
         "nfo" => "NFO",
         "screenshot" or "screen" => "Screenshot",
-        _ => "Poster",
+        _ => "Unknown",
     };
 
     /// <summary>

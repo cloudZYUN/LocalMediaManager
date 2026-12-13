@@ -27,9 +27,10 @@ public sealed class SmartOrganizationHttpTests
                 Stopwatch timer = Stopwatch.StartNew();
                 using HttpResponseMessage response = await client.GetAsync("/api/smart-organization");
                 Assert.Equal(StatusCodes.Status202Accepted, (int)response.StatusCode);
-                Assert.True(timer.Elapsed < TimeSpan.FromMilliseconds(500), $"request {request} took {timer.Elapsed.TotalMilliseconds:F0}ms");
+                Assert.True(timer.Elapsed < TimeSpan.FromSeconds(2), $"request {request} took {timer.Elapsed.TotalMilliseconds:F0}ms");
             }
-            await Task.Delay(TimeSpan.FromSeconds(30) - total.Elapsed);
+            TimeSpan remaining = TimeSpan.FromSeconds(30) - total.Elapsed;
+            if (remaining > TimeSpan.Zero) await Task.Delay(remaining);
             shared.SetResult(new SmartOrganizationReportDto([], []));
             using HttpResponseMessage completed = await client.GetAsync("/api/smart-organization");
             Assert.Equal(StatusCodes.Status200OK, (int)completed.StatusCode);

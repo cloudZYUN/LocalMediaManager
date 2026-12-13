@@ -4,7 +4,29 @@ import { useCallback, useEffect, useState } from 'react'
 import { SurfaceSection } from '@/components/ProductComponents'
 import { StatusBadge } from '@/components/workspace/StatusBadges'
 import { LMM_DATA_CHANGED_EVENT, bridge } from '@/services/bridge'
-import type { DiagnosticsOverview } from '@/types/settings'
+import { clientCapabilities } from '@/services/clientPlatform'
+import { desktopPlatform } from '@/services/desktopPlatform'
+import type { DiagnosticsOverview, FnosScraperLogs, LocalDockerScraperLogs } from '@/types/settings'
+
+function diagnosticStatus(item: DiagnosticsOverview['items'][number]) {
+  switch (item.diagnosticCode) {
+    case 'ContainerNotRunning': return { label: '容器未运行', tone: 'warning' as const }
+    case 'Initializing': return { label: '首次初始化中', tone: 'info' as const }
+    case 'ConnectionRefused': return { label: '连接被拒', tone: 'error' as const }
+    case 'Timeout': return { label: '探活超时', tone: 'warning' as const }
+    case 'AuthenticationFailed': return { label: '认证失败', tone: 'error' as const }
+    case 'UpstreamError': return { label: '服务返回异常', tone: 'error' as const }
+    case 'Available': return { label: '已连接', tone: 'success' as const }
+  }
+  if (item.reachable) return { label: '已连接', tone: 'success' as const }
+  const text = `${item.statusLabel} ${item.message} ${item.recommendation}`
+  if (/容器未运行|not running|ContainerNotRunning|未创建/i.test(text)) return { label: '容器未运行', tone: 'warning' as const }
+  if (/初始化|503|Initializing/i.test(text)) return { label: '首次初始化中', tone: 'info' as const }
+  if (/连接被拒|refused|ConnectionRefused/i.test(text)) return { label: '连接被拒', tone: 'error' as const }
+  if (/超时|timeout|Timeout/i.test(text)) return { label: '探活超时', tone: 'warning' as const }
+  if (/认证|token|401|403|AuthenticationFailed/i.test(text)) return { label: '认证失败', tone: 'error' as const }
+  return { label: item.statusLabel, tone: item.tone }
+}
 
 export function DiagnosticsCardWall({
   onConfigure,
@@ -14,6 +36,9 @@ export function DiagnosticsCardWall({
   const [overview, setOverview] = useState<DiagnosticsOverview>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [logsKey, setLogsKey] = useState('')
+  const [logsBusy, setLogsBusy] = useState(false)
+  const [logs, setLogs] = useState<FnosScraperLogs | LocalDockerScraperLogs>()
 
   const loadSnapshot = useCallback(() => {
     bridge.diagnosticsOverview(false)
@@ -29,6 +54,23 @@ export function DiagnosticsCardWall({
       .catch((reason: Error) => setError(reason.message))
       .finally(() => setBusy(false))
   }, [])
+
+  const loadServiceLogs = async (itemKey: string) => {
+    if (logsKey === itemKey) { setLogsKey(''); setLogs(undefined); return }
+    const service = itemKey.toLowerCase().includes('javinizer') ? 'javinizer' : itemKey.toLowerCase().includes('metatube') ? 'metatube' : 'amane'
+    setLogsKey(itemKey)
+    setLogs(undefined)
+    setLogsBusy(true)
+    try {
+      setLogs(clientCapabilities().canManageLocalDockerScrapers
+        ? await desktopPlatform.getLocalDockerScraperLogs(service, 50)
+        : await bridge.getFnosScraperLogs(service, 50))
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      setLogsBusy(false)
+    }
+  }
 
   useEffect(() => {
     loadSnapshot()
@@ -77,7 +119,11 @@ export function DiagnosticsCardWall({
             minWidth: 0,
           }}
         >
-          {(overview?.items ?? []).map((item) => (
+          {(overview?.items ?? []).map((item) => {
+            const status = diagnosticStatus(item)
+            const keyLower = item.key.toLowerCase()
+            const canShowLogs = keyLower === 'amane' || keyLower === 'metatube' || keyLower === 'javinizer'
+            return (
             <Paper
               key={item.key}
               variant="outlined"
@@ -97,7 +143,7 @@ export function DiagnosticsCardWall({
                     <Typography sx={{ fontWeight: 850 }} noWrap>{item.name}</Typography>
                     <Chip size="small" variant="outlined" label={item.category}/>
                   </Stack>
-                  <StatusBadge tone={item.tone} label={busy && item.enabled ? '检测中' : item.statusLabel}/>
+                  <StatusBadge tone={status.tone} label={busy && item.enabled ? '检测中' : status.label}/>
                 </Stack>
                 <Typography variant="caption" color="text.secondary">
                   影响范围：{item.impactScope}
@@ -105,23 +151,33 @@ export function DiagnosticsCardWall({
                 <Typography
                   variant="caption"
                   color={item.reachable || !item.enabled ? 'text.secondary' : 'warning.main'}
-                  sx={{ fontWeight: item.reachable || !item.enabled ? 400 : 700 }}
+                  sx={{ fontWeight: item.reachable || !item.enabled ? 400 : 700, whiteSpace: 'pre-wrap' }}
                 >
-                  {item.recommendation}
+                  {item.message || item.recommendation}
                 </Typography>
+                {item.message && item.recommendation && item.message !== item.recommendation && (
+                  <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: 'pre-wrap' }}>{item.recommendation}</Typography>
+                )}
               </Stack>
-              <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between', pt: 0.5 }}>
+              <Stack direction="row" spacing={0.5} useFlexGap sx={{ alignItems: 'center', justifyContent: 'space-between', pt: 0.5, flexWrap: 'wrap' }}>
                 <Typography variant="caption" color="text.secondary">
                   {item.elapsedMilliseconds > 0 ? `耗时 ${item.elapsedMilliseconds}ms` : (item.enabled ? '已启用' : '已关闭')}
                 </Typography>
-                {onConfigure && (item.key === 'Amane' || item.key === 'MetaTube' || item.key === 'JavBus' || item.key === 'FFmpeg') && (
-                  <Button size="small" variant="text" onClick={() => onConfigure(item.key)} sx={{ minWidth: 0, px: 0.75 }}>
-                    设置
-                  </Button>
-                )}
+                <Stack direction="row" spacing={0.25} sx={{ alignItems: 'center' }}>
+                  {canShowLogs && <Button size="small" variant="text" onClick={() => void loadServiceLogs(item.key)} sx={{ minWidth: 0, px: 0.6 }}>{logsKey === item.key ? '收起日志' : '查看最近日志'}</Button>}
+                  <Button size="small" variant="text" disabled={busy} onClick={runProbe} sx={{ minWidth: 0, px: 0.6 }}>重试</Button>
+                  {onConfigure && (keyLower === 'amane' || keyLower === 'metatube' || keyLower === 'javinizer' || keyLower === 'javbus' || keyLower === 'ffmpeg') && (
+                    <Button size="small" variant="text" onClick={() => onConfigure(item.key)} sx={{ minWidth: 0, px: 0.6 }}>
+                      设置
+                    </Button>
+                  )}
+                </Stack>
               </Stack>
+              {logsKey === item.key && <Box component="pre" sx={{ m: 0, mt: 0.5, p: 0.75, maxHeight: 180, overflow: 'auto', borderRadius: 1, bgcolor: 'action.hover', fontSize: '0.66rem', lineHeight: 1.35, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                {logsBusy ? '读取中…' : (logs?.lines.length ? logs.lines.join('\n') : logs?.message || '暂无日志。')}
+              </Box>}
             </Paper>
-          ))}
+          )})}
         </Box>
       </Stack>
     </SurfaceSection>

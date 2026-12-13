@@ -237,7 +237,7 @@ public sealed class VisualDuplicateService(
             await using (SqliteCommand mq = connection.CreateCommand())
             {
                 mq.CommandText = "SELECT Id, COALESCE(Title,'') FROM Movies WHERE Id IN (SELECT value FROM json_each($ids))";
-                mq.Parameters.AddWithValue("$ids", idsJson);
+                mq.Parameters.AddWithValueSafe("$ids", idsJson);
                 await using SqliteDataReader mr = await mq.ExecuteReaderAsync(token);
                 while (await mr.ReadAsync(token))
                     liveMovies[mr.GetInt64(0)] = mr.GetString(1);
@@ -253,7 +253,7 @@ public sealed class VisualDuplicateService(
                        AND COALESCE(ExistsState,'')<>'Missing'
                      ORDER BY IsPrimary DESC, Id ASC
                     """;
-                fq.Parameters.AddWithValue("$ids", idsJson);
+                fq.Parameters.AddWithValueSafe("$ids", idsJson);
                 await using SqliteDataReader fr = await fq.ExecuteReaderAsync(token);
                 while (await fr.ReadAsync(token))
                 {
@@ -611,8 +611,8 @@ public sealed class VisualDuplicateService(
                 if (hasUpdated) sets.Add("UpdatedAt=$at");
                 await using SqliteCommand cmd = connection.CreateCommand();
                 cmd.CommandText = $"UPDATE Tasks SET {string.Join(", ", sets)} WHERE TaskType IN ('VisualDuplicateScan','VisualDuplicateVerify') AND Status IN ('Running','Pending','Preparing')";
-                cmd.Parameters.AddWithValue("$msg", "服务重启时自动中止未完成的视觉查重任务。");
-                cmd.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O"));
+                cmd.Parameters.AddWithValueSafe("$msg", "服务重启时自动中止未完成的视觉查重任务。");
+                cmd.Parameters.AddWithValueSafe("$at", DateTimeOffset.UtcNow.ToString("O"));
                 await cmd.ExecuteNonQueryAsync(ct);
             }, token, maxAttempts: 4);
         }
@@ -2115,11 +2115,11 @@ public sealed class VisualDuplicateService(
                 if (hasPayload) { cols.Add("PayloadJson"); vals.Add("$payload"); }
                 await using SqliteCommand cmd = connection.CreateCommand();
                 cmd.CommandText = $"INSERT INTO Tasks({string.Join(",", cols)}) VALUES({string.Join(",", vals)}); SELECT last_insert_rowid();";
-                cmd.Parameters.AddWithValue("$type", taskType);
-                cmd.Parameters.AddWithValue("$at", now);
-                if (hasSummary) cmd.Parameters.AddWithValue("$summary", summary);
-                if (hasMovieId) cmd.Parameters.AddWithValue("$movieId", currentMovieId!.Value);
-                if (hasPayload) cmd.Parameters.AddWithValue("$payload", payloadJson!);
+                cmd.Parameters.AddWithValueSafe("$type", taskType);
+                cmd.Parameters.AddWithValueSafe("$at", now);
+                if (hasSummary) cmd.Parameters.AddWithValueSafe("$summary", summary);
+                if (hasMovieId) cmd.Parameters.AddWithValueSafe("$movieId", currentMovieId!.Value);
+                if (hasPayload) cmd.Parameters.AddWithValueSafe("$payload", payloadJson!);
                 return (long?)Convert.ToInt64(await cmd.ExecuteScalarAsync(ct));
             }, token, maxAttempts: 4);
         }
@@ -2144,7 +2144,7 @@ public sealed class VisualDuplicateService(
                   LEFT JOIN MediaFiles mf ON mf.MovieId=m.Id AND mf.IsPrimary=1 AND mf.MediaType='Video'
                  WHERE m.Id IN (SELECT value FROM json_each($ids))
                 """;
-            cmd.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(movieIds));
+            cmd.Parameters.AddWithValueSafe("$ids", JsonSerializer.Serialize(movieIds));
             await using SqliteDataReader r = await cmd.ExecuteReaderAsync(token);
             while (await r.ReadAsync(token))
             {
@@ -2173,9 +2173,9 @@ public sealed class VisualDuplicateService(
                 await using (SqliteCommand mfCmd = connection.CreateCommand())
                 {
                     mfCmd.CommandText = "UPDATE MediaFiles SET DurationSeconds=$dur, UpdatedAt=$at WHERE Id=$fid AND COALESCE(DurationSeconds,0)<=0";
-                    mfCmd.Parameters.AddWithValue("$dur", roundedSeconds);
-                    mfCmd.Parameters.AddWithValue("$at", at);
-                    mfCmd.Parameters.AddWithValue("$fid", mediaFileId);
+                    mfCmd.Parameters.AddWithValueSafe("$dur", roundedSeconds);
+                    mfCmd.Parameters.AddWithValueSafe("$at", at);
+                    mfCmd.Parameters.AddWithValueSafe("$fid", mediaFileId);
                     await mfCmd.ExecuteNonQueryAsync(ct);
                 }
                 HashSet<string> locks = await MovieManualEditLocks.ReadLockedFieldsAsync(connection, null, movieId, ct);
@@ -2183,9 +2183,9 @@ public sealed class VisualDuplicateService(
                 {
                     await using SqliteCommand mCmd = connection.CreateCommand();
                     mCmd.CommandText = "UPDATE Movies SET DurationSeconds=$dur, UpdatedAt=$at WHERE Id=$mid AND COALESCE(DurationSeconds,0)<=0";
-                    mCmd.Parameters.AddWithValue("$dur", roundedSeconds);
-                    mCmd.Parameters.AddWithValue("$at", at);
-                    mCmd.Parameters.AddWithValue("$mid", movieId);
+                    mCmd.Parameters.AddWithValueSafe("$dur", roundedSeconds);
+                    mCmd.Parameters.AddWithValueSafe("$at", at);
+                    mCmd.Parameters.AddWithValueSafe("$mid", movieId);
                     await mCmd.ExecuteNonQueryAsync(ct);
                 }
             }, CancellationToken.None, maxAttempts: 3);
@@ -2215,13 +2215,13 @@ public sealed class VisualDuplicateService(
                 if (hasUpdated) sets.Add("UpdatedAt=$at");
                 await using SqliteCommand cmd = connection.CreateCommand();
                 cmd.CommandText = $"UPDATE Tasks SET {string.Join(", ", sets)} WHERE Id=$id AND Status NOT IN ('Completed','Failed','Cancelled','NoResult','Blocked')";
-                cmd.Parameters.AddWithValue("$progress", progress);
-                cmd.Parameters.AddWithValue("$total", total);
-                cmd.Parameters.AddWithValue("$done", done);
-                cmd.Parameters.AddWithValue("$id", taskId.Value);
-                if (hasStage) cmd.Parameters.AddWithValue("$stage", stage);
-                if (hasSummary && summary is not null) cmd.Parameters.AddWithValue("$summary", summary);
-                if (hasUpdated) cmd.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O"));
+                cmd.Parameters.AddWithValueSafe("$progress", progress);
+                cmd.Parameters.AddWithValueSafe("$total", total);
+                cmd.Parameters.AddWithValueSafe("$done", done);
+                cmd.Parameters.AddWithValueSafe("$id", taskId.Value);
+                if (hasStage) cmd.Parameters.AddWithValueSafe("$stage", stage);
+                if (hasSummary && summary is not null) cmd.Parameters.AddWithValueSafe("$summary", summary);
+                if (hasUpdated) cmd.Parameters.AddWithValueSafe("$at", DateTimeOffset.UtcNow.ToString("O"));
                 await cmd.ExecuteNonQueryAsync(ct);
             }, CancellationToken.None, maxAttempts: 4);
         }
@@ -2254,14 +2254,14 @@ public sealed class VisualDuplicateService(
                     ? " AND Status NOT IN ('Completed','Failed','Cancelled','NoResult','Blocked')"
                     : " AND Status<>'Cancelled'";
                 cmd.CommandText = $"UPDATE Tasks SET {string.Join(", ", sets)} WHERE Id=$id{statusGuard}";
-                cmd.Parameters.AddWithValue("$status", status);
-                cmd.Parameters.AddWithValue("$progress", progress);
-                cmd.Parameters.AddWithValue("$error", (object?)error ?? DBNull.Value);
-                cmd.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O"));
-                cmd.Parameters.AddWithValue("$id", taskId.Value);
-                if (total > 0) { cmd.Parameters.AddWithValue("$total", total); cmd.Parameters.AddWithValue("$done", done); }
-                if (hasStage) cmd.Parameters.AddWithValue("$stage", stage);
-                if (hasSummary) cmd.Parameters.AddWithValue("$summary", (object?)summary ?? DBNull.Value);
+                cmd.Parameters.AddWithValueSafe("$status", status);
+                cmd.Parameters.AddWithValueSafe("$progress", progress);
+                cmd.Parameters.AddWithValueSafe("$error", (object?)error ?? DBNull.Value);
+                cmd.Parameters.AddWithValueSafe("$at", DateTimeOffset.UtcNow.ToString("O"));
+                cmd.Parameters.AddWithValueSafe("$id", taskId.Value);
+                if (total > 0) { cmd.Parameters.AddWithValueSafe("$total", total); cmd.Parameters.AddWithValueSafe("$done", done); }
+                if (hasStage) cmd.Parameters.AddWithValueSafe("$stage", stage);
+                if (hasSummary) cmd.Parameters.AddWithValueSafe("$summary", (object?)summary ?? DBNull.Value);
                 return await cmd.ExecuteNonQueryAsync(ct) > 0;
             }, CancellationToken.None, maxAttempts: 4);
         }
@@ -2283,10 +2283,10 @@ public sealed class VisualDuplicateService(
                 if (!await TableExistsAsync(connection, "TaskLogs", ct)) return;
                 await using SqliteCommand cmd = connection.CreateCommand();
                 cmd.CommandText = "INSERT INTO TaskLogs(TaskId,Level,Message,CreatedAt) VALUES($task,$level,$message,$at)";
-                cmd.Parameters.AddWithValue("$task", taskId.Value);
-                cmd.Parameters.AddWithValue("$level", level);
-                cmd.Parameters.AddWithValue("$message", message);
-                cmd.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O"));
+                cmd.Parameters.AddWithValueSafe("$task", taskId.Value);
+                cmd.Parameters.AddWithValueSafe("$level", level);
+                cmd.Parameters.AddWithValueSafe("$message", message);
+                cmd.Parameters.AddWithValueSafe("$at", DateTimeOffset.UtcNow.ToString("O"));
                 await cmd.ExecuteNonQueryAsync(ct);
             }, CancellationToken.None, maxAttempts: 4);
         }
@@ -2296,7 +2296,7 @@ public sealed class VisualDuplicateService(
         }
     }
 
-    private async Task<Dictionary<long, List<DbMovieRow>>> QueryMultiFilesForVerificationAsync(long[] movieIds, CancellationToken token)
+    internal async Task<Dictionary<long, List<DbMovieRow>>> QueryMultiFilesForVerificationAsync(long[] movieIds, CancellationToken token)
     {
         var map = new Dictionary<long, List<DbMovieRow>>(movieIds.Length);
         if (!File.Exists(databasePath) || movieIds.Length == 0) return map;
@@ -2305,8 +2305,12 @@ public sealed class VisualDuplicateService(
         bool hasEdition = await ColumnExistsAsync(connection, "MediaFiles", "Edition", token);
         bool hasResWidth = await ColumnExistsAsync(connection, "MediaFiles", "ResolutionWidth", token);
         bool hasResHeight = await ColumnExistsAsync(connection, "MediaFiles", "ResolutionHeight", token);
+        bool hasStorageType = await ColumnExistsAsync(connection, "Libraries", "StorageType", token);
         string resCols = (hasResWidth && hasResHeight) ? "COALESCE(f.ResolutionWidth,0), COALESCE(f.ResolutionHeight,0)" : "0, 0";
         string editionCol = hasEdition ? "f.Edition" : "NULL";
+        string cloudGuard = hasStorageType
+            ? "AND COALESCE(l.StorageType,'local') NOT IN ('remote_cloud','cloud_mount') AND COALESCE(f.SourceType,'')<>'RemoteCloud'"
+            : "AND COALESCE(f.SourceType,'')<>'RemoteCloud'";
 
         await using SqliteCommand cmd = connection.CreateCommand();
         cmd.CommandText = $"""
@@ -2321,9 +2325,10 @@ public sealed class VisualDuplicateService(
               LEFT JOIN UserMovieState s ON s.MovieId=m.Id
              WHERE m.Id IN (SELECT value FROM json_each($ids))
                AND COALESCE(f.FilePath,'')<>''
+               {cloudGuard}
              ORDER BY m.Id, f.IsPrimary DESC, f.Id ASC
             """;
-        cmd.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(movieIds));
+        cmd.Parameters.AddWithValueSafe("$ids", JsonSerializer.Serialize(movieIds));
         await using SqliteDataReader r = await cmd.ExecuteReaderAsync(token);
         while (await r.ReadAsync(token))
         {
@@ -2758,6 +2763,7 @@ public sealed class VisualDuplicateService(
         bool hasResHeight = await ColumnExistsAsync(connection, "MediaFiles", "ResolutionHeight", token);
         bool hasLibraryType = await ColumnExistsAsync(connection, "Libraries", "LibraryType", token);
         bool hasIsFolder = await ColumnExistsAsync(connection, "Libraries", "IsFolder", token);
+        bool hasStorageType = await ColumnExistsAsync(connection, "Libraries", "StorageType", token);
 
         string resCols = (hasResWidth && hasResHeight) ? "COALESCE(f.ResolutionWidth,0), COALESCE(f.ResolutionHeight,0)" : "0, 0";
         string editionCol = hasEdition ? "f.Edition" : "NULL";
@@ -2772,7 +2778,10 @@ public sealed class VisualDuplicateService(
             "f.MediaType='Video'",
             "COALESCE(f.ExistsState,'')<>'Missing'",
             "COALESCE(f.FilePath,'')<>''",
+            "COALESCE(f.SourceType,'')<>'RemoteCloud'",
         };
+        if (hasStorageType)
+            whereParts.Add("COALESCE(l.StorageType,'local') NOT IN ('remote_cloud','cloud_mount')");
         if (scope == "uncoded")
             whereParts.Add(libTypeFilter);
         if (libraryId is > 0)
@@ -2808,7 +2817,7 @@ public sealed class VisualDuplicateService(
              ORDER BY m.Id
             """;
         if (libraryId is > 0)
-            command.Parameters.AddWithValue("$libraryId", libraryId.Value);
+            command.Parameters.AddWithValueSafe("$libraryId", libraryId.Value);
 
         await using SqliteDataReader reader = await command.ExecuteReaderAsync(token);
         while (await reader.ReadAsync(token))
@@ -2840,7 +2849,7 @@ public sealed class VisualDuplicateService(
     {
         await using SqliteCommand cmd = connection.CreateCommand();
         cmd.CommandText = "SELECT 1 FROM sqlite_master WHERE type='table' AND name=$name LIMIT 1";
-        cmd.Parameters.AddWithValue("$name", table);
+        cmd.Parameters.AddWithValueSafe("$name", table);
         return await cmd.ExecuteScalarAsync(token) is not null;
     }
 
@@ -2892,30 +2901,38 @@ public sealed class VisualDuplicateService(
 
         await using (SqliteConnection connection = await SqlitePriority.OpenAsync(databasePath, SqliteOpenMode.ReadOnly, token))
         {
+            bool hasStorageType = await ColumnExistsAsync(connection, "Libraries", "StorageType", token);
+            string cloudGuard = hasStorageType
+                ? "AND COALESCE(l.StorageType,'local') NOT IN ('remote_cloud','cloud_mount') AND COALESCE(f.SourceType,'')<>'RemoteCloud'"
+                : "AND COALESCE(f.SourceType,'')<>'RemoteCloud'";
             await using SqliteCommand cmd = connection.CreateCommand();
             if (mediaFileId > 0)
             {
-                cmd.CommandText = """
+                cmd.CommandText = $"""
                     SELECT f.Id, COALESCE(f.FilePath,''), COALESCE(NULLIF(f.DurationSeconds,0), m.DurationSeconds, 0)
                       FROM MediaFiles f
                       JOIN Movies m ON m.Id = f.MovieId
+                      LEFT JOIN Libraries l ON l.Id = f.LibraryId
                      WHERE f.Id = $fid AND f.MovieId = $mid AND COALESCE(f.ExistsState,'') <> 'Missing'
+                       {cloudGuard}
                      LIMIT 1
                     """;
-                cmd.Parameters.AddWithValue("$fid", mediaFileId);
-                cmd.Parameters.AddWithValue("$mid", movieId);
+                cmd.Parameters.AddWithValueSafe("$fid", mediaFileId);
+                cmd.Parameters.AddWithValueSafe("$mid", movieId);
             }
             else
             {
-                cmd.CommandText = """
+                cmd.CommandText = $"""
                     SELECT f.Id, COALESCE(f.FilePath,''), COALESCE(NULLIF(f.DurationSeconds,0), m.DurationSeconds, 0)
                       FROM MediaFiles f
                       JOIN Movies m ON m.Id = f.MovieId
+                      LEFT JOIN Libraries l ON l.Id = f.LibraryId
                      WHERE f.MovieId = $mid AND f.MediaType = 'Video' AND COALESCE(f.ExistsState,'') <> 'Missing'
+                       {cloudGuard}
                      ORDER BY f.IsPrimary DESC, f.Id ASC
                      LIMIT 1
                     """;
-                cmd.Parameters.AddWithValue("$mid", movieId);
+                cmd.Parameters.AddWithValueSafe("$mid", movieId);
             }
             await using SqliteDataReader r = await cmd.ExecuteReaderAsync(token);
             if (await r.ReadAsync(token))

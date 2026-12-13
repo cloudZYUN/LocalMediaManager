@@ -46,6 +46,7 @@ public sealed class JavinizerProvider : IMetadataProvider
             return [];
 
         string externalId = string.IsNullOrWhiteSpace(parsed.ExternalId) ? parsed.Code : parsed.ExternalId;
+        PruneExpiredCache();
         scrapeCache[CacheKey(config.BaseUrl, externalId)] = new(parsed, DateTimeOffset.UtcNow.AddMinutes(3));
         scrapeCache[CacheKey(config.BaseUrl, query)] = new(parsed, DateTimeOffset.UtcNow.AddMinutes(3));
 
@@ -82,9 +83,20 @@ public sealed class JavinizerProvider : IMetadataProvider
             return cached.Metadata;
 
         ProviderMetadata? fresh = await ScrapeMovieAsync(normalized, settings, force: settings.ForceRefresh, cancellationToken).ConfigureAwait(false);
-        if (fresh is not null)
+        if (fresh is not null) {
+            PruneExpiredCache();
             scrapeCache[key] = new(fresh, DateTimeOffset.UtcNow.AddMinutes(3));
+        }
         return fresh;
+    }
+
+    private void PruneExpiredCache()
+    {
+        if (scrapeCache.Count <= 256) return;
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        foreach (KeyValuePair<string, CachedScrape> pair in scrapeCache) {
+            if (pair.Value.ExpiresAt <= now) scrapeCache.TryRemove(pair.Key, out _);
+        }
     }
 
     public Task<IReadOnlyList<MetadataImage>> GetImagesAsync(ProviderMetadata metadata, CancellationToken cancellationToken) =>
@@ -96,19 +108,28 @@ public sealed class JavinizerProvider : IMetadataProvider
     {
         JavinizerSettingsDto config = settings.Javinizer;
         if (!Uri.TryCreate(config.BaseUrl, UriKind.Absolute, out Uri? baseUri) || baseUri.Scheme is not ("http" or "https"))
-            return new(false, "Javinizer", "Javinizer 服务地址无效，请输入有效的 HTTP 或 HTTPS URL。", 0);
+            return new(false, "Javinizer", "Javinizer 服务地址无效，请输入有效的 HTTP 或 HTTPS URL。", 0, "InvalidUrl");
 
         Stopwatch sw = Stopwatch.StartNew();
         try
         {
-            using HttpClient client = CreateConfiguredClient(Math.Min(config.TimeoutSeconds, 15), baseUri, config.ApiToken, settings.Network);
+            using HttpClient client = CreateConfiguredClient(Math.Clamp(config.TimeoutSeconds, 5, 180), baseUri, config.ApiToken, settings.Network);
             using HttpResponseMessage healthResponse = await client.GetAsync("health", cancellationToken).ConfigureAwait(false);
             if (!healthResponse.IsSuccessStatusCode)
             {
                 sw.Stop();
-                return new(false, "Javinizer",
-                    $"Javinizer /health 返回 HTTP {(int)healthResponse.StatusCode}。",
-                    sw.ElapsedMilliseconds);
+                int status = (int)healthResponse.StatusCode;
+                string code = status == 503 ? "Initializing"
+                    : status is 401 or 403 ? "AuthenticationFailed"
+                    : status >= 500 ? "UpstreamError"
+                    : "HealthCheckFailed";
+                string detail = code switch {
+                    "Initializing" => "Javinizer 容器/服务首次初始化中（HTTP 503），请等待 60–90 秒后重试。",
+                    "AuthenticationFailed" => "Javinizer /health 认证失败，请核对 API Token。",
+                    "UpstreamError" => $"Javinizer /health 上游异常（HTTP {status}），请查看容器日志。",
+                    _ => $"Javinizer /health 返回 HTTP {status}。",
+                };
+                return new(false, "Javinizer", detail, sw.ElapsedMilliseconds, code);
             }
 
             using HttpResponseMessage apiResponse = await client.GetAsync("api/v1/movies?limit=1", cancellationToken).ConfigureAwait(false);
@@ -116,9 +137,9 @@ public sealed class JavinizerProvider : IMetadataProvider
             if (apiResponse.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
             {
                 string authHint = string.IsNullOrWhiteSpace(config.ApiToken)
-                    ? $"Javinizer 需要 API Token 认证（HTTP {(int)apiResponse.StatusCode}），请在上方点击「补齐并重新部署」或「同步地址与 Token」自动填入，或手动填写。"
+                    ? $"Javinizer 需要 API Token 认证（HTTP {(int)apiResponse.StatusCode}），请先自动同步或手动填写 API Token。"
                     : $"Javinizer 接口认证失败（HTTP {(int)apiResponse.StatusCode}），请核对 API Token。";
-                return new(false, "Javinizer", authHint, sw.ElapsedMilliseconds);
+                return new(false, "Javinizer", authHint, sw.ElapsedMilliseconds, "AuthenticationFailed");
             }
             if (apiResponse.StatusCode == HttpStatusCode.ServiceUnavailable)
             {
@@ -126,21 +147,53 @@ public sealed class JavinizerProvider : IMetadataProvider
                 if (errBody.Contains("not initialized", StringComparison.OrdinalIgnoreCase))
                 {
                     return new(false, "Javinizer",
-                        "Javinizer 尚未完成首次初始化（HTTP 503），请在上方点击「补齐并重新部署」自动完成初始化与 Token 配置。",
-                        sw.ElapsedMilliseconds);
+                        "Javinizer 尚未完成首次初始化（HTTP 503），请完成首次初始化并配置 API Token。",
+                        sw.ElapsedMilliseconds, "Initializing");
                 }
             }
             if (!apiResponse.IsSuccessStatusCode)
             {
+                int status = (int)apiResponse.StatusCode;
+                string code = status == 503 ? "Initializing"
+                    : status is 401 or 403 ? "AuthenticationFailed"
+                    : status >= 500 ? "UpstreamError"
+                    : "ApiCheckFailed";
                 return new(false, "Javinizer",
-                    $"Javinizer API 检查返回 HTTP {(int)apiResponse.StatusCode}。",
-                    sw.ElapsedMilliseconds);
+                    $"Javinizer API 检查返回 HTTP {status}（{code}）。",
+                    sw.ElapsedMilliseconds, code);
             }
 
-            string versionNote = healthResponse.Headers.TryGetValues("X-Javinizer-Version", out IEnumerable<string>? ver)
-                ? $"（{ver.FirstOrDefault()}）"
-                : "";
-            return new(true, "Javinizer", $"Javinizer 连接与接口检查通过{versionNote}。", sw.ElapsedMilliseconds);
+            string healthBody = await healthResponse.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            string? detectedVersion = healthResponse.Headers.TryGetValues("X-Javinizer-Version", out IEnumerable<string>? ver)
+                ? ver.FirstOrDefault()?.Trim()
+                : null;
+            string scraperHint = "";
+            if (!string.IsNullOrWhiteSpace(healthBody)) {
+                try {
+                    using JsonDocument healthDoc = JsonDocument.Parse(healthBody);
+                    if (healthDoc.RootElement.ValueKind == JsonValueKind.Object) {
+                        if (string.IsNullOrWhiteSpace(detectedVersion)) {
+                            detectedVersion = FirstNonBlank(
+                                Str(healthDoc.RootElement, "version"),
+                                Str(healthDoc.RootElement, "appVersion"),
+                                Str(healthDoc.RootElement, "buildVersion"));
+                        }
+                        if (TryGetPropertyInsensitive(healthDoc.RootElement, "scrapers", out JsonElement scrapersEl)
+                            && scrapersEl.ValueKind == JsonValueKind.Array) {
+                            string[] enabledScrapers = scrapersEl.EnumerateArray()
+                                .Where(item => item.ValueKind == JsonValueKind.String)
+                                .Select(item => item.GetString()?.Trim() ?? "")
+                                .Where(item => !string.IsNullOrWhiteSpace(item))
+                                .ToArray();
+                            if (enabledScrapers.Length == 1 && enabledScrapers[0].Equals("r18dev", StringComparison.OrdinalIgnoreCase)) {
+                                scraperHint = "（当前仅启用默认源 r18dev，如需覆盖更多番号可在 Javinizer 面板开启其他数据源）";
+                            }
+                        }
+                    }
+                } catch (JsonException) { /* ignore non-JSON /health payloads */ }
+            }
+            string versionNote = !string.IsNullOrWhiteSpace(detectedVersion) ? $"（{detectedVersion}）" : "";
+            return new(true, "Javinizer", $"Javinizer 连接与接口检查通过{versionNote}。{scraperHint}", sw.ElapsedMilliseconds, "Available");
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -149,12 +202,21 @@ public sealed class JavinizerProvider : IMetadataProvider
         catch (OperationCanceledException)
         {
             sw.Stop();
-            return new(false, "Javinizer", "连接 Javinizer 超时，请检查容器状态、端口或网络代理。", sw.ElapsedMilliseconds);
+            return new(false, "Javinizer", "连接 Javinizer 超时，请检查容器状态、端口或网络代理。", sw.ElapsedMilliseconds, "Timeout");
         }
         catch (Exception error)
         {
             sw.Stop();
-            return new(false, "Javinizer", $"连接 Javinizer 失败：{error.Message}", sw.ElapsedMilliseconds);
+            bool refused = error is HttpRequestException http
+                && (http.InnerException is System.Net.Sockets.SocketException socket
+                    && socket.SocketErrorCode == System.Net.Sockets.SocketError.ConnectionRefused
+                    || error.Message.Contains("actively refused", StringComparison.OrdinalIgnoreCase)
+                    || error.Message.Contains("connection refused", StringComparison.OrdinalIgnoreCase));
+            string code = refused ? "ConnectionRefused" : "ConnectionFailed";
+            string message = refused
+                ? "Javinizer 连接被拒绝：容器未运行或端口未监听。请先启动 Javinizer 容器。"
+                : $"连接 Javinizer 失败：{error.Message}";
+            return new(false, "Javinizer", message, sw.ElapsedMilliseconds, code);
         }
     }
 
@@ -168,7 +230,7 @@ public sealed class JavinizerProvider : IMetadataProvider
         if (!Uri.TryCreate(config.BaseUrl, UriKind.Absolute, out Uri? baseUri) || baseUri.Scheme is not ("http" or "https"))
             throw new ArgumentException("Javinizer 服务地址必须是有效的 HTTP 或 HTTPS URL。");
 
-        int effectiveTimeout = Math.Clamp(config.TimeoutSeconds, 8, settings.DeepRetry ? 30 : 25);
+        int effectiveTimeout = Math.Clamp(config.TimeoutSeconds, 8, 180);
         using HttpClient client = CreateConfiguredClient(effectiveTimeout, baseUri, config.ApiToken, settings.Network);
         using HttpResponseMessage response = await client.PostAsJsonAsync(
             "api/v1/scrape",
@@ -186,7 +248,7 @@ public sealed class JavinizerProvider : IMetadataProvider
         if (response.StatusCode == HttpStatusCode.TooManyRequests)
             throw new HttpRequestException("Javinizer 请求触发限速：HTTP 429");
         if (!response.IsSuccessStatusCode)
-            throw new HttpRequestException($"Javinizer 请求失败：HTTP {(int)response.StatusCode}");
+            throw new HttpRequestException(FormatScrapeFailureMessage((int)response.StatusCode, body));
 
         if (string.IsNullOrWhiteSpace(body))
             return null;
@@ -286,6 +348,40 @@ public sealed class JavinizerProvider : IMetadataProvider
 
     private static string CacheKey(string baseUrl, string code) =>
         $"{baseUrl.Trim().TrimEnd('/')}|{code.Trim().ToUpperInvariant()}";
+
+    internal static string FormatScrapeFailureMessage(int statusCode, string? rawBody)
+    {
+        string detail = ExtractErrorDetail(rawBody);
+        if (string.IsNullOrWhiteSpace(detail))
+            return $"Javinizer 请求失败：HTTP {statusCode}";
+
+        string hint = detail.Contains("circuit breaker", StringComparison.OrdinalIgnoreCase)
+            ? "（Javinizer 内部数据源连续失败已熔断，请确认 Javinizer 代理已生效并在必要时重启 Javinizer 容器）"
+            : "";
+        return $"Javinizer 请求失败：HTTP {statusCode}（{detail}）{hint}";
+    }
+
+    private static string ExtractErrorDetail(string? rawBody)
+    {
+        if (string.IsNullOrWhiteSpace(rawBody)) return "";
+        string trimmed = rawBody.Trim();
+        try {
+            using JsonDocument doc = JsonDocument.Parse(trimmed);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object) {
+                string? msg = FirstNonBlank(Str(doc.RootElement, "error"), Str(doc.RootElement, "message"), Str(doc.RootElement, "detail"));
+                if (!string.IsNullOrWhiteSpace(msg))
+                    return SanitizeDetail(msg);
+            }
+        } catch { /* fall back to plain snippet */ }
+        return SanitizeDetail(trimmed);
+    }
+
+    private static string SanitizeDetail(string text)
+    {
+        string singleLine = string.Join(' ', text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        singleLine = ProviderSecretRedactor.Redact(singleLine);
+        return singleLine.Length > 240 ? singleLine[..240] + "…" : singleLine;
+    }
 
     private static List<string> ExtractGenres(JsonElement movie)
     {

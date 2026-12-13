@@ -92,6 +92,43 @@ public static class MetadataHealthRules
     public static string LabelFor(string key) =>
         FieldByKey.TryGetValue(key, out MetadataHealthFieldDefinition? def) ? def.Label : key;
 
+    /// <summary>Maps internal provider/field names to end-user Chinese labels.
+    /// Keep external service names (Amane/MetaTube/Javinizer/JavBus) untouched.</summary>
+    public static string UserLabelFor(string? field) => (field ?? "").Trim() switch
+    {
+        "Title" => "标题",
+        "OriginalTitle" => "原始标题",
+        "Description" or "Overview" => "简介",
+        "ReleaseDate" => "发行日期",
+        "Duration" or "Runtime" => "时长",
+        "Director" => "导演",
+        "Studio" => "片商",
+        "Publisher" => "发行商",
+        "Series" => "系列",
+        "Rating" => "评分",
+        "Actors" => "演员",
+        "Genres" or "Tags" => "标签",
+        "Poster" or "Cover" => "封面",
+        "Fanart" => "背景图",
+        "Preview" => "预览图",
+        "Thumbnail" => "缩略图",
+        "Screenshot" => "截图",
+        "NFO" => "NFO",
+        "Number" => "番号",
+        _ => string.IsNullOrWhiteSpace(field) ? "" : field.Trim(),
+    };
+
+    public static string UserStatusFor(string? status) => (status ?? "").Trim().ToLowerInvariant() switch
+    {
+        "complete" or "completed" => "已完成",
+        "partial" => "部分完成",
+        "failed" => "失败",
+        "blocked" => "已阻止",
+        "cancelled" => "已取消",
+        "paused" => "已暂停",
+        _ => status ?? "",
+    };
+
     public static string SqlConditionForField(string movieAlias, string key, bool hasDirectors, bool hasNfoDocuments, bool allowNetworkAccess) => key switch
     {
         "code" => MetadataHealthDefinition.Number(movieAlias),
@@ -119,7 +156,7 @@ public static class MetadataHealthRules
             return DefaultEnabledFields;
         await using SqliteCommand command = connection.CreateCommand();
         command.CommandText = "SELECT ValueJson FROM AppSettings WHERE Key=$key";
-        command.Parameters.AddWithValue("$key", EnabledFieldsSettingKey);
+        command.Parameters.AddWithValueSafe("$key", EnabledFieldsSettingKey);
         string? raw = Convert.ToString(await command.ExecuteScalarAsync(token));
         if (string.IsNullOrWhiteSpace(raw)) return DefaultEnabledFields;
         try {
@@ -138,7 +175,7 @@ public static class MetadataHealthRules
         await using SqliteCommand command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = "SELECT ValueJson FROM AppSettings WHERE Key=$key";
-        command.Parameters.AddWithValue("$key", IgnoredMovieIdsSettingKey);
+        command.Parameters.AddWithValueSafe("$key", IgnoredMovieIdsSettingKey);
         string? raw = Convert.ToString(await command.ExecuteScalarAsync(token));
         if (string.IsNullOrWhiteSpace(raw)) return result;
         try {
@@ -169,9 +206,9 @@ public static class MetadataHealthRules
                 ValueType=excluded.ValueType,
                 UpdatedAt=excluded.UpdatedAt
             """;
-        command.Parameters.AddWithValue("$key", EnabledFieldsSettingKey);
-        command.Parameters.AddWithValue("$json", JsonSerializer.Serialize(normalized));
-        command.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O"));
+        command.Parameters.AddWithValueSafe("$key", EnabledFieldsSettingKey);
+        command.Parameters.AddWithValueSafe("$json", JsonSerializer.Serialize(normalized));
+        command.Parameters.AddWithValueSafe("$at", DateTimeOffset.UtcNow.ToString("O"));
         await command.ExecuteNonQueryAsync(token);
     }
 
@@ -200,7 +237,7 @@ public static class MetadataHealthRules
             await using (SqliteCommand checkCmd = connection.CreateCommand()) {
                 checkCmd.Transaction = transaction;
                 checkCmd.CommandText = "SELECT Id FROM Movies WHERE Id IN (SELECT value FROM json_each($ids))";
-                checkCmd.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(targetIds));
+                checkCmd.Parameters.AddWithValueSafe("$ids", JsonSerializer.Serialize(targetIds));
                 await using SqliteDataReader reader = await checkCmd.ExecuteReaderAsync(token);
                 while (await reader.ReadAsync(token)) validIds.Add(reader.GetInt64(0));
             }
@@ -225,9 +262,9 @@ public static class MetadataHealthRules
                     ValueType=excluded.ValueType,
                     UpdatedAt=excluded.UpdatedAt
                 """;
-            writeCmd.Parameters.AddWithValue("$key", IgnoredMovieIdsSettingKey);
-            writeCmd.Parameters.AddWithValue("$json", JsonSerializer.Serialize(sorted));
-            writeCmd.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O"));
+            writeCmd.Parameters.AddWithValueSafe("$key", IgnoredMovieIdsSettingKey);
+            writeCmd.Parameters.AddWithValueSafe("$json", JsonSerializer.Serialize(sorted));
+            writeCmd.Parameters.AddWithValueSafe("$at", DateTimeOffset.UtcNow.ToString("O"));
             await writeCmd.ExecuteNonQueryAsync(token);
             await transaction.CommitAsync(token);
         } else {

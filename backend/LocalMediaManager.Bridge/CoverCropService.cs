@@ -44,7 +44,7 @@ public sealed class CoverCropService(string databasePath, IFaceDetectionService 
             using (PerformanceDiagnosticsRuntime.BeginSpan("Image", "CoverCrop", "COVERCROP_DB_LOOKUP", null, new Dictionary<string, object?> { ["movieId"] = movieId }))
                 state = await ReadAsync(connection, movieId, token);
             string globalMode = await GlobalModeAsync(connection, token);
-            string effectiveMode = state.mode is "Left" or "Center" or "Right" ? state.mode : globalMode;
+            string effectiveMode = ResolveEffectiveMode(state.mode, globalMode);
             if (effectiveMode is "Left" or "Center" or "Right") return Manual(effectiveMode, isPerMovieOverride: state.mode is "Left" or "Center" or "Right");
             using (PerformanceDiagnosticsRuntime.BeginSpan("Image", "CoverCrop", "COVERCROP_SOURCE_RESOLVE", null, new Dictionary<string, object?> { ["movieId"] = movieId }))
                 coverInfo = await CoverPathAsync(connection, movieId, token);
@@ -124,7 +124,7 @@ public sealed class CoverCropService(string databasePath, IFaceDetectionService 
             string idsJson = JsonSerializer.Serialize(ids);
             await using (SqliteCommand cmd = connection.CreateCommand()) {
                 cmd.CommandText = "SELECT MovieId,CoverCropMode,CoverFocusX,CoverFocusY,CoverVersion FROM MovieCoverCropSettings WHERE MovieId IN (SELECT value FROM json_each($ids))";
-                cmd.Parameters.AddWithValue("$ids", idsJson);
+                cmd.Parameters.AddWithValueSafe("$ids", idsJson);
                 await using SqliteDataReader reader = await cmd.ExecuteReaderAsync(token);
                 while (await reader.ReadAsync(token)) {
                     savedByMovie[reader.GetInt64(0)] = (reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetDouble(2),
@@ -148,7 +148,7 @@ public sealed class CoverCropService(string databasePath, IFaceDetectionService 
                                    ELSE 9 END,
                               IsPrimary DESC, Id DESC
                     """;
-                cmd.Parameters.AddWithValue("$ids", idsJson);
+                cmd.Parameters.AddWithValueSafe("$ids", idsJson);
                 await using SqliteDataReader reader = await cmd.ExecuteReaderAsync(token);
                 while (await reader.ReadAsync(token)) {
                     long movieId = reader.GetInt64(0);
@@ -161,7 +161,7 @@ public sealed class CoverCropService(string databasePath, IFaceDetectionService 
         foreach (long movieId in ids) {
             (string? Mode, double? X, double? Y, string? Version) state = savedByMovie.TryGetValue(movieId, out var existing) ? existing : (null, null, null, null);
             bool perMovieManual = state.Mode is "Left" or "Center" or "Right";
-            string effectiveMode = perMovieManual ? state.Mode! : globalMode;
+            string effectiveMode = ResolveEffectiveMode(state.Mode, globalMode);
             if (effectiveMode is "Left" or "Center" or "Right") {
                 result[movieId] = Manual(effectiveMode, perMovieManual);
                 continue;
@@ -266,15 +266,22 @@ public sealed class CoverCropService(string databasePath, IFaceDetectionService 
     }
     private static async Task<(string? Mode, double? X, double? Y, string? Version)> ReadAsync(SqliteConnection c, long id, CancellationToken token)
     {
-        await using SqliteCommand command = c.CreateCommand(); command.CommandText = "SELECT CoverCropMode,CoverFocusX,CoverFocusY,CoverVersion FROM MovieCoverCropSettings WHERE MovieId=$id"; command.Parameters.AddWithValue("$id", id);
+        await using SqliteCommand command = c.CreateCommand(); command.CommandText = "SELECT CoverCropMode,CoverFocusX,CoverFocusY,CoverVersion FROM MovieCoverCropSettings WHERE MovieId=$id"; command.Parameters.AddWithValueSafe("$id", id);
         await using SqliteDataReader reader = await command.ExecuteReaderAsync(token);
         return await reader.ReadAsync(token) ? (reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetDouble(1), reader.IsDBNull(2) ? null : reader.GetDouble(2), reader.IsDBNull(3) ? null : reader.GetString(3)) : (null, null, null, null);
     }
-    private static async Task<string> GlobalModeAsync(SqliteConnection c, CancellationToken token)
+    internal static string ResolveEffectiveMode(string? perMovieMode, string globalMode) =>
+        perMovieMode is "Left" or "Center" or "Right"
+            ? perMovieMode
+            : globalMode is "Left" or "Center" or "Right" ? globalMode : "AutoFace";
+
+    private static Task<string> GlobalModeAsync(SqliteConnection c, CancellationToken token)
     {
-        await using SqliteCommand command = c.CreateCommand(); command.CommandText = "SELECT ValueJson FROM AppSettings WHERE Key='movieWall.coverCropMode'";
-        object? raw = await command.ExecuteScalarAsync(token);
-        try { return NormalizeMode(raw is null ? null : JsonSerializer.Deserialize<string>(Convert.ToString(raw)!), "AutoFace"); } catch { return "AutoFace"; }
+        // Global crop is fixed to smart mode. Per-movie overrides are honored
+        // by ResolveEffectiveMode and must not be overwritten by legacy settings.
+        _ = c;
+        _ = token;
+        return Task.FromResult("AutoFace");
     }
     private static async Task<(string? Path, string? ImageType)> CoverPathAsync(SqliteConnection c, long id, CancellationToken token)
     {
@@ -294,12 +301,12 @@ public sealed class CoverCropService(string databasePath, IFaceDetectionService 
                IsPrimary DESC, Id DESC
              LIMIT 1
             """;
-        command.Parameters.AddWithValue("$id", id);
+        command.Parameters.AddWithValueSafe("$id", id);
         await using SqliteDataReader reader = await command.ExecuteReaderAsync(token);
         if (!await reader.ReadAsync(token)) return (null, null);
         return (reader.IsDBNull(0) ? null : reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1));
     }
     private static async Task StoreAsync(SqliteConnection c, long id, string mode, double? x, double? y, string? version, CancellationToken token) => await ExecuteAsync(c, "INSERT INTO MovieCoverCropSettings(MovieId,CoverCropMode,CoverFocusX,CoverFocusY,CoverVersion,UpdatedAt) VALUES($id,$mode,$x,$y,$version,$at) ON CONFLICT(MovieId) DO UPDATE SET CoverCropMode=excluded.CoverCropMode,CoverFocusX=excluded.CoverFocusX,CoverFocusY=excluded.CoverFocusY,CoverVersion=excluded.CoverVersion,UpdatedAt=excluded.UpdatedAt", token, ("$id", id), ("$mode", mode), ("$x", (object?)x ?? DBNull.Value), ("$y", (object?)y ?? DBNull.Value), ("$version", (object?)version ?? DBNull.Value), ("$at", DateTimeOffset.UtcNow.ToString("O")));
-    private static async Task<long> ScalarAsync(SqliteConnection c, string sql, CancellationToken token, params (string, object)[] values) { await using SqliteCommand command = c.CreateCommand(); command.CommandText = sql; foreach ((string key, object value) in values) command.Parameters.AddWithValue(key, value); return Convert.ToInt64(await command.ExecuteScalarAsync(token)); }
-    private static async Task ExecuteAsync(SqliteConnection c, string sql, CancellationToken token, params (string, object)[] values) { await using SqliteCommand command = c.CreateCommand(); command.CommandText = sql; foreach ((string key, object value) in values) command.Parameters.AddWithValue(key, value); await command.ExecuteNonQueryAsync(token); }
+    private static async Task<long> ScalarAsync(SqliteConnection c, string sql, CancellationToken token, params (string, object)[] values) { await using SqliteCommand command = c.CreateCommand(); command.CommandText = sql; foreach ((string key, object value) in values) command.Parameters.AddWithValueSafe(key, value); return Convert.ToInt64(await command.ExecuteScalarAsync(token)); }
+    private static async Task ExecuteAsync(SqliteConnection c, string sql, CancellationToken token, params (string, object)[] values) { await using SqliteCommand command = c.CreateCommand(); command.CommandText = sql; foreach ((string key, object value) in values) command.Parameters.AddWithValueSafe(key, value); await command.ExecuteNonQueryAsync(token); }
 }

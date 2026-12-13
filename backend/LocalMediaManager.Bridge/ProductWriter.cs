@@ -68,7 +68,7 @@ public sealed class ProductWriter(string databasePath)
             FROM Movies m LEFT JOIN MediaFiles f ON f.MovieId=m.Id AND f.IsPrimary=1 AND f.MediaType='Video'
             WHERE m.Id=$id LIMIT 1
             """;
-        command.Parameters.AddWithValue("$id", movieId);
+        command.Parameters.AddWithValueSafe("$id", movieId);
         await using var reader = await command.ExecuteReaderAsync();
         if (!await reader.ReadAsync()) throw new KeyNotFoundException("影片不存在。");
         string code = reader.GetString(0); string fileName = reader.GetString(1);
@@ -108,7 +108,7 @@ public sealed class ProductWriter(string databasePath)
             SELECT COALESCE(NULLIF(m.Code,''),NULLIF(m.Title,''),CAST(m.Id AS TEXT)),COALESCE(f.FileName,''),COALESCE(s.UserRating,0),COALESCE(s.HasUserRating,0)
             FROM Movies m LEFT JOIN MediaFiles f ON f.MovieId=m.Id AND f.IsPrimary=1 AND f.MediaType='Video'
             LEFT JOIN UserMovieState s ON s.MovieId=m.Id WHERE m.Id=$id LIMIT 1
-            """; command.Parameters.AddWithValue("$id", movieId);
+            """; command.Parameters.AddWithValueSafe("$id", movieId);
         await using var reader = await command.ExecuteReaderAsync();
         if (!await reader.ReadAsync()) throw new KeyNotFoundException("影片不存在。");
         string code = reader.GetString(0); string fileName = reader.GetString(1); double rating = reader.GetDouble(2); bool hasRating = reader.GetInt64(3) == 1;
@@ -118,7 +118,7 @@ public sealed class ProductWriter(string databasePath)
             await using var aq = connection.CreateCommand();
             aq.Transaction = transaction;
             aq.CommandText = "SELECT DISTINCT ActorId FROM MovieActors WHERE MovieId=$id AND ActorId>0";
-            aq.Parameters.AddWithValue("$id", movieId);
+            aq.Parameters.AddWithValueSafe("$id", movieId);
             await using var ar = await aq.ExecuteReaderAsync();
             while (await ar.ReadAsync()) formerActorIds.Add(ar.GetInt64(0));
         }
@@ -191,17 +191,17 @@ public sealed class ProductWriter(string databasePath)
         await using var command = connection.CreateCommand();
         command.Transaction = (SqliteTransaction)transaction;
         command.CommandText = "INSERT INTO Tags(Name,NormalizedName,Description,Color,Source,CategoryId,CreatedAt,UpdatedAt) VALUES($name,$normalized,$description,$color,'User',$category,$at,$at); SELECT last_insert_rowid();";
-        command.Parameters.AddWithValue("$name", name); command.Parameters.AddWithValue("$normalized", normalized);
-        command.Parameters.AddWithValue("$description", (object?)input.Description?.Trim() ?? DBNull.Value);
-        command.Parameters.AddWithValue("$color", (object?)input.Color?.Trim() ?? DBNull.Value); command.Parameters.AddWithValue("$at", Now());
-        command.Parameters.AddWithValue("$category", (object?)input.CategoryId ?? DBNull.Value);
+        command.Parameters.AddWithValueSafe("$name", name); command.Parameters.AddWithValueSafe("$normalized", normalized);
+        command.Parameters.AddWithValueSafe("$description", (object?)input.Description?.Trim() ?? DBNull.Value);
+        command.Parameters.AddWithValueSafe("$color", (object?)input.Color?.Trim() ?? DBNull.Value); command.Parameters.AddWithValueSafe("$at", Now());
+        command.Parameters.AddWithValueSafe("$category", (object?)input.CategoryId ?? DBNull.Value);
         long id;
         try { id = Convert.ToInt64(await command.ExecuteScalarAsync()); }
         catch (SqliteException error) when (error.SqliteErrorCode == 1 && error.Message.Contains("CategoryId", StringComparison.OrdinalIgnoreCase))
         {
             command.Parameters.Clear();
             command.CommandText = "INSERT INTO Tags(Name,NormalizedName,Description,Color,Source,CreatedAt,UpdatedAt) VALUES($name,$normalized,$description,$color,'User',$at,$at); SELECT last_insert_rowid();";
-            command.Parameters.AddWithValue("$name", name); command.Parameters.AddWithValue("$normalized", normalized); command.Parameters.AddWithValue("$description", (object?)input.Description?.Trim() ?? DBNull.Value); command.Parameters.AddWithValue("$color", (object?)input.Color?.Trim() ?? DBNull.Value); command.Parameters.AddWithValue("$at", Now());
+            command.Parameters.AddWithValueSafe("$name", name); command.Parameters.AddWithValueSafe("$normalized", normalized); command.Parameters.AddWithValueSafe("$description", (object?)input.Description?.Trim() ?? DBNull.Value); command.Parameters.AddWithValueSafe("$color", (object?)input.Color?.Trim() ?? DBNull.Value); command.Parameters.AddWithValueSafe("$at", Now());
             try { id = Convert.ToInt64(await command.ExecuteScalarAsync()); } catch (SqliteException duplicate) when (duplicate.SqliteErrorCode == 19) { throw new InvalidOperationException("同名标签已存在。"); }
         }
         catch (SqliteException error) when (error.SqliteErrorCode == 19) { throw new InvalidOperationException("同名标签已存在。"); }
@@ -257,7 +257,7 @@ public sealed class ProductWriter(string databasePath)
         await using var connection = await OpenAsync();
         await using var lookup = connection.CreateCommand();
         lookup.CommandText = "SELECT OperationType,BeforeJson,RevertedAt FROM OperationAudit WHERE Id=$id";
-        lookup.Parameters.AddWithValue("$id", auditId);
+        lookup.Parameters.AddWithValueSafe("$id", auditId);
         await using var reader = await lookup.ExecuteReaderAsync();
         if (!await reader.ReadAsync()) throw new KeyNotFoundException("审计记录不存在。");
         string operation = reader.GetString(0); string? beforeJson = reader.IsDBNull(1) ? null : reader.GetString(1); bool reverted = !reader.IsDBNull(2);
@@ -336,7 +336,7 @@ public sealed class ProductWriter(string databasePath)
             await using (var query = connection.CreateCommand()) {
                 query.Transaction = (SqliteTransaction)transaction;
                 query.CommandText = "SELECT GroupId, SortOrder FROM MovieGroupMembers WHERE MovieId=$id";
-                query.Parameters.AddWithValue("$id", movieId);
+                query.Parameters.AddWithValueSafe("$id", movieId);
                 await using var reader = await query.ExecuteReaderAsync();
                 while (await reader.ReadAsync()) memberships.Add((reader.GetInt64(0), reader.GetInt64(1)));
             }
@@ -591,10 +591,10 @@ public sealed class ProductWriter(string databasePath)
             select.Transaction = (SqliteTransaction)transaction;
             if (fileIds.Length > 0) {
                 select.CommandText = "SELECT Id, MovieId, PartIndex FROM MediaFiles WHERE MediaType='Video' AND PartIndex IS NOT NULL AND Id IN (SELECT value FROM json_each($ids))";
-                select.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(fileIds));
+                select.Parameters.AddWithValueSafe("$ids", JsonSerializer.Serialize(fileIds));
             } else {
                 select.CommandText = "SELECT Id, MovieId, PartIndex FROM MediaFiles WHERE MediaType='Video' AND PartIndex IS NOT NULL AND MovieId IN (SELECT value FROM json_each($ids))";
-                select.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(movieIds));
+                select.Parameters.AddWithValueSafe("$ids", JsonSerializer.Serialize(movieIds));
             }
             await using var reader = await select.ExecuteReaderAsync(token);
             while (await reader.ReadAsync(token)) {
@@ -613,8 +613,8 @@ public sealed class ProductWriter(string databasePath)
             await using SqliteCommand update = connection.CreateCommand();
             update.Transaction = (SqliteTransaction)transaction;
             update.CommandText = "UPDATE MediaFiles SET PartIndex=NULL, UpdatedAt=$at WHERE MediaType='Video' AND PartIndex IS NOT NULL AND Id IN (SELECT value FROM json_each($ids))";
-            update.Parameters.AddWithValue("$at", at);
-            update.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(chunk));
+            update.Parameters.AddWithValueSafe("$at", at);
+            update.Parameters.AddWithValueSafe("$ids", JsonSerializer.Serialize(chunk));
             clearedCount += await update.ExecuteNonQueryAsync(token);
         }
         int affectedMovies = targetFiles.Select(t => t.MovieId).Distinct().Count();
@@ -866,9 +866,9 @@ public sealed class ProductWriter(string databasePath)
                    AND COALESCE(f.ExistsState,'')<>'Missing'
                    AND f.FolderRelativePath LIKE $prefix ESCAPE '\'
                 """;
-            verifyCmd.Parameters.AddWithValue("$movie", movieId);
-            verifyCmd.Parameters.AddWithValue("$library", libraryId);
-            verifyCmd.Parameters.AddWithValue("$prefix", prefixLike);
+            verifyCmd.Parameters.AddWithValueSafe("$movie", movieId);
+            verifyCmd.Parameters.AddWithValueSafe("$library", libraryId);
+            verifyCmd.Parameters.AddWithValueSafe("$prefix", prefixLike);
             if (Convert.ToInt64(await verifyCmd.ExecuteScalarAsync(token) ?? 0L) == 0)
                 throw new ArgumentException("所选分集不属于当前文件夹合集，或文件当前不可用。");
         }
@@ -900,8 +900,8 @@ public sealed class ProductWriter(string databasePath)
         await using (var readCmd = connection.CreateCommand()) {
             readCmd.Transaction = (SqliteTransaction)transaction;
             readCmd.CommandText = "SELECT CoverMovieId FROM FolderCollectionCovers WHERE LibraryId=$library AND FolderKey=$key LIMIT 1";
-            readCmd.Parameters.AddWithValue("$library", libraryId);
-            readCmd.Parameters.AddWithValue("$key", folderKey);
+            readCmd.Parameters.AddWithValueSafe("$library", libraryId);
+            readCmd.Parameters.AddWithValueSafe("$key", folderKey);
             object? raw = await readCmd.ExecuteScalarAsync(token);
             if (raw is not null and not DBNull) previousMovieId = Convert.ToInt64(raw);
         }
@@ -979,7 +979,7 @@ public sealed class ProductWriter(string databasePath)
         string? name;
         await using (var nameCmd = connection.CreateCommand()) {
             nameCmd.CommandText = $"SELECT Name FROM {tableName} WHERE Id=$id LIMIT 1";
-            nameCmd.Parameters.AddWithValue("$id", entityId);
+            nameCmd.Parameters.AddWithValueSafe("$id", entityId);
             object? rawName = await nameCmd.ExecuteScalarAsync(token);
             if (rawName is null or DBNull)
                 throw new KeyNotFoundException($"{displayLabel}不存在。");
@@ -992,13 +992,13 @@ public sealed class ProductWriter(string databasePath)
             cmd.Transaction = (SqliteTransaction)transaction;
             if (favorite) {
                 cmd.CommandText = "INSERT OR IGNORE INTO UserEntityFavorites(EntityType, EntityId, CreatedAt) VALUES($type, $id, $at)";
-                cmd.Parameters.AddWithValue("$type", canonicalType);
-                cmd.Parameters.AddWithValue("$id", entityId);
-                cmd.Parameters.AddWithValue("$at", Now());
+                cmd.Parameters.AddWithValueSafe("$type", canonicalType);
+                cmd.Parameters.AddWithValueSafe("$id", entityId);
+                cmd.Parameters.AddWithValueSafe("$at", Now());
             } else {
                 cmd.CommandText = "DELETE FROM UserEntityFavorites WHERE EntityType=$type AND EntityId=$id";
-                cmd.Parameters.AddWithValue("$type", canonicalType);
-                cmd.Parameters.AddWithValue("$id", entityId);
+                cmd.Parameters.AddWithValueSafe("$type", canonicalType);
+                cmd.Parameters.AddWithValueSafe("$id", entityId);
             }
             changed = await cmd.ExecuteNonQueryAsync(token) > 0;
         }
@@ -1032,7 +1032,7 @@ public sealed class ProductWriter(string databasePath)
         bool isScraped = false;
         await using (var titleCmd = connection.CreateCommand()) {
             titleCmd.CommandText = "SELECT COALESCE(Title,''), COALESCE(IsScraped,0) FROM Movies WHERE Id=$id LIMIT 1";
-            titleCmd.Parameters.AddWithValue("$id", command.MovieId);
+            titleCmd.Parameters.AddWithValueSafe("$id", command.MovieId);
             await using var tr = await titleCmd.ExecuteReaderAsync(token);
             if (await tr.ReadAsync(token)) {
                 currentTitle = tr.GetString(0);
@@ -1065,8 +1065,8 @@ public sealed class ProductWriter(string databasePath)
                  WHERE f.Id=$fid AND f.MovieId=$mid AND f.MediaType='Video'
                  LIMIT 1
                 """;
-            fileCmd.Parameters.AddWithValue("$fid", command.MediaFileId.Value);
-            fileCmd.Parameters.AddWithValue("$mid", command.MovieId);
+            fileCmd.Parameters.AddWithValueSafe("$fid", command.MediaFileId.Value);
+            fileCmd.Parameters.AddWithValueSafe("$mid", command.MovieId);
             await using var fr = await fileCmd.ExecuteReaderAsync(token);
             if (!await fr.ReadAsync(token))
                 throw new KeyNotFoundException("未找到对应的保留视频文件。");
@@ -1119,8 +1119,8 @@ public sealed class ProductWriter(string databasePath)
                       FROM MediaFiles
                      WHERE Id<>$fid AND NormalizedPath=$norm
                     """;
-                dupCheck.Parameters.AddWithValue("$fid", targetFileId.Value);
-                dupCheck.Parameters.AddWithValue("$norm", normDest.ToLowerInvariant());
+                dupCheck.Parameters.AddWithValueSafe("$fid", targetFileId.Value);
+                dupCheck.Parameters.AddWithValueSafe("$norm", normDest.ToLowerInvariant());
                 if (Convert.ToInt64(await dupCheck.ExecuteScalarAsync(token) ?? 0L) > 0)
                     throw new InvalidOperationException("数据库中已存在指向该路径的其他文件记录。");
             } else {
@@ -1238,7 +1238,7 @@ public sealed class ProductWriter(string databasePath)
                AND IsEnabled=1
                AND (LibraryType='Folder' OR (LibraryType='Local' AND COALESCE(IsFolder,0)=1))
             """;
-        cmd.Parameters.AddWithValue("$library", libraryId);
+        cmd.Parameters.AddWithValueSafe("$library", libraryId);
         if (Convert.ToInt64(await cmd.ExecuteScalarAsync(token) ?? 0L) == 0)
             throw new ArgumentException("目标媒体库不是可用的文件夹媒体库。");
     }
@@ -1246,19 +1246,19 @@ public sealed class ProductWriter(string databasePath)
     private static async Task EnsureMovieAsync(SqliteConnection c, long id, System.Data.Common.DbTransaction? tx = null) { if (await ScalarAsync(c, tx, "SELECT COUNT(*) FROM Movies WHERE Id=$id", ("$id", id)) == 0) throw new KeyNotFoundException("影片不存在。"); }
     private static async Task EnsureTagAsync(SqliteConnection c, long id, System.Data.Common.DbTransaction tx) { if (await ScalarAsync(c, tx, "SELECT COUNT(*) FROM Tags WHERE Id=$id", ("$id", id)) == 0) throw new KeyNotFoundException($"标签 {id} 不存在。"); }
     private static async Task EnsureActorAsync(SqliteConnection c, long id, System.Data.Common.DbTransaction tx) { if (await ScalarAsync(c, tx, "SELECT COUNT(*) FROM Actors WHERE Id=$id", ("$id", id)) == 0) throw new KeyNotFoundException($"演员 {id} 不存在。"); }
-    private static async Task<(bool Favorite, double Rating, bool HasRating)> ReadStateAsync(SqliteConnection c, System.Data.Common.DbTransaction tx, long id) { await using var cmd=c.CreateCommand();cmd.Transaction=(SqliteTransaction)tx;cmd.CommandText="SELECT IsFavorite,UserRating,HasUserRating FROM UserMovieState WHERE MovieId=$id";cmd.Parameters.AddWithValue("$id",id);await using var r=await cmd.ExecuteReaderAsync();return await r.ReadAsync()?(r.GetInt64(0)==1,r.GetDouble(1),r.GetInt64(2)==1):(false,0,false); }
+    private static async Task<(bool Favorite, double Rating, bool HasRating)> ReadStateAsync(SqliteConnection c, System.Data.Common.DbTransaction tx, long id) { await using var cmd=c.CreateCommand();cmd.Transaction=(SqliteTransaction)tx;cmd.CommandText="SELECT IsFavorite,UserRating,HasUserRating FROM UserMovieState WHERE MovieId=$id";cmd.Parameters.AddWithValueSafe("$id",id);await using var r=await cmd.ExecuteReaderAsync();return await r.ReadAsync()?(r.GetInt64(0)==1,r.GetDouble(1),r.GetInt64(2)==1):(false,0,false); }
     private static async Task<dynamic?> ReadTagAsync(SqliteConnection c, long id, System.Data.Common.DbTransaction? tx=null)
     {
-        try { await using var cmd=c.CreateCommand(); cmd.Transaction=tx as SqliteTransaction; cmd.CommandText="SELECT Id,Name,Description,Color,Source,CategoryId FROM Tags WHERE Id=$id"; cmd.Parameters.AddWithValue("$id",id); await using var r=await cmd.ExecuteReaderAsync(); return await r.ReadAsync()?new { Id=r.GetInt64(0),Name=r.GetString(1),Description=r.IsDBNull(2)?null:r.GetString(2),Color=r.IsDBNull(3)?null:r.GetString(3),Source=r.GetString(4),CategoryId=r.IsDBNull(5)?(long?)null:r.GetInt64(5)}:null; }
-        catch (SqliteException error) when (error.SqliteErrorCode == 1) { await using var cmd=c.CreateCommand(); cmd.Transaction=tx as SqliteTransaction; cmd.CommandText="SELECT Id,Name,Description,Color,Source FROM Tags WHERE Id=$id"; cmd.Parameters.AddWithValue("$id",id); await using var r=await cmd.ExecuteReaderAsync(); return await r.ReadAsync()?new { Id=r.GetInt64(0),Name=r.GetString(1),Description=r.IsDBNull(2)?null:r.GetString(2),Color=r.IsDBNull(3)?null:r.GetString(3),Source=r.GetString(4),CategoryId=(long?)null}:null; }
+        try { await using var cmd=c.CreateCommand(); cmd.Transaction=tx as SqliteTransaction; cmd.CommandText="SELECT Id,Name,Description,Color,Source,CategoryId FROM Tags WHERE Id=$id"; cmd.Parameters.AddWithValueSafe("$id",id); await using var r=await cmd.ExecuteReaderAsync(); return await r.ReadAsync()?new { Id=r.GetInt64(0),Name=r.GetString(1),Description=r.IsDBNull(2)?null:r.GetString(2),Color=r.IsDBNull(3)?null:r.GetString(3),Source=r.GetString(4),CategoryId=r.IsDBNull(5)?(long?)null:r.GetInt64(5)}:null; }
+        catch (SqliteException error) when (error.SqliteErrorCode == 1) { await using var cmd=c.CreateCommand(); cmd.Transaction=tx as SqliteTransaction; cmd.CommandText="SELECT Id,Name,Description,Color,Source FROM Tags WHERE Id=$id"; cmd.Parameters.AddWithValueSafe("$id",id); await using var r=await cmd.ExecuteReaderAsync(); return await r.ReadAsync()?new { Id=r.GetInt64(0),Name=r.GetString(1),Description=r.IsDBNull(2)?null:r.GetString(2),Color=r.IsDBNull(3)?null:r.GetString(3),Source=r.GetString(4),CategoryId=(long?)null}:null; }
     }
-    private static async Task<dynamic?> ReadActorAsync(SqliteConnection c, long id, System.Data.Common.DbTransaction? tx=null, bool hasExtended = false) { await using var cmd=c.CreateCommand();cmd.Transaction=tx as SqliteTransaction;string ext = hasExtended ? ",Measurements,BloodType,DebutDate,SourceUrl" : ",NULL,NULL,NULL,NULL";cmd.CommandText=$"SELECT Id,Name,Alias,Gender,BirthDate,Description,HeightCm,Cup,BirthPlace,ActivityPeriod,ProfileFieldSourcesJson{ext} FROM Actors WHERE Id=$id";cmd.Parameters.AddWithValue("$id",id);await using var r=await cmd.ExecuteReaderAsync();return await r.ReadAsync()?new {Id=r.GetInt64(0),Name=r.GetString(1),Alias=r.IsDBNull(2)?null:r.GetString(2),Gender=r.IsDBNull(3)?(int?)null:r.GetInt32(3),BirthDate=r.IsDBNull(4)?null:r.GetString(4),Description=r.IsDBNull(5)?null:r.GetString(5),HeightCm=r.IsDBNull(6)?(int?)null:r.GetInt32(6),Cup=r.IsDBNull(7)?null:r.GetString(7),BirthPlace=r.IsDBNull(8)?null:r.GetString(8),ActivityPeriod=r.IsDBNull(9)?null:r.GetString(9),ProfileFieldSourcesJson=r.GetString(10),Measurements=r.IsDBNull(11)?null:r.GetString(11),BloodType=r.IsDBNull(12)?null:r.GetString(12),DebutDate=r.IsDBNull(13)?null:r.GetString(13),SourceUrl=r.IsDBNull(14)?null:r.GetString(14)}:null; }
-    private static async Task<long> AuditAsync(SqliteConnection c, System.Data.Common.DbTransaction tx, string operation, string entity, long? id, object? before, object? after) { await using var cmd=c.CreateCommand();cmd.Transaction=(SqliteTransaction)tx;cmd.CommandText="INSERT INTO OperationAudit(OperationType,EntityType,EntityId,BeforeJson,AfterJson,CreatedAt) VALUES($op,$entity,$id,$before,$after,$at);SELECT last_insert_rowid();";cmd.Parameters.AddWithValue("$op",operation);cmd.Parameters.AddWithValue("$entity",entity);cmd.Parameters.AddWithValue("$id",(object?)id??DBNull.Value);cmd.Parameters.AddWithValue("$before",before is null?DBNull.Value:JsonSerializer.Serialize(before));cmd.Parameters.AddWithValue("$after",after is null?DBNull.Value:JsonSerializer.Serialize(after));cmd.Parameters.AddWithValue("$at",Now());return Convert.ToInt64(await cmd.ExecuteScalarAsync()); }
-    private static async Task<long> RecordTaskAsync(SqliteConnection c, System.Data.Common.DbTransaction tx, string type, string status, string result, long completed=0) { await using var cmd=c.CreateCommand();cmd.Transaction=(SqliteTransaction)tx;cmd.CommandText="INSERT INTO Tasks(TaskType,Status,Progress,TotalItems,CompletedItems,ResultJson,CreatedAt,StartedAt,CompletedAt) VALUES($type,$status,100,$total,$completed,$result,$at,$at,$at);SELECT last_insert_rowid();";cmd.Parameters.AddWithValue("$type",type);cmd.Parameters.AddWithValue("$status",status);cmd.Parameters.AddWithValue("$total",completed);cmd.Parameters.AddWithValue("$completed",completed);cmd.Parameters.AddWithValue("$result",JsonSerializer.Serialize(new { message=result }));cmd.Parameters.AddWithValue("$at",Now());return Convert.ToInt64(await cmd.ExecuteScalarAsync()); }
-    private static async Task ExecuteAsync(SqliteConnection c, System.Data.Common.DbTransaction? tx, string sql, params (string Name, object? Value)[] args) { await using var cmd=c.CreateCommand();cmd.Transaction=tx as SqliteTransaction;cmd.CommandText=sql;foreach(var a in args)cmd.Parameters.AddWithValue(a.Name,a.Value??DBNull.Value);await cmd.ExecuteNonQueryAsync(); }
+    private static async Task<dynamic?> ReadActorAsync(SqliteConnection c, long id, System.Data.Common.DbTransaction? tx=null, bool hasExtended = false) { await using var cmd=c.CreateCommand();cmd.Transaction=tx as SqliteTransaction;string ext = hasExtended ? ",Measurements,BloodType,DebutDate,SourceUrl" : ",NULL,NULL,NULL,NULL";cmd.CommandText=$"SELECT Id,Name,Alias,Gender,BirthDate,Description,HeightCm,Cup,BirthPlace,ActivityPeriod,ProfileFieldSourcesJson{ext} FROM Actors WHERE Id=$id";cmd.Parameters.AddWithValueSafe("$id",id);await using var r=await cmd.ExecuteReaderAsync();return await r.ReadAsync()?new {Id=r.GetInt64(0),Name=r.GetString(1),Alias=r.IsDBNull(2)?null:r.GetString(2),Gender=r.IsDBNull(3)?(int?)null:r.GetInt32(3),BirthDate=r.IsDBNull(4)?null:r.GetString(4),Description=r.IsDBNull(5)?null:r.GetString(5),HeightCm=r.IsDBNull(6)?(int?)null:r.GetInt32(6),Cup=r.IsDBNull(7)?null:r.GetString(7),BirthPlace=r.IsDBNull(8)?null:r.GetString(8),ActivityPeriod=r.IsDBNull(9)?null:r.GetString(9),ProfileFieldSourcesJson=r.GetString(10),Measurements=r.IsDBNull(11)?null:r.GetString(11),BloodType=r.IsDBNull(12)?null:r.GetString(12),DebutDate=r.IsDBNull(13)?null:r.GetString(13),SourceUrl=r.IsDBNull(14)?null:r.GetString(14)}:null; }
+    private static async Task<long> AuditAsync(SqliteConnection c, System.Data.Common.DbTransaction tx, string operation, string entity, long? id, object? before, object? after) { await using var cmd=c.CreateCommand();cmd.Transaction=(SqliteTransaction)tx;cmd.CommandText="INSERT INTO OperationAudit(OperationType,EntityType,EntityId,BeforeJson,AfterJson,CreatedAt) VALUES($op,$entity,$id,$before,$after,$at);SELECT last_insert_rowid();";cmd.Parameters.AddWithValueSafe("$op",operation);cmd.Parameters.AddWithValueSafe("$entity",entity);cmd.Parameters.AddWithValueSafe("$id",(object?)id??DBNull.Value);cmd.Parameters.AddWithValueSafe("$before",before is null?DBNull.Value:JsonSerializer.Serialize(before));cmd.Parameters.AddWithValueSafe("$after",after is null?DBNull.Value:JsonSerializer.Serialize(after));cmd.Parameters.AddWithValueSafe("$at",Now());return Convert.ToInt64(await cmd.ExecuteScalarAsync()); }
+    private static async Task<long> RecordTaskAsync(SqliteConnection c, System.Data.Common.DbTransaction tx, string type, string status, string result, long completed=0) { await using var cmd=c.CreateCommand();cmd.Transaction=(SqliteTransaction)tx;cmd.CommandText="INSERT INTO Tasks(TaskType,Status,Progress,TotalItems,CompletedItems,ResultJson,CreatedAt,StartedAt,CompletedAt) VALUES($type,$status,100,$total,$completed,$result,$at,$at,$at);SELECT last_insert_rowid();";cmd.Parameters.AddWithValueSafe("$type",type);cmd.Parameters.AddWithValueSafe("$status",status);cmd.Parameters.AddWithValueSafe("$total",completed);cmd.Parameters.AddWithValueSafe("$completed",completed);cmd.Parameters.AddWithValueSafe("$result",JsonSerializer.Serialize(new { message=result }));cmd.Parameters.AddWithValueSafe("$at",Now());return Convert.ToInt64(await cmd.ExecuteScalarAsync()); }
+    private static async Task ExecuteAsync(SqliteConnection c, System.Data.Common.DbTransaction? tx, string sql, params (string Name, object? Value)[] args) { await using var cmd=c.CreateCommand();cmd.Transaction=tx as SqliteTransaction;cmd.CommandText=sql;foreach(var a in args)cmd.Parameters.AddWithValueSafe(a.Name,a.Value??DBNull.Value);await cmd.ExecuteNonQueryAsync(); }
     private static async Task<long> ScalarAsync(SqliteConnection c, string sql, params (string Name, object? Value)[] args)=>await ScalarAsync(c,null,sql,args);
-    private static async Task<long> ScalarAsync(SqliteConnection c, System.Data.Common.DbTransaction? tx, string sql, params (string Name, object? Value)[] args){await using var cmd=c.CreateCommand();cmd.Transaction=tx as SqliteTransaction;cmd.CommandText=sql;foreach(var a in args)cmd.Parameters.AddWithValue(a.Name,a.Value??DBNull.Value);return Convert.ToInt64(await cmd.ExecuteScalarAsync()??0L);}
-    private static async Task<IReadOnlyList<long>> ReadIdsAsync(SqliteConnection c,System.Data.Common.DbTransaction tx,string sql,params (string Name,object? Value)[] args){await using var cmd=c.CreateCommand();cmd.Transaction=(SqliteTransaction)tx;cmd.CommandText=sql;foreach(var a in args)cmd.Parameters.AddWithValue(a.Name,a.Value??DBNull.Value);var ids=new List<long>();await using var r=await cmd.ExecuteReaderAsync();while(await r.ReadAsync())ids.Add(r.GetInt64(0));return ids;}
+    private static async Task<long> ScalarAsync(SqliteConnection c, System.Data.Common.DbTransaction? tx, string sql, params (string Name, object? Value)[] args){await using var cmd=c.CreateCommand();cmd.Transaction=tx as SqliteTransaction;cmd.CommandText=sql;foreach(var a in args)cmd.Parameters.AddWithValueSafe(a.Name,a.Value??DBNull.Value);return Convert.ToInt64(await cmd.ExecuteScalarAsync()??0L);}
+    private static async Task<IReadOnlyList<long>> ReadIdsAsync(SqliteConnection c,System.Data.Common.DbTransaction tx,string sql,params (string Name,object? Value)[] args){await using var cmd=c.CreateCommand();cmd.Transaction=(SqliteTransaction)tx;cmd.CommandText=sql;foreach(var a in args)cmd.Parameters.AddWithValueSafe(a.Name,a.Value??DBNull.Value);var ids=new List<long>();await using var r=await cmd.ExecuteReaderAsync();while(await r.ReadAsync())ids.Add(r.GetInt64(0));return ids;}
     private static Task<bool> TableExistsAsync(SqliteConnection c, System.Data.Common.DbTransaction? tx, string table) =>
         SqlitePriority.TableExistsAsync(c, table, transaction: tx as SqliteTransaction);
     private sealed record PreviewGrant(string Operation, long EntityId, DateTimeOffset ExpiresAt);

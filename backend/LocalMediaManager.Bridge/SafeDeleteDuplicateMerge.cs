@@ -17,8 +17,8 @@ public sealed partial class SafeDeleteWorkflowService
             SELECT COUNT(*) FROM Movies m JOIN DeleteProtections p ON p.MovieId=m.Id
             WHERE m.Id=$keep AND p.TaskId=$task AND p.ProtectionKey='duplicate-keeper:'||$task||':'||$keep
             """;
-        command.Parameters.AddWithValue("$keep", plan.KeepMovieId);
-        command.Parameters.AddWithValue("$task", taskId);
+        command.Parameters.AddWithValueSafe("$keep", plan.KeepMovieId);
+        command.Parameters.AddWithValueSafe("$task", taskId);
         if (Convert.ToInt64(await command.ExecuteScalarAsync(token)) != 1)
             throw new IOException("保留影片或持久保护已改变，重复删除任务不能继续；原始影片不会在本次操作中删除。");
     }
@@ -37,8 +37,8 @@ public sealed partial class SafeDeleteWorkflowService
                 FROM Movies m LEFT JOIN UserMovieState s ON s.MovieId=m.Id
                 WHERE m.Id IN ($keep,$source)
                 """;
-            command.Parameters.AddWithValue("$keep", plan.KeepMovieId);
-            command.Parameters.AddWithValue("$source", plan.SourceMovieId);
+            command.Parameters.AddWithValueSafe("$keep", plan.KeepMovieId);
+            command.Parameters.AddWithValueSafe("$source", plan.SourceMovieId);
             await using var reader = await command.ExecuteReaderAsync(token);
             while (await reader.ReadAsync(token))
                 states[reader.GetInt64(0)] = new(reader.GetInt64(1) != 0, reader.GetDouble(2), reader.GetInt64(3) != 0,
@@ -75,9 +75,9 @@ public sealed partial class SafeDeleteWorkflowService
                     INSERT OR IGNORE INTO MovieTags(MovieId,TagId,CreatedAt)
                     SELECT $keep,TagId,$at FROM MovieTags WHERE MovieId=$source
                     """;
-            tags.Parameters.AddWithValue("$keep", plan.KeepMovieId);
-            tags.Parameters.AddWithValue("$source", plan.SourceMovieId);
-            tags.Parameters.AddWithValue("$at", now);
+            tags.Parameters.AddWithValueSafe("$keep", plan.KeepMovieId);
+            tags.Parameters.AddWithValueSafe("$source", plan.SourceMovieId);
+            tags.Parameters.AddWithValueSafe("$at", now);
             await tags.ExecuteNonQueryAsync(token);
         }
         await using (var state = db.CreateCommand()) {
@@ -90,22 +90,22 @@ public sealed partial class SafeDeleteWorkflowService
                     IsFavorite=$favorite,UserRating=$rating,HasUserRating=$rated,
                     PlayCount=$play,LastPlayedAt=$last,Notes=$notes,UpdatedAt=$at
                 """;
-            state.Parameters.AddWithValue("$keep", plan.KeepMovieId);
-            state.Parameters.AddWithValue("$favorite", keep.Favorite || source.Favorite ? 1 : 0);
-            state.Parameters.AddWithValue("$rating", keep.HasRating ? keep.Rating : source.HasRating ? source.Rating : 0);
-            state.Parameters.AddWithValue("$rated", keep.HasRating || source.HasRating ? 1 : 0);
-            state.Parameters.AddWithValue("$play", checked(keep.PlayCount + source.PlayCount));
+            state.Parameters.AddWithValueSafe("$keep", plan.KeepMovieId);
+            state.Parameters.AddWithValueSafe("$favorite", keep.Favorite || source.Favorite ? 1 : 0);
+            state.Parameters.AddWithValueSafe("$rating", keep.HasRating ? keep.Rating : source.HasRating ? source.Rating : 0);
+            state.Parameters.AddWithValueSafe("$rated", keep.HasRating || source.HasRating ? 1 : 0);
+            state.Parameters.AddWithValueSafe("$play", checked(keep.PlayCount + source.PlayCount));
             string? last = string.CompareOrdinal(keep.LastPlayedAt, source.LastPlayedAt) >= 0 ? keep.LastPlayedAt : source.LastPlayedAt;
-            state.Parameters.AddWithValue("$last", (object?)last ?? DBNull.Value);
-            state.Parameters.AddWithValue("$notes", (object?)(string.IsNullOrWhiteSpace(keep.Notes) ? source.Notes : keep.Notes) ?? DBNull.Value);
-            state.Parameters.AddWithValue("$at", now);
+            state.Parameters.AddWithValueSafe("$last", (object?)last ?? DBNull.Value);
+            state.Parameters.AddWithValueSafe("$notes", (object?)(string.IsNullOrWhiteSpace(keep.Notes) ? source.Notes : keep.Notes) ?? DBNull.Value);
+            state.Parameters.AddWithValueSafe("$at", now);
             await state.ExecuteNonQueryAsync(token);
         }
         await using (var history = db.CreateCommand()) {
             history.Transaction = tx;
             history.CommandText = "UPDATE PlayHistory SET MovieId=$keep,MediaFileId=NULL WHERE MovieId=$source";
-            history.Parameters.AddWithValue("$keep", plan.KeepMovieId);
-            history.Parameters.AddWithValue("$source", plan.SourceMovieId);
+            history.Parameters.AddWithValueSafe("$keep", plan.KeepMovieId);
+            history.Parameters.AddWithValueSafe("$source", plan.SourceMovieId);
             await history.ExecuteNonQueryAsync(token);
         }
         await using (var audit = db.CreateCommand()) {
@@ -114,9 +114,9 @@ public sealed partial class SafeDeleteWorkflowService
                 INSERT INTO OperationAudit(OperationType,EntityType,EntityId,BeforeJson,AfterJson,CreatedAt)
                 VALUES('DuplicateMerge','Movie',$keep,NULL,$after,$at)
                 """;
-            audit.Parameters.AddWithValue("$keep", plan.KeepMovieId);
-            audit.Parameters.AddWithValue("$after", JsonSerializer.Serialize(plan));
-            audit.Parameters.AddWithValue("$at", now);
+            audit.Parameters.AddWithValueSafe("$keep", plan.KeepMovieId);
+            audit.Parameters.AddWithValueSafe("$after", JsonSerializer.Serialize(plan));
+            audit.Parameters.AddWithValueSafe("$at", now);
             await audit.ExecuteNonQueryAsync(token);
         }
     }
@@ -128,7 +128,7 @@ public sealed partial class SafeDeleteWorkflowService
         await using var remaining = db.CreateCommand();
         remaining.Transaction = tx;
         remaining.CommandText = "SELECT COUNT(*) FROM Movies WHERE Id IN (SELECT value FROM json_each($sources))";
-        remaining.Parameters.AddWithValue("$sources", JsonSerializer.Serialize(sourceIds));
+        remaining.Parameters.AddWithValueSafe("$sources", JsonSerializer.Serialize(sourceIds));
         if (Convert.ToInt64(await remaining.ExecuteScalarAsync(token)) != 0) return;
         await using var release = db.CreateCommand();
         release.Transaction = tx;
@@ -136,8 +136,8 @@ public sealed partial class SafeDeleteWorkflowService
             DELETE FROM DeleteProtections
             WHERE MovieId=$keep AND TaskId=$task AND ProtectionKey='duplicate-keeper:'||$task||':'||$keep
             """;
-        release.Parameters.AddWithValue("$keep", keeperId);
-        release.Parameters.AddWithValue("$task", taskId);
+        release.Parameters.AddWithValueSafe("$keep", keeperId);
+        release.Parameters.AddWithValueSafe("$task", taskId);
         if (await release.ExecuteNonQueryAsync(token) != 1)
             throw new IOException("保留影片保护无法解除，重复删除结果回滚。");
     }

@@ -355,6 +355,7 @@ public sealed class AmaneApiClient
     {
         string left = NormalizeNumber(actual), right = NormalizeNumber(expected);
         if (left == right) return true;
+        if (MovieNumberFallback.AreOfficialSuffixEquivalent(left, right)) return true;
         // Official sources may omit the separator (IPX991, MKBDS03) or pad leading zeros (DIC-0071 vs DIC-071).
         if (left.Replace("-", "", StringComparison.Ordinal).Equals(right.Replace("-", "", StringComparison.Ordinal), StringComparison.OrdinalIgnoreCase))
             return true;
@@ -381,7 +382,7 @@ public sealed class AmaneApiClient
     {
         if (!TryReadPositiveInt64(response, "id", out long taskId)
             || Text(response, "type") != "scrape" || !response.TryGetProperty("payload", out JsonElement payload)
-            || Text(payload, "number") is not string number || NormalizeNumber(number) != expectedNumber)
+            || Text(payload, "number") is not string number || !SameNumber(number, expectedNumber))
             throw new InvalidOperationException("Amane 返回的同步任务与提交番号不匹配。");
         string? status = Text(response, "status");
         if (status is not ("queued" or "running" or "done" or "failed"))

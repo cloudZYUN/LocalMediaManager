@@ -128,7 +128,7 @@ public sealed partial class SafeDeleteWorkflowService
                 var pKind=insertCmd.Parameters.Add("$kind",SqliteType.Text);
                 var pPath=insertCmd.Parameters.Add("$path",SqliteType.Text);
                 var pKey=insertCmd.Parameters.Add("$key",SqliteType.Text);
-                insertCmd.Parameters.AddWithValue("$at",at);
+                insertCmd.Parameters.AddWithValueSafe("$at",at);
                 foreach(var row in pendingInserts) {
                     pKind.Value=row.Kind;pPath.Value=row.Path;pKey.Value=row.Key;
                     await insertCmd.ExecuteNonQueryAsync(token);
@@ -342,7 +342,7 @@ public sealed partial class SafeDeleteWorkflowService
             await using(var save=db.CreateCommand()) {
                 save.Transaction=saveBatch;
                 save.CommandText="INSERT OR REPLACE INTO OrphanResourceScanItems(ScanTaskId,ResourceId,Classification,Reason,Size,IdentityTicket) VALUES($task,$id,$class,$reason,$size,$identity)";
-                save.Parameters.AddWithValue("$task",taskId);
+                save.Parameters.AddWithValueSafe("$task",taskId);
                 var pId=save.Parameters.Add("$id",SqliteType.Integer);
                 var pClass=save.Parameters.Add("$class",SqliteType.Text);
                 var pReason=save.Parameters.Add("$reason",SqliteType.Text);
@@ -355,13 +355,13 @@ public sealed partial class SafeDeleteWorkflowService
             }
             await using var progress=db.CreateCommand();progress.Transaction=saveBatch;
             progress.CommandText="UPDATE Tasks SET TotalItems=$total,CompletedItems=$done,Progress=$progress,ResultSummary=$summary,UpdatedAt=$at WHERE Id=$id";
-            foreach(var (name,value) in new (string,object)[]{("$total",known.Count),("$done",done),("$progress",100d*done/known.Count),("$summary",$"资源扫描 {done}/{known.Count}；已确认 {confirmed}，可能 {possible}，无法确认 {unknown}。"),("$at",Now()),("$id",taskId)}) progress.Parameters.AddWithValue(name,value);
+            foreach(var (name,value) in new (string,object)[]{("$total",known.Count),("$done",done),("$progress",100d*done/known.Count),("$summary",$"资源扫描 {done}/{known.Count}；已确认 {confirmed}，可能 {possible}，无法确认 {unknown}。"),("$at",Now()),("$id",taskId)}) progress.Parameters.AddWithValueSafe(name,value);
             await progress.ExecuteNonQueryAsync(token);await saveBatch.CommitAsync(token);batch.Clear();
         }
         await using var tx=db.BeginTransaction(deferred:false);
         await using var finish=db.CreateCommand();finish.Transaction=tx;
         finish.CommandText="DELETE FROM OrphanResourceScanItems WHERE ScanTaskId<>$id; UPDATE OrphanResourceScan SET Status='Completed',CompletedTaskId=$id,CompletedAt=$at,Total=$total,Confirmed=$confirmed,Possible=$possible,Unknown=$unknown,EstimatedBytes=$bytes,ScanRevision=$revision,IsStale=CASE WHEN Revision=$revision THEN 0 ELSE 1 END WHERE Id=1; UPDATE Tasks SET Status='Completed',Stage='Completed',Progress=100,TotalItems=$total,CompletedItems=$total,CompletedAt=$at,UpdatedAt=$at WHERE Id=$id";
-        foreach(var (name,value) in new (string,object)[]{("$id",taskId),("$at",Now()),("$total",known.Count),("$confirmed",confirmed),("$possible",possible),("$unknown",unknown),("$bytes",bytes),("$revision",revision)}) finish.Parameters.AddWithValue(name,value);
+        foreach(var (name,value) in new (string,object)[]{("$id",taskId),("$at",Now()),("$total",known.Count),("$confirmed",confirmed),("$possible",possible),("$unknown",unknown),("$bytes",bytes),("$revision",revision)}) finish.Parameters.AddWithValueSafe(name,value);
         await finish.ExecuteNonQueryAsync(token);await tx.CommitAsync(token);
     }
 
@@ -376,7 +376,7 @@ public sealed partial class SafeDeleteWorkflowService
     {
         var ids=new HashSet<long>();
         await using var q=db.CreateCommand();q.Transaction=tx;
-        q.CommandText="SELECT CurrentMovieId,PayloadJson FROM Tasks WHERE Id<>$id AND Status NOT IN ('Completed','CompletedWithErrors','CompletedWithWarnings','Failed','Cancelled','NoResult','Blocked') AND TaskType<>'OrphanResourceScan'";q.Parameters.AddWithValue("$id",ownTask);
+        q.CommandText="SELECT CurrentMovieId,PayloadJson FROM Tasks WHERE Id<>$id AND Status NOT IN ('Completed','CompletedWithErrors','CompletedWithWarnings','Failed','Cancelled','NoResult','Blocked') AND TaskType<>'OrphanResourceScan'";q.Parameters.AddWithValueSafe("$id",ownTask);
         await using var rows=await q.ExecuteReaderAsync(token);
         while(await rows.ReadAsync(token)) {
             if(!rows.IsDBNull(0)) ids.Add(rows.GetInt64(0));

@@ -45,9 +45,9 @@ public sealed partial class MetadataSyncExecutor
         ImageDownloadFailure[] remainingFailures = originalFailures
             .Where(failure => {
                 string type = MediaStoragePathResolver.NormalizeResourceType(failure.Type);
-                // Only trigger cross-provider re-scrapes for missing core images (Poster/Fanart);
-                // a single 404 preview still should not force full provider re-scrapes.
-                return (type is "Poster" or "Fanart") && !recovered.Contains(type);
+                // Preview is now part of the completable sync fields, so a missing
+                // or failed preview may use the same cross-provider image fallback.
+                return (type is "Poster" or "Fanart" or "Preview") && !recovered.Contains(type);
             })
             .ToArray();
         if (remainingFailures.Length == 0 || provider is not IImageFallbackProvider fallback || !string.IsNullOrWhiteSpace(settings.PreferredSource))

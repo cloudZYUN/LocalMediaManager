@@ -283,7 +283,7 @@ public sealed class VideoSubtitleService(
                  ORDER BY mf.MovieId, mf.Id
                 """;
             for (int i = 0; i < distinctIds.Length; i++)
-                cmd.Parameters.AddWithValue($"$lib{i}", distinctIds[i]);
+                cmd.Parameters.AddWithValueSafe($"$lib{i}", distinctIds[i]);
 
             await using SqliteDataReader reader = await cmd.ExecuteReaderAsync(token);
             while (await reader.ReadAsync(token))
@@ -1189,7 +1189,7 @@ public sealed class VideoSubtitleService(
             await using (SqliteCommand movieCmd = connection.CreateCommand())
             {
                 movieCmd.CommandText = "SELECT COALESCE(Code,'') FROM Movies WHERE Id=$movieId LIMIT 1";
-                movieCmd.Parameters.AddWithValue("$movieId", movieId);
+                movieCmd.Parameters.AddWithValueSafe("$movieId", movieId);
                 object? rawCode = await movieCmd.ExecuteScalarAsync(token);
                 if (rawCode is null) return null;
                 movieCode = rawCode.ToString();
@@ -1204,8 +1204,8 @@ public sealed class VideoSubtitleService(
                      WHERE Id=$fileId AND MovieId=$movieId AND MediaType='Video' AND COALESCE(ExistsState,'')<>'Missing'
                      LIMIT 1
                     """;
-                command.Parameters.AddWithValue("$fileId", mediaFileId.Value);
-                command.Parameters.AddWithValue("$movieId", movieId);
+                command.Parameters.AddWithValueSafe("$fileId", mediaFileId.Value);
+                command.Parameters.AddWithValueSafe("$movieId", movieId);
             }
             else
             {
@@ -1216,7 +1216,7 @@ public sealed class VideoSubtitleService(
                      ORDER BY IsPrimary DESC, Id
                      LIMIT 1
                     """;
-                command.Parameters.AddWithValue("$movieId", movieId);
+                command.Parameters.AddWithValueSafe("$movieId", movieId);
             }
             await using SqliteDataReader reader = await command.ExecuteReaderAsync(token);
             if (!await reader.ReadAsync(token))

@@ -15,21 +15,28 @@ try {
   . (Join-Path $PSScriptRoot 'fnos-release-guard.ps1')
 
   $currentVersion = (Get-Content -Raw -LiteralPath (Join-Path $repoRoot 'VERSION') -Encoding utf8).Trim()
-  if ($currentVersion -notmatch '^([0-9])\.([0-9])\.([0-9])$') {
-    throw "Invalid current VERSION (must be x.y.z single digits): $currentVersion"
+  if ($currentVersion -notmatch '^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})(?:\.([0-9]{1,3}))?$') {
+    throw "Invalid current VERSION (must be x.y.z or x.y.z.w): $currentVersion"
   }
 
   if ([string]::IsNullOrWhiteSpace($Version)) {
-    $nextVal = ([int]$Matches[1] * 100 + [int]$Matches[2] * 10 + [int]$Matches[3]) + 1
-    if ($nextVal -gt 999) { throw "Version overflow beyond 9.9.9 from $currentVersion" }
-    $d1 = [math]::Floor($nextVal / 100)
-    $d2 = [math]::Floor(($nextVal % 100) / 10)
-    $d3 = $nextVal % 10
-    $Version = "$d1.$d2.$d3"
+    $parts = @($currentVersion -split '\.')
+    if ($parts.Count -eq 4) {
+      $nextVal = [int]$parts[3] + 1
+      if ($nextVal -gt 999) { throw "Version overflow beyond .999 from $currentVersion" }
+      $Version = "$($parts[0]).$($parts[1]).$($parts[2]).$nextVal"
+    } else {
+      $nextVal = ([int]$parts[0] * 100 + [int]$parts[1] * 10 + [int]$parts[2]) + 1
+      if ($nextVal -gt 999) { throw "Version overflow beyond 9.9.9 from $currentVersion" }
+      $d1 = [math]::Floor($nextVal / 100)
+      $d2 = [math]::Floor(($nextVal % 100) / 10)
+      $d3 = $nextVal % 10
+      $Version = "$d1.$d2.$d3"
+    }
   }
 
-  if ($Version -notmatch '^[0-9]\.[0-9]\.[0-9]$') {
-    throw "Invalid target Version (must be x.y.z single digits): $Version"
+  if ($Version -notmatch '^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(?:\.[0-9]{1,3})?$') {
+    throw "Invalid target Version (must be x.y.z or x.y.z.w): $Version"
   }
 
   Assert-LmmVersionUnused $Version

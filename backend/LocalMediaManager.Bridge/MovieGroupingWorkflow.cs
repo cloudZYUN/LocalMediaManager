@@ -26,7 +26,7 @@ public sealed class MovieGroupingWorkflowService(string databasePath)
             WHERE g.Id IN (SELECT gm2.GroupId FROM MovieGroupMembers gm2{(movieId is null ? "" : " WHERE gm2.MovieId=$movie")})
             ORDER BY g.Id,gm.SortOrder,gm.MovieId
             """;
-        if (movieId is not null) command.Parameters.AddWithValue("$movie", movieId.Value);
+        if (movieId is not null) command.Parameters.AddWithValueSafe("$movie", movieId.Value);
         var groups = new Dictionary<long, (long Canonical, List<MovieGroupMember> Members)>();
         await using SqliteDataReader reader = await command.ExecuteReaderAsync();
         while (await reader.ReadAsync()) {
@@ -100,7 +100,7 @@ public sealed class MovieGroupingWorkflowService(string databasePath)
         } else {
             await using SqliteCommand insert = connection.CreateCommand(); insert.Transaction = (SqliteTransaction)transaction;
             insert.CommandText = "INSERT INTO MovieGroups(CanonicalMovieId,CreatedAt,UpdatedAt) VALUES($canonical,$at,$at); SELECT last_insert_rowid();";
-            insert.Parameters.AddWithValue("$canonical", canonical); insert.Parameters.AddWithValue("$at", Now()); target = Convert.ToInt64(await insert.ExecuteScalarAsync());
+            insert.Parameters.AddWithValueSafe("$canonical", canonical); insert.Parameters.AddWithValueSafe("$at", Now()); target = Convert.ToInt64(await insert.ExecuteScalarAsync());
         }
         foreach (long movie in movies) {
             long existing = await ScalarAsync(connection, transaction, "SELECT COUNT(*) FROM MovieGroupMembers WHERE MovieId=$movie", ("$movie", movie));
@@ -134,7 +134,7 @@ public sealed class MovieGroupingWorkflowService(string databasePath)
                        JOIN Libraries l ON l.Id=f.LibraryId
                       WHERE f.MovieId=m.Id AND (COALESCE(l.IsFolder,0)=1 OR l.LibraryType<>'Standard'))
                 """;
-            command.Parameters.AddWithValue("$movie", movie);
+            command.Parameters.AddWithValueSafe("$movie", movie);
             if (Convert.ToInt64(await command.ExecuteScalarAsync()) != 1) throw new InvalidOperationException("仅启用中的标准在库影片可以参与手动聚合（缺失或文件夹媒体库影片不可加入）。");
         }
     }
@@ -148,7 +148,7 @@ public sealed class MovieGroupingWorkflowService(string databasePath)
     }
     private static string? Text(SqliteDataReader reader, int index) => reader.IsDBNull(index) ? null : reader.GetString(index);
     private static string Now() => DateTimeOffset.UtcNow.ToString("O");
-    private static async Task<long> ScalarAsync(SqliteConnection c, SqliteTransaction t, string sql, params (string, object?)[] args) { await using var cmd=c.CreateCommand();cmd.Transaction=t;cmd.CommandText=sql;foreach(var (name,value) in args)cmd.Parameters.AddWithValue(name,value??DBNull.Value);return Convert.ToInt64(await cmd.ExecuteScalarAsync()); }
-    private static async Task ExecuteAsync(SqliteConnection c, SqliteTransaction t, string sql, params (string, object?)[] args) { await using var cmd=c.CreateCommand();cmd.Transaction=t;cmd.CommandText=sql;foreach(var (name,value) in args)cmd.Parameters.AddWithValue(name,value??DBNull.Value);await cmd.ExecuteNonQueryAsync(); }
-    private static async Task<long> AuditAsync(SqliteConnection c, SqliteTransaction t, string operation, long id, object after) { await using var cmd=c.CreateCommand();cmd.Transaction=t;cmd.CommandText="INSERT INTO OperationAudit(OperationType,EntityType,EntityId,BeforeJson,AfterJson,CreatedAt) VALUES($op,'MovieGroup',$id,NULL,$after,$at); SELECT last_insert_rowid();";cmd.Parameters.AddWithValue("$op",operation);cmd.Parameters.AddWithValue("$id",id);cmd.Parameters.AddWithValue("$after",JsonSerializer.Serialize(after));cmd.Parameters.AddWithValue("$at",Now());return Convert.ToInt64(await cmd.ExecuteScalarAsync()); }
+    private static async Task<long> ScalarAsync(SqliteConnection c, SqliteTransaction t, string sql, params (string, object?)[] args) { await using var cmd=c.CreateCommand();cmd.Transaction=t;cmd.CommandText=sql;foreach(var (name,value) in args)cmd.Parameters.AddWithValueSafe(name,value??DBNull.Value);return Convert.ToInt64(await cmd.ExecuteScalarAsync()); }
+    private static async Task ExecuteAsync(SqliteConnection c, SqliteTransaction t, string sql, params (string, object?)[] args) { await using var cmd=c.CreateCommand();cmd.Transaction=t;cmd.CommandText=sql;foreach(var (name,value) in args)cmd.Parameters.AddWithValueSafe(name,value??DBNull.Value);await cmd.ExecuteNonQueryAsync(); }
+    private static async Task<long> AuditAsync(SqliteConnection c, SqliteTransaction t, string operation, long id, object after) { await using var cmd=c.CreateCommand();cmd.Transaction=t;cmd.CommandText="INSERT INTO OperationAudit(OperationType,EntityType,EntityId,BeforeJson,AfterJson,CreatedAt) VALUES($op,'MovieGroup',$id,NULL,$after,$at); SELECT last_insert_rowid();";cmd.Parameters.AddWithValueSafe("$op",operation);cmd.Parameters.AddWithValueSafe("$id",id);cmd.Parameters.AddWithValueSafe("$after",JsonSerializer.Serialize(after));cmd.Parameters.AddWithValueSafe("$at",Now());return Convert.ToInt64(await cmd.ExecuteScalarAsync()); }
 }

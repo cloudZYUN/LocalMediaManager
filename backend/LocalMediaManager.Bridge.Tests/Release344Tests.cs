@@ -40,6 +40,7 @@ public sealed class Release344Tests : IDisposable
         ProviderConnectionResult uninitRes = await uninitProvider.TestConnectionAsync(context, CancellationToken.None);
         Assert.False(uninitRes.Success);
         Assert.Contains("首次初始化", uninitRes.Message);
+        Assert.Equal("Initializing", uninitRes.DiagnosticCode);
 
         var authHandler = new StubHttpHandler(req =>
         {
@@ -51,6 +52,7 @@ public sealed class Release344Tests : IDisposable
         ProviderConnectionResult missingTokRes = await authProvider.TestConnectionAsync(context, CancellationToken.None);
         Assert.False(missingTokRes.Success);
         Assert.Contains("需要 API Token", missingTokRes.Message);
+        Assert.Equal("AuthenticationFailed", missingTokRes.DiagnosticCode);
     }
 
     [Fact]

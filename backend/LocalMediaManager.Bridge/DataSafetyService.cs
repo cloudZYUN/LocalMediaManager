@@ -476,7 +476,7 @@ public sealed class DataSafetyService(string databasePath, string configDatabase
         var entry = archive.CreateEntry(entryName, CompressionLevel.Fastest);
         await using var output = entry.Open();
         await using var writer = new StreamWriter(output);
-        await writer.WriteAsync(text.AsMemory(), token);
+        await writer.WriteAsync(SensitiveUrlRedactor.Redact(text).AsMemory(), token);
     }
 
     private static async Task ValidateDatabaseEntryAsync(ZipArchive archive, string backupRoot, List<string> errors, CancellationToken token)
@@ -592,8 +592,7 @@ public sealed class DataSafetyService(string databasePath, string configDatabase
         return Directory.EnumerateFiles(LogRoot, "*.log").OrderByDescending(File.GetLastWriteTimeUtc).Take(3)
             .SelectMany(path => File.ReadLines(path).TakeLast(20).Select(line => $"{Path.GetFileName(path)}: {Redact(line)}")).Take(60).ToList();
     }
-    private static string Redact(string value) => value
-        .Replace("token", "t***n", StringComparison.OrdinalIgnoreCase)
+    private static string Redact(string value) => SensitiveUrlRedactor.Redact(value
         .Replace("password", "p***d", StringComparison.OrdinalIgnoreCase)
-        .Replace("cookie", "c***e", StringComparison.OrdinalIgnoreCase);
+        .Replace("cookie", "c***e", StringComparison.OrdinalIgnoreCase));
 }

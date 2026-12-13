@@ -198,9 +198,9 @@ public sealed class MigrationChecksumTests
             await verify.OpenAsync();
             Assert.Equal("preserved", await ScalarAsync(verify,
                 "SELECT Value FROM DatabaseMetadata WHERE Key='WalRecoveryProbe'"));
-            Assert.Equal("46", await ScalarAsync(verify,
+            Assert.Equal("49", await ScalarAsync(verify,
                 "SELECT Value FROM DatabaseMetadata WHERE Key='SchemaVersion'"));
-            Assert.Equal("46", await ScalarAsync(verify,
+            Assert.Equal("49", await ScalarAsync(verify,
                 "SELECT MAX(Version) FROM SchemaMigrations"));
             Assert.Equal(
                 Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "migrations"), "*.sql").Length.ToString(),
@@ -235,14 +235,14 @@ public sealed class MigrationChecksumTests
 
             DatabaseUpgradeReport report = await DatabaseUpgradeRunner.UpgradeAsync(root, confirm: true);
 
-            Assert.Equal([19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46], report.AppliedVersions);
+            Assert.Equal([19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49], report.AppliedVersions);
             Assert.NotNull(report.Backup);
             Assert.True(File.Exists(report.Backup));
             await using var verify = new SqliteConnection($"Data Source={database};Mode=ReadOnly");
             await verify.OpenAsync();
             Assert.Equal("LocalStorage", await ScalarAsync(verify, "SELECT SourceType FROM Libraries"));
             Assert.Equal("Online", await ScalarAsync(verify, "SELECT AvailabilityStatus FROM Libraries"));
-            Assert.Equal("46", await ScalarAsync(verify, "SELECT Value FROM DatabaseMetadata WHERE Key='SchemaVersion'"));
+            Assert.Equal("49", await ScalarAsync(verify, "SELECT Value FROM DatabaseMetadata WHERE Key='SchemaVersion'"));
             Assert.Equal(string.Empty, await ScalarAsync(verify, "SELECT RenamedByLmm FROM MediaFiles LIMIT 1"));
         } finally {
             SqliteConnection.ClearAllPools();
@@ -261,7 +261,7 @@ public sealed class MigrationChecksumTests
             await using var verify = new SqliteConnection($"Data Source={database};Mode=ReadWrite");
             await verify.OpenAsync();
 
-            Assert.Equal("46", await ScalarAsync(verify, "SELECT Value FROM DatabaseMetadata WHERE Key='SchemaVersion'"));
+            Assert.Equal("49", await ScalarAsync(verify, "SELECT Value FROM DatabaseMetadata WHERE Key='SchemaVersion'"));
             Assert.Equal("4", await ScalarAsync(verify, "SELECT COUNT(*) FROM ActorCategories"));
             Assert.Equal("国产网红 / 博主", await ScalarAsync(verify, "SELECT Name FROM ActorCategories WHERE SortOrder=0"));
 
@@ -306,10 +306,10 @@ public sealed class MigrationChecksumTests
 
             DatabaseUpgradeReport report = await DatabaseUpgradeRunner.UpgradeAsync(root, confirm: true);
 
-            Assert.Equal([41, 42, 43, 44, 45, 46], report.AppliedVersions);
+            Assert.Equal([41, 42, 43, 44, 45, 46, 47, 48, 49], report.AppliedVersions);
             await using var verify = new SqliteConnection($"Data Source={database};Mode=ReadOnly");
             await verify.OpenAsync();
-            Assert.Equal("46", await ScalarAsync(verify, "SELECT Value FROM DatabaseMetadata WHERE Key='SchemaVersion'"));
+            Assert.Equal("49", await ScalarAsync(verify, "SELECT Value FROM DatabaseMetadata WHERE Key='SchemaVersion'"));
             Assert.Equal("Unknown", await ScalarAsync(verify, "SELECT AvatarFetchStatus FROM Actors WHERE Name='Legacy Actor'"));
             Assert.Equal(string.Empty, await ScalarAsync(verify, "SELECT COALESCE(AvatarFetchReason,'') FROM Actors WHERE Name='Legacy Actor'"));
             Assert.Equal("ok", await ScalarAsync(verify, "PRAGMA integrity_check"));
@@ -343,10 +343,10 @@ public sealed class MigrationChecksumTests
 
             DatabaseUpgradeReport report = await DatabaseUpgradeRunner.UpgradeAsync(root, confirm: true);
 
-            Assert.Equal([42, 43, 44, 45, 46], report.AppliedVersions);
+            Assert.Equal([42, 43, 44, 45, 46, 47, 48, 49], report.AppliedVersions);
             await using var verify = new SqliteConnection($"Data Source={database};Mode=ReadOnly");
             await verify.OpenAsync();
-            Assert.Equal("46", await ScalarAsync(verify, "SELECT Value FROM DatabaseMetadata WHERE Key='SchemaVersion'"));
+            Assert.Equal("49", await ScalarAsync(verify, "SELECT Value FROM DatabaseMetadata WHERE Key='SchemaVersion'"));
             Assert.Equal("1", await ScalarAsync(verify, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='FolderCollectionCovers'"));
             Assert.Equal("ok", await ScalarAsync(verify, "PRAGMA integrity_check"));
             Assert.Equal("0", await ScalarAsync(verify, "SELECT COUNT(*) FROM pragma_foreign_key_check"));
@@ -382,10 +382,10 @@ public sealed class MigrationChecksumTests
 
             DatabaseUpgradeReport report = await DatabaseUpgradeRunner.UpgradeAsync(root, confirm: true);
 
-            Assert.Equal([43, 44, 45, 46], report.AppliedVersions);
+            Assert.Equal([43, 44, 45, 46, 47, 48, 49], report.AppliedVersions);
             await using var verify = new SqliteConnection($"Data Source={database};Mode=ReadOnly");
             await verify.OpenAsync();
-            Assert.Equal("46", await ScalarAsync(verify, "SELECT Value FROM DatabaseMetadata WHERE Key='SchemaVersion'"));
+            Assert.Equal("49", await ScalarAsync(verify, "SELECT Value FROM DatabaseMetadata WHERE Key='SchemaVersion'"));
             Assert.Equal("4", await ScalarAsync(verify,
                 "SELECT COUNT(*) FROM pragma_table_info('Actors') WHERE name IN ('Measurements','BloodType','DebutDate','SourceUrl')"));
             Assert.Equal("Sample Actress", await ScalarAsync(verify, "SELECT Name FROM Actors WHERE Name='Sample Actress'"));
@@ -420,10 +420,10 @@ public sealed class MigrationChecksumTests
 
             DatabaseUpgradeReport report = await DatabaseUpgradeRunner.UpgradeAsync(root, confirm: true);
 
-            Assert.Equal([44, 45, 46], report.AppliedVersions);
+            Assert.Equal([44, 45, 46, 47, 48, 49], report.AppliedVersions);
             await using var verify = new SqliteConnection($"Data Source={database}");
             await verify.OpenAsync();
-            Assert.Equal("46", await ScalarAsync(verify, "SELECT Value FROM DatabaseMetadata WHERE Key='SchemaVersion'"));
+            Assert.Equal("49", await ScalarAsync(verify, "SELECT Value FROM DatabaseMetadata WHERE Key='SchemaVersion'"));
             Assert.Equal("1", await ScalarAsync(verify, "SELECT COUNT(*) FROM pragma_table_info('Libraries') WHERE name='IsReadOnlySidecar'"));
             Assert.Equal("0", await ScalarAsync(verify, "SELECT IsReadOnlySidecar FROM Libraries WHERE Name='ExistingStd'"));
             await ExecuteAsync(verify, "INSERT INTO Libraries(Name,IsEnabled,SortOrder,CreatedAt,UpdatedAt,LibraryType,IsFolder,IsReadOnlySidecar) VALUES('EmbyLib',1,1,'now','now','Local',0,1)");
@@ -460,10 +460,10 @@ public sealed class MigrationChecksumTests
 
             DatabaseUpgradeReport report = await DatabaseUpgradeRunner.UpgradeAsync(root, confirm: true);
 
-            Assert.Equal([45, 46], report.AppliedVersions);
+            Assert.Equal([45, 46, 47, 48, 49], report.AppliedVersions);
             await using var verify = new SqliteConnection($"Data Source={database}");
             await verify.OpenAsync();
-            Assert.Equal("46", await ScalarAsync(verify, "SELECT Value FROM DatabaseMetadata WHERE Key='SchemaVersion'"));
+            Assert.Equal("49", await ScalarAsync(verify, "SELECT Value FROM DatabaseMetadata WHERE Key='SchemaVersion'"));
             Assert.Equal("1", await ScalarAsync(verify, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='UserEntityFavorites'"));
             foreach (string validType in new[] { "actor", "genre", "studio", "director", "series" }) {
                 await ExecuteAsync(verify, $"INSERT INTO UserEntityFavorites(EntityType,EntityId,CreatedAt) VALUES('{validType}',101,'2026-12-06T00:00:00Z')");
@@ -501,10 +501,10 @@ public sealed class MigrationChecksumTests
             SqliteConnection.ClearAllPools();
 
             DatabaseUpgradeReport report = await DatabaseUpgradeRunner.UpgradeAsync(root, confirm: true);
-            Assert.Equal([46], report.AppliedVersions);
+            Assert.Equal([46, 47, 48, 49], report.AppliedVersions);
             await using var verify = new SqliteConnection($"Data Source={database}");
             await verify.OpenAsync();
-            Assert.Equal("46", await ScalarAsync(verify, "SELECT Value FROM DatabaseMetadata WHERE Key='SchemaVersion'"));
+            Assert.Equal("49", await ScalarAsync(verify, "SELECT Value FROM DatabaseMetadata WHERE Key='SchemaVersion'"));
             Assert.Equal("1", await ScalarAsync(verify, "SELECT COUNT(*) FROM UserEntityFavorites WHERE EntityType='actor' AND EntityId=7"));
             await ExecuteAsync(verify, "INSERT INTO UserEntityFavorites(EntityType,EntityId,CreatedAt) VALUES('series',88,'2026-12-06T00:00:00Z')");
             Assert.Equal("2", await ScalarAsync(verify, "SELECT COUNT(*) FROM UserEntityFavorites"));
@@ -557,3 +557,4 @@ public sealed class MigrationChecksumTests
     private static string Hash(string value) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
 }
+

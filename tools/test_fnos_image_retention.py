@@ -30,6 +30,23 @@ class ImageRetentionTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_prerelease_release_tag_is_recognized(self):
+        self.compose.write_text("\n".join([
+            "services:",
+            "  server:",
+            "    image: ghcr.io/xiaoxuan19911030-commits/localmediamanager-server:3.5.7-1",
+            "  gateway:",
+            "    image: ghcr.io/xiaoxuan19911030-commits/localmediamanager-gateway:3.5.7-1",
+            "  edge:",
+            "    image: ghcr.io/xiaoxuan19911030-commits/localmediamanager-remote-edge:3.5.7-1",
+            "",
+        ]), encoding="utf-8")
+        self.assertEqual(g.target_refs(self.compose), {
+            f"{g.REGISTRY}localmediamanager-server:3.5.7-1",
+            f"{g.REGISTRY}localmediamanager-gateway:3.5.7-1",
+            f"{g.REGISTRY}localmediamanager-remote-edge:3.5.7-1",
+        })
+
     def test_keeps_current_and_two_newest_versions(self):
         refs = {f"{g.REGISTRY}{service}:{version}" for service in g.SERVICES for version in ("2.3.8", "2.3.7", "2.3.6", "2.3.5")}
         removed = []

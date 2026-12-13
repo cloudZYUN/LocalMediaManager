@@ -15,7 +15,8 @@ public interface IActorProfileProvider
     Task<ProviderConnectionResult> TestConnectionAsync(WebMetadataSettingsDto settings, CancellationToken cancellationToken);
 }
 
-public sealed record ActorProfilePreview(long ActorId, IReadOnlyList<ActorProfileCandidate> Candidates, IReadOnlyList<string> Warnings);
+public sealed record ActorProfilePreview(long ActorId, IReadOnlyList<ActorProfileCandidate> Candidates, IReadOnlyList<string> Warnings,
+    IReadOnlyList<string>? AttemptedSources = null);
 public sealed record ActorProfileCompleteCommand(string? Search = null, int Limit = 24, bool AllActors = false);
 public sealed record ActorProfileCompleteResult(int Checked, int UpdatedProfiles, int DownloadedAvatars, int Skipped, IReadOnlyList<string> Warnings);
 public sealed record ActorProfileCompleteLaunchResult(long TaskId, string Status, int TotalItems, string Message);
@@ -46,27 +47,37 @@ public sealed class ActorProfileProviderService(string databasePath, MetadataPro
         ActorExistingState actor = existing ?? await ReadActorStateAsync(actorId, cancellationToken);
         var candidates = new List<ActorProfileCandidate>();
         var warnings = new List<string>();
+        var attemptedSources = new List<string>();
         if (aiService is not null && (string.IsNullOrWhiteSpace(source) || string.Equals(source, "AI", StringComparison.OrdinalIgnoreCase))) {
             try {
                 ActorProfileCandidate? aiCandidate = await aiService.TryLookupActorProfileAsync(actor.Name, actor.Aliases, cancellationToken);
-                if (aiCandidate is not null && aiCandidate.Confidence >= 0.85)
+                if (aiCandidate is not null && aiCandidate.Confidence >= 0.85) {
+                    attemptedSources.Add("AI");
                     candidates.Add(aiCandidate);
+                }
             } catch (Exception error) when (error is not OperationCanceledException) {
+                attemptedSources.Add("AI");
                 warnings.Add($"AI: {SafeError(error)}");
             }
         }
         foreach ((IActorProfileProvider provider, WebMetadataSettingsDto providerSettings) in await ProvidersAsync(source)) {
             if (!providerSettings.Enabled) continue;
+            attemptedSources.Add(provider.Name);
             try {
                 candidates.AddRange((await provider.SearchAsync(actor.Name, actor.Aliases, providerSettings, cancellationToken))
                     .Where(candidate => candidate.Confidence >= 0.85));
                 if (stopWhenComplete && HasCompleteCoreProfile(actor, candidates))
                     break;
             } catch (Exception error) when (error is not OperationCanceledException) {
-                warnings.Add($"{provider.Name}: {SafeError(error)}");
+                string detail = SafeError(error);
+                string formatted = detail.StartsWith($"{provider.Name}:", StringComparison.OrdinalIgnoreCase)
+                    || detail.StartsWith($"{provider.Name} ", StringComparison.OrdinalIgnoreCase)
+                    ? detail
+                    : $"{provider.Name}: {detail}";
+                warnings.Add(formatted);
             }
         }
-        return new(actorId, candidates, warnings);
+        return new(actorId, candidates, warnings, attemptedSources);
     }
 
     private static bool HasCompleteCoreProfile(ActorExistingState existing, IReadOnlyList<ActorProfileCandidate> candidates)
@@ -227,9 +238,16 @@ public sealed class ActorProfileProviderService(string databasePath, MetadataPro
                         ActorProfileCandidate? candidate = preview.Candidates.FirstOrDefault(value => value.Confidence >= 0.95)
                             ?? (preview.Candidates.Count == 1 ? preview.Candidates[0] : null);
                         if (candidate is null) {
-                            string message = preview.Warnings.FirstOrDefault() ?? $"{actor.Name}: 未找到可自动确认的资料候选。";
-                            warnings.Enqueue(message);
-                            if (onActorLog is not null) await onActorLog(actor, message);
+                            string sourcesSummary = preview.AttemptedSources is { Count: > 0 }
+                                ? $"已查询来源（{string.Join("、", preview.AttemptedSources)}），未找到可自动确认的资料候选。"
+                                : "未启用任何演员资料来源，无法补全资料。";
+                            if (preview.Warnings.Count == 0) {
+                                string message = $"{actor.Name}: {sourcesSummary}";
+                                warnings.Enqueue(message);
+                                if (onActorLog is not null) await onActorLog(actor, sourcesSummary);
+                            } else if (preview.AttemptedSources is { Count: > 1 } && onActorLog is not null) {
+                                await onActorLog(actor, sourcesSummary);
+                            }
                             if (preview.Warnings.Count == 0 && !existingState.HasExtendedChecked0043)
                                 await profiles.MarkExtendedProfileCheckedAsync(actor.Id, actorToken);
                             if (skipAvatarInBatch) {
@@ -496,10 +514,10 @@ public sealed class ActorProfileProviderService(string databasePath, MetadataPro
             string at = DateTimeOffset.UtcNow.ToString("O");
             await using var command = connection.CreateCommand();
             command.CommandText = "UPDATE Actors SET AvatarFetchStatus=$status, AvatarFetchReason=$reason, AvatarCheckedAt=$at, UpdatedAt=$at WHERE Id=$id";
-            command.Parameters.AddWithValue("$status", status);
-            command.Parameters.AddWithValue("$reason", (object?)reason ?? DBNull.Value);
-            command.Parameters.AddWithValue("$at", at);
-            command.Parameters.AddWithValue("$id", actorId);
+            command.Parameters.AddWithValueSafe("$status", status);
+            command.Parameters.AddWithValueSafe("$reason", (object?)reason ?? DBNull.Value);
+            command.Parameters.AddWithValueSafe("$at", at);
+            command.Parameters.AddWithValueSafe("$id", actorId);
             await command.ExecuteNonQueryAsync(cancellationToken);
         } catch (SqliteException) {
             // Do not fail actor profile completion if state persistence encounters an older schema.
@@ -535,7 +553,7 @@ public sealed class ActorProfileProviderService(string databasePath, MetadataPro
                    {avatarStatusExpr}{extendedExpr}{sourcesExpr}
               FROM Actors WHERE Id=$id AND Id>0
             """;
-        command.Parameters.AddWithValue("$id", actorId);
+        command.Parameters.AddWithValueSafe("$id", actorId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken)) throw new KeyNotFoundException($"Actor {actorId} was not found.");
         string name = reader.GetString(0);
@@ -582,8 +600,8 @@ public sealed class ActorProfileProviderService(string databasePath, MetadataPro
         });
         await using var count = connection.CreateCommand();
         count.CommandText = $"SELECT COUNT(*) FROM Actors a WHERE {BuildMissingActorPredicate(hasValidationCol, hasAvatarStatusCol, hasExtended0043)}";
-        count.Parameters.AddWithValue("$search", search);
-        count.Parameters.AddWithValue("$like", $"%{EscapeLike(search)}%");
+        count.Parameters.AddWithValueSafe("$search", search);
+        count.Parameters.AddWithValueSafe("$like", $"%{EscapeLike(search)}%");
         int total = Convert.ToInt32(await count.ExecuteScalarAsync(cancellationToken));
         return command.AllActors ? total : Math.Min(total, Math.Clamp(command.Limit, 1, 50));
     }
@@ -637,9 +655,9 @@ public sealed class ActorProfileProviderService(string databasePath, MetadataPro
                ) DESC,a.Name
              LIMIT $limit
             """;
-        command.Parameters.AddWithValue("$search", search);
-        command.Parameters.AddWithValue("$like", $"%{EscapeLike(search)}%");
-        command.Parameters.AddWithValue("$limit", limit);
+        command.Parameters.AddWithValueSafe("$search", search);
+        command.Parameters.AddWithValueSafe("$like", $"%{EscapeLike(search)}%");
+        command.Parameters.AddWithValueSafe("$limit", limit);
         var result = new List<ActorProfileTarget>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken)) result.Add(new(reader.GetInt64(0), reader.GetString(1)));
@@ -657,7 +675,7 @@ public sealed class ActorProfileProviderService(string databasePath, MetadataPro
              GROUP BY Code
              ORDER BY MAX(COALESCE(m.UpdatedAt,m.CreatedAt,'')) DESC LIMIT 8
             """;
-        command.Parameters.AddWithValue("$actor", actorId);
+        command.Parameters.AddWithValueSafe("$actor", actorId);
         var result = new List<string>();
         await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken)) result.Add(reader.GetString(0));
@@ -677,7 +695,7 @@ public sealed class ActorProfileProviderService(string databasePath, MetadataPro
     private static string NormalizeActorName(string value) => Regex.Replace(value ?? "", @"[\s・･·（）()]", "").ToUpperInvariant();
 }
 
-public sealed class AmaneActorProfileProvider(IHttpClientFactory clients, MetadataProviderSettingsService? settingsService = null) : IActorProfileProvider
+public sealed class AmaneActorProfileProvider(IHttpClientFactory? clients = null, MetadataProviderSettingsService? settingsService = null) : IActorProfileProvider
 {
     private const int ActorTaskBudgetSeconds = 35;
     private static readonly TimeSpan PendingTaskTtl = TimeSpan.FromMinutes(15);
@@ -707,7 +725,7 @@ public sealed class AmaneActorProfileProvider(IHttpClientFactory clients, Metada
                     if (matches.Count > 0) break;
                 }
             }
-            if (matches.Count == 0) throw new InvalidOperationException("Amane 演员资料未命中严格匹配的姓名或别名；未提交演员任务。");
+            if (matches.Count == 0) return [];
             if (matches.Count != 1) throw new InvalidOperationException($"Amane 演员搜索存在 {matches.Count} 个严格匹配结果，无法确认唯一身份；未提交任务。");
             AmaneActorCandidate match = matches[0];
             string key = new Uri(settings.BaseUrl).GetLeftPart(UriPartial.Authority) + "/" + match.Id;
@@ -806,7 +824,7 @@ public sealed class AmaneActorProfileProvider(IHttpClientFactory clients, Metada
     }
     private HttpClient CreateClient(WebMetadataSettingsDto settings, ProviderNetworkSettingsDto network)
     {
-        if (network.ProxyMode.Equals("System", StringComparison.OrdinalIgnoreCase))
+        if (clients is not null && network.ProxyMode.Equals("System", StringComparison.OrdinalIgnoreCase))
             return clients.CreateClient("Amane");
         return ProviderHttpClients.Create(Math.Clamp(settings.TimeoutSeconds, 10, 35), ProviderHttpClients.ForEndpoint(settings.BaseUrl, network));
     }
@@ -909,7 +927,7 @@ public sealed class AmaneActorProfileProvider(IHttpClientFactory clients, Metada
         try {
             ProviderNetworkSettingsDto network = settingsService is null ? ProviderNetworkSettingsDto.Default : await settingsService.ReadNetworkAsync();
             using HttpClient client = CreateClient(settings, network);
-            client.Timeout = TimeSpan.FromSeconds(Math.Clamp(settings.TimeoutSeconds, 10, 35));
+            client.Timeout = TimeSpan.FromSeconds(Math.Clamp(settings.TimeoutSeconds, 5, 180));
             var api = new AmaneApiClient(client, settings.BaseUrl, settings.Cookie);
             AmaneConnection connection = await api.InspectAsync(token);
             _ = await api.SearchActorsAsync("LMM-actor-contract-probe", token);
@@ -941,7 +959,7 @@ public sealed class AmaneActorProfileProvider(IHttpClientFactory clients, Metada
         ? urls.EnumerateObject().Where(item => item.Value.ValueKind == JsonValueKind.String).Select(item => item.Value.GetString()).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)) ?? "amane://actor" : "amane://actor";
 }
 
-public sealed class MetaTubeActorProfileProvider(IHttpClientFactory clients, MetadataProviderSettingsService? settingsService = null) : IActorProfileProvider
+public sealed class MetaTubeActorProfileProvider(IHttpClientFactory? clients = null, MetadataProviderSettingsService? settingsService = null) : IActorProfileProvider
 {
     private static readonly string[] ProviderPreference = ["Gfriends", "AVBASE", "XSlist", "JavDB", "FANZA"];
     public string Name => "MetaTube";
@@ -1040,6 +1058,7 @@ public sealed class MetaTubeActorProfileProvider(IHttpClientFactory clients, Met
         try {
             ProviderNetworkSettingsDto network = settingsService is null ? ProviderNetworkSettingsDto.Default : await settingsService.ReadNetworkAsync();
             using HttpClient client = CreateClient(settings, network);
+            client.Timeout = TimeSpan.FromSeconds(Math.Clamp(settings.TimeoutSeconds, 5, 180));
             using HttpResponseMessage response = await client.GetAsync(new Uri(settings.BaseUrl.TrimEnd('/') + "/"), cancellationToken);
             bool ok = response.IsSuccessStatusCode || response.StatusCode == HttpStatusCode.NotFound;
             return new(ok, Name, ok ? "MetaTube 演员 API 可用" : $"HTTP {(int)response.StatusCode}", watch.ElapsedMilliseconds);
@@ -1050,7 +1069,7 @@ public sealed class MetaTubeActorProfileProvider(IHttpClientFactory clients, Met
 
     private HttpClient CreateClient(WebMetadataSettingsDto settings, ProviderNetworkSettingsDto network)
     {
-        HttpClient client = network.ProxyMode.Equals("System", StringComparison.OrdinalIgnoreCase)
+        HttpClient client = clients is not null && network.ProxyMode.Equals("System", StringComparison.OrdinalIgnoreCase)
             ? clients.CreateClient("MetaTube")
             : ProviderHttpClients.Create(Math.Clamp(settings.TimeoutSeconds, 10, 30), ProviderHttpClients.ForEndpoint(settings.BaseUrl, network));
         client.Timeout = TimeSpan.FromSeconds(Math.Clamp(settings.TimeoutSeconds, 10, 30));
@@ -1117,9 +1136,9 @@ public sealed class ActorProfileCompleteTaskService(
             VALUES('ActorProfileComplete','Pending','Pending',0,$total,0,$payload,$at,$at);
             SELECT last_insert_rowid();
             """;
-        create.Parameters.AddWithValue("$total", total);
-        create.Parameters.AddWithValue("$payload", payload);
-        create.Parameters.AddWithValue("$at", Now());
+        create.Parameters.AddWithValueSafe("$total", total);
+        create.Parameters.AddWithValueSafe("$payload", payload);
+        create.Parameters.AddWithValueSafe("$at", Now());
         long id = Convert.ToInt64(await create.ExecuteScalarAsync(cancellationToken));
         await logs.WriteAsync(id, "Info", normalized.AllActors
             ? $"演员信息补全任务已创建，将检查全部 {total} 个资料不完整的演员。"
@@ -1156,6 +1175,7 @@ public sealed class ActorProfileCompleteTaskService(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var errorBackoff = new WorkerErrorBackoff("Actor profile worker");
         try { await SqliteBusyRetry.ExecuteAsync(RecoverInterruptedAsync, stoppingToken); }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
         catch (Exception error) { Console.Error.WriteLine($"Actor profile recovery skipped: {error}"); }
@@ -1164,6 +1184,7 @@ public sealed class ActorProfileCompleteTaskService(
                 await SqlitePriority.WaitForBackgroundTurnAsync(stoppingToken);
                 long wakeVersion = TaskQueueWakeup.Capture(TaskQueueWakeup.ActorProfile);
                 long? id = await SqliteBusyRetry.ExecuteAsync(ClaimAsync, stoppingToken);
+                errorBackoff.Reset();
                 if (id is null) { await TaskQueueWakeup.WaitAsync(TaskQueueWakeup.ActorProfile, wakeVersion, TimeSpan.FromSeconds(3), stoppingToken); continue; }
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
                 cancellations[id.Value] = linked;
@@ -1172,7 +1193,7 @@ public sealed class ActorProfileCompleteTaskService(
                 catch (Exception error) { await FailAsync(id.Value, error); }
                 finally { cancellations.TryRemove(id.Value, out _); }
             } catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
-            catch (Exception error) { Console.Error.WriteLine($"Actor profile worker: {error}"); await Task.Delay(1000, stoppingToken); }
+            catch (Exception error) { await errorBackoff.DelayAfterFailureAsync(error, stoppingToken); }
         }
     }
 
@@ -1181,6 +1202,7 @@ public sealed class ActorProfileCompleteTaskService(
         ActorProfileCompleteCommand command = await ReadCommandAsync(id, token);
         int completed = 0;
         bool paused = false;
+        var emittedWarnings = new System.Collections.Concurrent.ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
         await logs.WriteAsync(id, "Info", "开始补全演员资料与头像。", token);
         ActorProfileCompleteResult result = await profiles.CompleteMissingAsync(command, token,
             async (index, total, actor) => {
@@ -1191,9 +1213,12 @@ public sealed class ActorProfileCompleteTaskService(
                 await UpdateProgressAsync(id, "Running", total, currentDone, total == 0 ? 100 : Math.Round(currentDone * 100d / total, 2), actor.Name, token);
                 await logs.EnqueueDetachedAsync(id, "Info", $"正在检查：{actor.Name}", token);
             },
-            async (actor, message) => await logs.EnqueueDetachedAsync(id,
-                message.Contains("失败") || message.Contains("验证") || message.Contains("未找到") || message.Contains("超时") || message.Contains("HTTP ") ? "Warning" : "Info",
-                $"{actor.Name}: {message}", token),
+            async (actor, message) => {
+                bool isWarning = message.Contains("失败") || message.Contains("验证") || message.Contains("未找到") || message.Contains("超时") || message.Contains("HTTP ");
+                string formatted = $"{actor.Name}: {message}";
+                if (isWarning) emittedWarnings.TryAdd(formatted, 0);
+                await logs.EnqueueDetachedAsync(id, isWarning ? "Warning" : "Info", formatted, token);
+            },
             async ct => {
                 await using SqliteConnection checkConn = await OpenAsync(SqliteOpenMode.ReadOnly, ct);
                 string? current = await ScalarTextAsync(checkConn, "SELECT Status FROM Tasks WHERE Id=$id", ("$id", id));
@@ -1215,7 +1240,10 @@ public sealed class ActorProfileCompleteTaskService(
              WHERE Id=$id AND Status IN ('Preparing','Running')
             """, ("$status", status), ("$completed", completed), ("$result", JsonSerializer.Serialize(result)), ("$summary", summary), ("$at", Now()), ("$id", id));
         await logs.WriteAsync(id, "Info", summary, token);
-        foreach (string warning in result.Warnings) await logs.WriteAsync(id, "Warning", warning, token);
+        foreach (string warning in result.Warnings) {
+            if (emittedWarnings.TryAdd(warning, 0))
+                await logs.WriteAsync(id, "Warning", warning, token);
+        }
     }
 
     private async Task<long?> ClaimAsync(CancellationToken token)
@@ -1288,25 +1316,25 @@ public sealed class ActorProfileCompleteTaskService(
     private static async Task ExecuteAsync(SqliteConnection connection, string sql, params (string Name, object? Value)[] parameters)
     {
         await using SqliteCommand command = connection.CreateCommand(); command.CommandText = sql;
-        foreach ((string name, object? value) in parameters) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        foreach ((string name, object? value) in parameters) command.Parameters.AddWithValueSafe(name, value ?? DBNull.Value);
         await command.ExecuteNonQueryAsync();
     }
     private static async Task<long> ScalarLongAsync(SqliteConnection connection, string sql, params (string Name, object? Value)[] parameters)
     {
         await using SqliteCommand command = connection.CreateCommand(); command.CommandText = sql;
-        foreach ((string name, object? value) in parameters) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        foreach ((string name, object? value) in parameters) command.Parameters.AddWithValueSafe(name, value ?? DBNull.Value);
         return Convert.ToInt64(await command.ExecuteScalarAsync() ?? 0L);
     }
     private static async Task<string?> ScalarTextAsync(SqliteConnection connection, string sql, params (string Name, object? Value)[] parameters)
     {
         await using SqliteCommand command = connection.CreateCommand(); command.CommandText = sql;
-        foreach ((string name, object? value) in parameters) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        foreach ((string name, object? value) in parameters) command.Parameters.AddWithValueSafe(name, value ?? DBNull.Value);
         return (await command.ExecuteScalarAsync())?.ToString();
     }
     private static string Now() => DateTimeOffset.UtcNow.ToString("O");
 }
 
-public sealed class MinnanoActorProfileProvider(IHttpClientFactory clients, MetadataProviderSettingsService? settingsService = null) : IActorProfileProvider
+public sealed class MinnanoActorProfileProvider(IHttpClientFactory? clients = null, MetadataProviderSettingsService? settingsService = null) : IActorProfileProvider
 {
     public const string DefaultBaseUrl = "https://www.minnano-av.com/";
     public string Name => "Minnano";
@@ -1339,11 +1367,11 @@ public sealed class MinnanoActorProfileProvider(IHttpClientFactory clients, Meta
     public async Task<ProviderConnectionResult> TestConnectionAsync(WebMetadataSettingsDto settings, CancellationToken cancellationToken) =>
         await TestAsync(clients, Name, settings, cancellationToken, settingsService is null ? null : await settingsService.ReadNetworkAsync());
 
-    internal static HttpClient ActorHttp(IHttpClientFactory clients, string name, WebMetadataSettingsDto settings, ProviderNetworkSettingsDto? network = null)
+    internal static HttpClient ActorHttp(IHttpClientFactory? clients, string name, WebMetadataSettingsDto settings, ProviderNetworkSettingsDto? network = null)
     {
-        HttpClient client = network is null || network.ProxyMode.Equals("System", StringComparison.OrdinalIgnoreCase)
+        HttpClient client = clients is not null && (network is null || network.ProxyMode.Equals("System", StringComparison.OrdinalIgnoreCase))
             ? clients.CreateClient(name)
-            : ProviderHttpClients.Create(settings.TimeoutSeconds, ProviderHttpClients.ForEndpoint(settings.BaseUrl, network), settings.Cookie);
+            : ProviderHttpClients.Create(settings.TimeoutSeconds, ProviderHttpClients.ForEndpoint(settings.BaseUrl, network ?? ProviderNetworkSettingsDto.Default), settings.Cookie);
         client.Timeout = TimeSpan.FromSeconds(settings.TimeoutSeconds);
         return client;
     }
@@ -1374,7 +1402,7 @@ public sealed class MinnanoActorProfileProvider(IHttpClientFactory clients, Meta
             throw new ProviderNetworkException(uri.Host, uri, error is TaskCanceledException ? $"{uri.Host} 请求超时。" : error.Message, error);
         }
     }
-    internal static async Task<ProviderConnectionResult> TestAsync(IHttpClientFactory clients, string name, WebMetadataSettingsDto settings, CancellationToken token, ProviderNetworkSettingsDto? network = null)
+    internal static async Task<ProviderConnectionResult> TestAsync(IHttpClientFactory? clients, string name, WebMetadataSettingsDto settings, CancellationToken token, ProviderNetworkSettingsDto? network = null)
     {
         var watch = Stopwatch.StartNew();
         try {
@@ -1392,7 +1420,7 @@ public sealed class MinnanoActorProfileProvider(IHttpClientFactory clients, Meta
     private static string NormalizeName(string value) => Regex.Replace(value ?? "", @"[\s・･·]", "").ToUpperInvariant();
 }
 
-public sealed class WikipediaJpActorProfileProvider(IHttpClientFactory clients, MetadataProviderSettingsService? settingsService = null) : IActorProfileProvider
+public sealed class WikipediaJpActorProfileProvider(IHttpClientFactory? clients = null, MetadataProviderSettingsService? settingsService = null) : IActorProfileProvider
 {
     public const string DefaultBaseUrl = "https://ja.wikipedia.org/";
     public string Name => "Wikipedia JP";

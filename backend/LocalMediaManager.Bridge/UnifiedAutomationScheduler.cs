@@ -110,6 +110,9 @@ public sealed class UnifiedAutomationScheduler : BackgroundService
         return occurrenceKey;
     }
 
+    private readonly WorkerErrorBackoff tickErrorBackoff = new("AUTOMATION_SCHEDULER_TICK_FAILED");
+    private readonly WorkerErrorBackoff reconcileErrorBackoff = new("AUTOMATION_RECONCILE_FAILED");
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using PeriodicTimer timer = new(pollInterval);
@@ -118,6 +121,7 @@ public sealed class UnifiedAutomationScheduler : BackgroundService
             try
             {
                 await TickAsync(stoppingToken);
+                tickErrorBackoff.Reset();
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -125,7 +129,7 @@ public sealed class UnifiedAutomationScheduler : BackgroundService
             }
             catch (Exception error)
             {
-                Console.Error.WriteLine($"AUTOMATION_SCHEDULER_TICK_FAILED: {error.Message}");
+                _ = tickErrorBackoff.RecordFailure(error);
             }
             try
             {
@@ -153,10 +157,11 @@ public sealed class UnifiedAutomationScheduler : BackgroundService
                     pendingBatchTaskIds.TryRemove(pending.Key, out _);
                 }
             }
+            reconcileErrorBackoff.Reset();
         }
         catch (Exception ex) when (ex is SqliteException or IOException)
         {
-            Console.Error.WriteLine($"AUTOMATION_RECONCILE_FAILED: {ex.Message}");
+            _ = reconcileErrorBackoff.RecordFailure(ex);
         }
         IReadOnlyList<AutomationPlan> plans;
         try { plans = await store.ReadPlansAsync(token); } catch (Exception ex) when (ex is SqliteException or IOException) { Console.Error.WriteLine($"AUTOMATION_SCHEDULER_READ_FAILED: {ex.Message}"); return; }

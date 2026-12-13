@@ -78,7 +78,7 @@ public sealed class CoverResolver(string databasePath)
                        CASE WHEN ImageType='Poster' THEN IsLocked ELSE 0 END DESC,
                        IsPrimary DESC, Id DESC
                     """;
-                images.Parameters.AddWithValue("$movie", movieId);
+                images.Parameters.AddWithValueSafe("$movie", movieId);
                 if (diagEnabled)
                     PerformanceDiagnosticsRuntime.Service!.Record("Image", "Database", "SQLITE_FIRST_COMMAND_START", 0,
                         "Started", null, OpenMetadata());
@@ -126,7 +126,7 @@ public sealed class CoverResolver(string databasePath)
             if (hasGeneratedCoverInfo) {
                 await using SqliteCommand generated = connection.CreateCommand();
                 generated.CommandText = "SELECT SourceVideoPath,SourceVideoSize,SourceVideoModifiedTime,GeneratedCoverPath FROM GeneratedCoverInfo WHERE MovieId=$movie";
-                generated.Parameters.AddWithValue("$movie", movieId);
+                generated.Parameters.AddWithValueSafe("$movie", movieId);
                 using IDisposable sqlStage = diagEnabled
                     ? PerformanceDiagnosticsRuntime.BeginSpan("Image", "Database", "IMAGE_SQL_QUERY", null, new Dictionary<string, object?> { ["query"] = "generated" })
                     : EmptyDisposable.Instance;
@@ -139,7 +139,7 @@ public sealed class CoverResolver(string databasePath)
             if (includeThumbnailCache && candidates.Count > 0) {
                 await using SqliteCommand cached = connection.CreateCommand();
                 cached.CommandText = "SELECT Id,SourceImagePath,CachePath FROM ImageCacheEntries WHERE MovieId=$movie AND CacheKind='CardThumbnailV6' ORDER BY Id DESC";
-                cached.Parameters.AddWithValue("$movie", movieId);
+                cached.Parameters.AddWithValueSafe("$movie", movieId);
                 using IDisposable sqlStage = diagEnabled
                     ? PerformanceDiagnosticsRuntime.BeginSpan("Image", "Database", "IMAGE_SQL_QUERY", null, new Dictionary<string, object?> { ["query"] = "cached" })
                     : EmptyDisposable.Instance;
@@ -231,7 +231,7 @@ public sealed class CoverResolver(string databasePath)
         await using (SqliteConnection connection = await OpenAsync(token))
         await using (SqliteCommand command = connection.CreateCommand()) {
             command.CommandText = "SELECT FilePath FROM Images WHERE MovieId=$movie AND ImageType='Poster' AND FilePath IS NOT NULL AND COALESCE(SourceProvider,'')<>'LegacyFile'";
-            command.Parameters.AddWithValue("$movie", movieId);
+            command.Parameters.AddWithValueSafe("$movie", movieId);
             if (PerformanceDiagnosticsRuntime.Service?.Enabled == true)
                 PerformanceDiagnosticsRuntime.Service.Record("Image", "Database", "SQLITE_FIRST_COMMAND_START", 0,
                     "Started", null, OpenMetadata());

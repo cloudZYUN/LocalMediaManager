@@ -20,19 +20,12 @@ internal static class ProviderHttpClients
         return new HttpClient(handler, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(timeout) };
     }
 
-    public static ProviderNetworkSettingsDto ForEndpoint(string baseUrl, ProviderNetworkSettingsDto? network)
-    {
-        ProviderNetworkSettingsDto clean = MetadataProviderSettingsService.NormalizeNetwork(network ?? ProviderNetworkSettingsDto.Default);
-        if (clean.ProxyMode.Equals("Direct", StringComparison.OrdinalIgnoreCase)
-            || !Uri.TryCreate(baseUrl, UriKind.Absolute, out Uri? uri)
-            || !IsInternalHost(uri.Host))
-            return clean;
-        return ProviderNetworkSettingsDto.Default with { ProxyMode = "Direct" };
-    }
+    public static ProviderNetworkSettingsDto ForEndpoint(string baseUrl, ProviderNetworkSettingsDto? network) =>
+        NetworkChannelPolicy.ForEndpoint(baseUrl, network);
 
     internal static bool IsInternalHost(string host)
     {
-        string trimmed = (host ?? string.Empty).Trim().TrimEnd('.');
+        string trimmed = (host ?? string.Empty).Trim().TrimEnd('.').Trim('[', ']');
         if (string.IsNullOrWhiteSpace(trimmed)) return true;
         if (trimmed.Equals("localhost", StringComparison.OrdinalIgnoreCase) || !trimmed.Contains('.')) return true;
         if (!IPAddress.TryParse(trimmed, out IPAddress? address))
@@ -116,9 +109,40 @@ internal static class ProviderHttpClients
             handler.Proxy = proxy;
             return;
         }
-        if (clean.ProxyMode.Equals("System", StringComparison.OrdinalIgnoreCase)
-            && ResolveProxyUri(explicitProxyUrl, includeImageEnvFallbacks) is { } envProxy) {
-            handler.Proxy = new PublicResourceProxy(envProxy);
+        if (clean.ProxyMode.Equals("System", StringComparison.OrdinalIgnoreCase)) {
+            if (ResolveProxyUri(explicitProxyUrl, includeImageEnvFallbacks) is { } envProxy)
+                handler.Proxy = new PublicResourceProxy(envProxy);
+            else
+                handler.Proxy = new SystemResourceProxy();
         }
     }
+}
+
+/// <summary>
+/// Resolves the current system proxy for every request (not once at DI startup),
+/// and always bypasses loopback/private LAN services. This is what keeps a
+/// newly-enabled system proxy visible without restarting the Bridge, while
+/// local Amane/MetaTube/Javinizer services remain reachable.
+/// </summary>
+internal sealed class SystemResourceProxy : IWebProxy
+{
+    public ICredentials? Credentials { get; set; } = CredentialCache.DefaultCredentials;
+
+    public Uri GetProxy(Uri destination)
+    {
+        if (IsBypassed(destination)) return destination;
+        try {
+            IWebProxy system = WebRequest.GetSystemWebProxy();
+            system.Credentials ??= Credentials;
+            if (system.IsBypassed(destination)) return destination;
+            Uri? candidate = system.GetProxy(destination);
+            return candidate is null || Uri.Compare(candidate, destination, UriComponents.AbsoluteUri,
+                UriFormat.SafeUnescaped, StringComparison.OrdinalIgnoreCase) == 0 ? destination : candidate;
+        } catch {
+            return destination;
+        }
+    }
+
+    public bool IsBypassed(Uri destination) =>
+        destination.Scheme is not ("http" or "https") || ProviderHttpClients.IsInternalHost(destination.Host);
 }

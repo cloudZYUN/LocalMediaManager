@@ -23,7 +23,7 @@ try {
   if ([string]::IsNullOrWhiteSpace($Version)) {
     $Version = (Get-Content -Raw -LiteralPath (Join-Path $repoRoot 'VERSION') -Encoding utf8).Trim()
   }
-  if ($Version -notmatch '^[0-9]\.[0-9]\.[0-9]$') {
+  if ($Version -notmatch '^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(?:\.[0-9]{1,3})?$') {
     throw "Invalid release version (must be x.y.z with single digits): $Version"
   }
 

@@ -1,44 +1,90 @@
+using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 
 namespace LocalMediaManager.Bridge;
 
-public sealed record SyncFailureSummary(string Category, string Label, string Advice, string? Detail, string? FailedAt = null, long? TaskId = null);
+public sealed record SyncFailureSummary(string Category, string Label, string Advice, string? Detail,
+    string? FailedAt = null, long? TaskId = null, string? Provider = null, string? ProxyMode = null, int? HttpStatus = null);
 
 public static class MetadataSyncFailureCatalog
 {
     public static SyncFailureSummary Classify(string? status, string? errorMessage, Exception? error = null, string? failedAt = null, long? taskId = null)
     {
         string text = errorMessage?.Trim() ?? error?.Message?.Trim() ?? "";
+        string? provider = DetectProvider(text);
+        string? proxyMode = DetectProxyMode(text);
+        int? httpStatus = DetectHttpStatus(text);
+
+        SyncFailureSummary Make(string category, string label, string advice) =>
+            new(category, label, advice, NullIfEmpty(text), failedAt, taskId, provider, proxyMode, httpStatus);
+
         if (ContainsAny(text, "没有可用于同步的番号", "低于自动同步阈值", "没有番号"))
-            return new("InvalidNumber", "番号无法识别", "请核对文件名或在详情页手动修改番号后重试。", NullIfEmpty(text), failedAt, taskId);
+            return Make("InvalidNumber", "番号无法识别", "请核对文件名或在详情页手动修改番号后重试。");
 
         if (ContainsAny(text, "geo_restricted", "地域受限", "not-available-in-your-region", "日本节点"))
-            return new("GeoRestricted", "日本站点锁区/受限", "检测到 DMM/MGStage 地域受限或 403，请为同步服务代理切换或分流日本节点。", NullIfEmpty(text), failedAt, taskId);
+            return Make("GeoRestricted", "日本站点锁区/受限", "检测到 DMM/MGStage 地域受限或 403，请为同步服务代理切换或分流日本节点。");
 
-        if (ContainsAny(text, "driver-verify", "cloudflare", "cf-chl", "cf-turnstile", "authentication", "401", "403", "unauthorized", "forbidden", "token", "需要验证", "认证失败")
-            || (ContainsAny(text, "cookie") && !ContainsAny(text, "javdb cookie")))
-            return new("VerificationBlocked", "需要验证拦截", "触发了站点验证或认证失败，请前往「设置 → 插件」更新 Cookie / API Token 或切换代理节点。", NullIfEmpty(text), failedAt, taskId);
+        if (ContainsAny(text, "fieldunsupported", "field unsupported", "不支持该字段", "来源不支持", "does not support", "not supported"))
+            return Make("FieldUnsupported", "当前来源不支持该字段", "已启用来源不提供所请求的字段；请启用支持该字段的来源后重试。");
 
-        if (ContainsAny(text, "429", "rate limit", "too many requests", "请求过于频繁", "限流", "限速"))
-            return new("RateLimited", "网站限流", "请求过于频繁被暂时限流，稍后会自动重试。", NullIfEmpty(text), failedAt, taskId);
+        if (ContainsAny(text, "407", "proxy authentication", "代理认证", "proxy connect", "代理连接"))
+            return Make("ProxyError", "代理连接失败", "代理无法连接或认证失败（407）；请检查代理地址、账号密码与当前代理模式。");
 
         if (error is TaskCanceledException or TimeoutException
             || ContainsAny(text, "timeout", "timed out", "超时"))
-            return new("Timeout", "网络或代理超时", "请求超时，请检查网络连接、代理设置或来源服务是否繁忙。", NullIfEmpty(text), failedAt, taskId);
+            return Make("Timeout", "网络或代理超时", $"请求超时（代理模式：{proxyMode ?? "未知"}），请检查网络连接、代理设置或来源服务是否繁忙。");
+
+        if (ContainsAny(text, "connection refused", "actively refused", "no connection could be made", "econnrefused", "连接被拒绝", "端口无监听"))
+            return Make("ConnectionRefused", "连接被拒绝", "本地或远端服务未启动、端口未监听；请确认服务已运行且地址/端口正确。");
+
+        if (ContainsAny(text, "no such host", "name or service not known", "nodename nor servname", "getaddrinfo", "temporary failure in name resolution", "dns"))
+            return Make("DnsError", "域名解析失败", "域名无法解析；请检查 DNS、代理模式与来源地址。");
+
+        if (ContainsAny(text, "ssl", "tls", "certificate", "handshake", "证书", "握手"))
+            return Make("TlsError", "SSL/TLS 握手失败", "SSL/TLS 握手或证书校验失败；请检查代理、系统时间与目标站点证书。");
+
+        if (httpStatus is >= 500 and <= 599
+            || ContainsAny(text, "bad gateway", "service unavailable", "gateway timeout", "internal server error"))
+            return Make("Http5xx", "上游服务异常", $"上游返回 HTTP {httpStatus?.ToString() ?? "5xx"}；请稍后重试，或前往「设置 → 系统诊断」检查来源服务状态。");
+
+        if (ContainsAny(text, "driver-verify", "cloudflare", "cf-chl", "cf-turnstile", "authentication", "401", "403", "unauthorized", "forbidden", "token", "需要验证", "认证失败")
+            || (ContainsAny(text, "cookie") && !ContainsAny(text, "javdb cookie")))
+            return Make("VerificationBlocked", "需要验证拦截", "触发了站点验证或认证失败，请前往「设置 → 插件」更新 Cookie / API Token 或切换代理节点。");
+
+        if (ContainsAny(text, "429", "rate limit", "too many requests", "请求过于频繁", "限流", "限速"))
+            return Make("RateLimited", "网站限流", "请求过于频繁被暂时限流，稍后会自动重试。");
 
         if (ContainsAny(text, "图片写入失败", "nfo 写入失败", "写入失败", "unauthorizedaccess", "access to the path", "disk full", "磁盘", "权限"))
-            return new("WriteError", "资料写入失败", "远端资料已拉取，但本地保存失败，请检查媒体存储目录权限或磁盘空间。", NullIfEmpty(text), failedAt, taskId);
+            return Make("WriteError", "资料写入失败", "远端资料已拉取，但本地保存失败，请检查媒体存储目录权限或磁盘空间。");
 
         if (error is MetadataNoResultException
             || string.Equals(status, "NoResult", StringComparison.OrdinalIgnoreCase)
             || ContainsAny(text, "未找到", "not found", "404", "没有返回匹配结果"))
-            return new("NotFound", "查无此片",
+            return Make("NotFound", "查无此片",
                 ContainsAny(text, "javdb cookie")
                     ? "已启用来源未收录或受限；可在「设置 → 插件 → Amane」补充 JavDB Cookie 或核对番号后在问题页深度重试。"
-                    : "已启用来源未收录该番号，可核对番号或点击「选择候选匹配」手动搜索。",
-                NullIfEmpty(text), failedAt, taskId);
+                    : "已启用来源未收录该番号，可核对番号或点击「选择候选匹配」手动搜索。");
 
-        return new("ServiceError", "来源服务异常", "远端服务当前不可用或返回异常，请前往「设置 → 系统诊断」或「设置 → 插件中心」检查服务状态。", NullIfEmpty(text), failedAt, taskId);
+        return Make("ServiceError", "来源服务异常", "远端服务当前不可用或返回异常，请前往「设置 → 系统诊断」或「设置 → 插件中心」检查服务状态。");
+    }
+
+    private static string? DetectProvider(string text)
+    {
+        foreach (string provider in new[] { "Amane", "MetaTube", "JavBus", "Javinizer", "Minnano", "Wikipedia JP", "Wikipedia" })
+            if (text.Contains(provider, StringComparison.OrdinalIgnoreCase)) return provider;
+        return null;
+    }
+
+    private static string? DetectProxyMode(string text)
+    {
+        Match match = Regex.Match(text, @"(?:代理模式|Proxy\s*Mode|proxy_mode)\s*[:：=]?\s*(System|Manual|Direct)", RegexOptions.IgnoreCase);
+        return match.Success ? match.Groups[1].Value : null;
+    }
+
+    private static int? DetectHttpStatus(string text)
+    {
+        Match match = Regex.Match(text, @"(?:HTTP\s*)?\b([1-5]\d{2})\b", RegexOptions.IgnoreCase);
+        return match.Success && int.TryParse(match.Groups[1].Value, out int status) ? status : null;
     }
 
     public static string SummarizeForCandidateWarning(Exception error)
@@ -68,7 +114,7 @@ public sealed class MetadataAutoSyncFailureService(string databasePath)
                 SELECT COALESCE((SELECT ValueJson FROM AppSettings WHERE Key='metadata.metatube.skipRepeatedResourceFailures'), 'true'),
                        COALESCE((SELECT ConsecutiveSameReasonCount FROM MetadataAutoSyncFailureStats WHERE MovieId=$movie), 0)
                 """;
-            command.Parameters.AddWithValue("$movie", movieId);
+            command.Parameters.AddWithValueSafe("$movie", movieId);
             await using SqliteDataReader reader = await command.ExecuteReaderAsync(token);
             if (!await reader.ReadAsync(token)) return false;
             bool enabled = !reader.IsDBNull(0) && ParseBoolean(reader.GetString(0), true);
@@ -122,9 +168,9 @@ public sealed class MetadataAutoSyncFailureService(string databasePath)
             await using SqliteConnection connection = await OpenAsync(token);
             await using SqliteCommand command = connection.CreateCommand();
             command.CommandText = sql;
-            command.Parameters.AddWithValue("$movie", movieId);
-            command.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O"));
-            foreach ((string name, object? value) in values) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+            command.Parameters.AddWithValueSafe("$movie", movieId);
+            command.Parameters.AddWithValueSafe("$at", DateTimeOffset.UtcNow.ToString("O"));
+            foreach ((string name, object? value) in values) command.Parameters.AddWithValueSafe(name, value ?? DBNull.Value);
             await command.ExecuteNonQueryAsync(token);
         }
         catch (SqliteException)

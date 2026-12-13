@@ -486,13 +486,13 @@ export function useMovieWallBatchControls({
     const targetLabel = allFilteredSelected && !context.folderMode ? '当前筛选结果的' : '已选的'
     if (!(await appConfirm({
       title: '确认批量截图',
-      message: `将为${targetLabel} ${selected.length} 部影片创建截图任务，任务会在后台按顺序执行。`,
+      message: `将为${targetLabel} ${selected.length} 部影片创建截图任务，任务会在后台按顺序执行。若包含网盘影片，将自动切换为防风控低速模式（全局单并发、部间冷却 6 秒、单批最多 50 部，遇风控自动暂停）。`,
       confirmText: '开始生成',
     }))) return
     if (allFilteredSelected && !context.folderMode) {
       setScreenshotBusy(true)
       try {
-        const result = await bridge.createFilteredScreenshots(context.filters)
+        const result = await bridge.createFilteredScreenshots(context.filters, { allowCloud: true })
         onNotice(result.message)
         setFilteredSelectState(null)
         setSelected([])
@@ -558,7 +558,9 @@ export function useMovieWallBatchControls({
           sx={{ fontWeight: 750 }}
         />
         <Button size="small" variant="outlined" onClick={() => toggleSelectPage(items)}>
-          {allSelected ? '取消当前页' : '全选当前页'}
+          {allSelected
+            ? (context.browseMode === 'waterfall' ? '取消已加载' : '取消当前页')
+            : (context.browseMode === 'waterfall' ? '全选已加载' : '全选当前页')}
         </Button>
         <Button
           size="small"

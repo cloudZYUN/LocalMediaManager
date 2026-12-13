@@ -27,7 +27,7 @@ public sealed class AdaptiveMetadataConcurrency
     public AdaptiveMetadataConcurrency(TimeSpan? stableWindow = null)
     {
         this.stableWindow = stableWindow ?? TimeSpan.FromSeconds(20);
-        lanes[MetadataConcurrencyLane.AmanePolling] = new(6, 20);
+        lanes[MetadataConcurrencyLane.AmanePolling] = new(2, 4);
         lanes[MetadataConcurrencyLane.LocalMetadataParse] = new(4, 20);
         lanes[MetadataConcurrencyLane.ImageDownload] = new(12, 25);
         lanes[MetadataConcurrencyLane.MetaTubeSupplement] = new(6, 12);
@@ -36,6 +36,20 @@ public sealed class AdaptiveMetadataConcurrency
     }
 
     public int Capacity(MetadataConcurrencyLane lane) => lanes[lane].Gate.Capacity;
+
+    /// <summary>
+    /// Applies a hard user-configured ceiling to a lane. The lane keeps its
+    /// adaptive back-off/ramp behavior, but it can never climb above this
+    /// maximum (and an already wider gate shrinks immediately).
+    /// </summary>
+    public void SetMaxCapacity(MetadataConcurrencyLane lane, int maximum)
+    {
+        LaneState state = lanes[lane];
+        int clamped = Math.Clamp(maximum, 1, 64);
+        state.SetMaximum(clamped);
+        if (state.Gate.Capacity > clamped)
+            state.Gate.SetCapacity(clamped);
+    }
 
     /// <summary>
     /// True only when a core pipeline lane has accumulated repeated pressure failures within
@@ -84,7 +98,9 @@ public sealed class AdaptiveMetadataConcurrency
     private sealed class LaneState( int initial, int maximum)
     {
         public AdaptiveLaneGate Gate { get; } = new(initial);
-        public int Maximum { get; } = maximum;
+        private int maximumCapacity = maximum;
+        public int Maximum => Volatile.Read(ref maximumCapacity);
+        public void SetMaximum(int value) => Volatile.Write(ref maximumCapacity, Math.Clamp(value, 1, 64));
         private long started;
         private long failures;
         private long lastFailureTicks;

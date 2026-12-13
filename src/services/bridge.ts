@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { isDesktopClient, setClientServerMode, webServerOrigin } from '@/services/clientPlatform'
 import { selectLocalSaveLocation, writeLocalDownload } from '@/services/desktopFileDialogs'
-import { readSuccessfulJson } from '@/services/bridgeResponse'
+import { normalizeBridgeErrorMessage, readSuccessfulJson } from '@/services/bridgeResponse'
 import { configurePerformanceEventSink, performanceDiagnosticsEnabled, performanceOperationHeaders, recordPerformanceEvent, type PerformanceEvent } from '@/services/performanceDiagnostics'
 import { createAbortableResponseCache, isSingleMovieUserStatePath, isUserStateOrPlaybackPath } from '@/services/bridgeRequestPolicy'
 import type { ActorAvatarRefreshResult, ActorCategory, ActorDetail, ActorDuplicateGroup, ActorLinkAllMatchedResult, ActorLinkMatchedResult, ActorMergeResult, ActorProfileCandidate, ActorProfileCompleteLaunchResult, ActorProfilePreview, ActorRecommendation, ActorRecommendationAdoptItem, ActorRecommendationAdoptResult, ActorRepairPreview, AdvancedSearchFilters, AiActorRecommendationFilterResult, AiActorRecommendationItemInput, AllEntitiesPageResult, ApplyMetadataCandidateCommand, BridgeHealth, ClearSuspectPartIndexResult, CoverCrop, DashboardResponse, DuplicateDeleteGroupCommand, DuplicateDeletePreview, DuplicateResults, EmptyActorCleanCommand, EmptyActorCleanPreview, EmptyActorCleanResult, EntityFavoriteResult, EntityPageResult, FavoriteEntityType, FilteredMovieSyncPreview, FilteredMovieSyncResult, GlobalSearchResult, ImageAsset, ImageCacheCleanupResult, ImageCachePreview, ImageCacheRebuildLaunchResult, ImageDisplaySelectionResult, ImageMutationResult, ImageTaskLaunchResult, ImpactPreview, LibraryDeletePreview, LibraryInput, LibraryMissingCleanupPreview, LibraryMissingCleanupResult, LibraryMutationResult, MaintenanceReport, MediaItem, MediaLibrary, MediaPageResult, MetadataCandidateSearchResult, MetadataOverview, MetadataRepairLaunchResult, MetadataRepairPreview, MetadataRepairScanCommand, MovieDetail, MovieMetadataEditorSaveCommand, MovieMetadataEditorSaveResult, MovieMetadataEditorState, MovieMetadataFilenameParseResult, MovieMetadataNfoImportDraft, MovieMetadataNfoPreview, MovieNumberUpdateResult, MultiFileDuplicateResults, MultiFileVisualVerifyResult, MutationResult, NeighborResult, NfoMutationResult, NfoPreview, OrganizerAiShortenResponse, OrganizerLaunchResult, OrganizerLearnRule, OrganizerPreview, PlatformOpenResult, PlaybackRecordCommand, PlaybackSource, RandomMovieResult, RenameKeptDuplicateCommand, RenameKeptDuplicateResult, SafeDeleteLaunchResult, SafeDeletePreview, SafeDeletePreviewCommand, ScanLaunchResult, SeekPreviewInfo, ServerInfo, SmartOrganizationCategoryKey, SmartOrganizationReport, TaskCleanupResult, TaskItem, TaskLogItem, TaskMutationResult, VideoSubtitleList, VisualDuplicateStatus } from '@/types/media'
@@ -33,8 +33,12 @@ import type {
   StorageLayoutMigrationPreview,
   StorageLayoutOnboardingStatus,
 } from '@/types/settings'
-import type { AmaneCookieSyncResult, AmaneCookieTestCommand, AmaneCookieTestResult, AmaneRemoteCookieStatus, AmaneSettings, AmaneToolStatus, AmaneWebSessionResult, AutomationCleanupItem, AutomationPlan, AutomationPlanRun, AutomationScheduleUpdate, BackupCreateCommand, BackupResult, BackupValidation, ClientPlaybackSettings, CustomAutomationPlan, CustomAutomationPlanRequest, DataSafetyOverview, DiagnosticsOverview, FfmpegPluginSettings, FfmpegToolStatus, FnosMediaPathSelection, FnosPathDisplayMappings, FnosScraperDeployCommand, FnosScraperDeployStatus, HealthCheckSnapshot, JavBusMirrorBatchTestResult, LogCleanupPreview, LogCleanupResult, MetaTubeSettings, MediaDirectoryListing, MirrorHealthItem, PerformanceDiagnosticsStart, PerformanceDiagnosticsStatus, PersonDetectionStatus, ProviderConnectionResult, ProviderDiagnosticResult, RenameSettings, RestorePlan, RuntimeStorageInfo, ScraperVersionsOverview, SystemDiagnostic, UnifiedSettings, UnifiedSettingsSaveResult, UpdateCheckResult } from '@/types/settings'
+import type { AmaneCookieSyncResult, AmaneCookieTestCommand, AmaneCookieTestResult, AmaneRemoteCookieStatus, AmaneSettings, AmaneToolStatus, AmaneWebSessionResult, AutomationCleanupItem, AutomationPlan, AutomationPlanRun, AutomationScheduleUpdate, BackupCreateCommand, BackupResult, BackupValidation, ClientPlaybackSettings, CustomAutomationPlan, CustomAutomationPlanRequest, DataSafetyOverview, DiagnosticsOverview, FfmpegPluginSettings, FfmpegToolStatus, FnosMediaPathSelection, FnosPathDisplayMappings, FnosScraperDeployCommand, FnosScraperDeployStatus, FnosScraperLogs, FnosScraperSettingsSyncResult, HealthCheckSnapshot, JavBusMirrorBatchTestResult, LogCleanupPreview, LogCleanupResult, MetaTubeSettings, MediaDirectoryListing, MirrorHealthItem, PerformanceDiagnosticsStart, PerformanceDiagnosticsStatus, PersonDetectionStatus, ProviderConnectionResult, ProviderDiagnosticResult, RenameSettings, RestorePlan, RuntimeStorageInfo, ScraperVersionsOverview, SystemDiagnostic, UnifiedSettings, UnifiedSettingsSaveResult, UpdateCheckResult } from '@/types/settings'
 import type { ProviderDashboardItem, ProviderPlaygroundResult } from '@/types/providerEngine'
+import type { RemoteConnection, RemoteConnectionCommand, RemoteConnectionTestResult, RemoteDirectoryPage } from '@/types/remoteStorage'
+import type { AccessLockResult, AccessLockStatus } from '@/types/accessLock'
+import { clearAccessToken, currentAccessToken } from '@/services/accessTokenStore'
+import { recordFrontendError } from '@/services/frontendErrorBuffer'
 
 const DEFAULT_SERVER_ORIGIN = 'http://127.0.0.1:47831'
 let configuredServerOrigin: string | undefined
@@ -181,19 +185,27 @@ const sessionToken = (refresh = false) => {
 
 function parseBridgeError(body: string, status: number) {
   try {
-    const parsed = JSON.parse(body) as { code?: string; message?: string }
-    return {
-      code: parsed.code,
-      message: parsed.message || body || `Bridge request failed (${status})`,
+    const parsed: unknown = JSON.parse(body)
+    if (typeof parsed === 'string')
+      return { message: normalizeBridgeErrorMessage(parsed) || `Bridge request failed (${status})` }
+    if (parsed && typeof parsed === 'object') {
+      const value = parsed as { code?: string; message?: unknown }
+      const message = typeof value.message === 'string'
+        ? normalizeBridgeErrorMessage(value.message)
+        : normalizeBridgeErrorMessage(body)
+      return { code: value.code, message: message || `Bridge request failed (${status})` }
     }
+    return { message: normalizeBridgeErrorMessage(body) || `Bridge request failed (${status})` }
   } catch {
-    return { message: body || `Bridge request failed (${status})` }
+    return { message: normalizeBridgeErrorMessage(body) || `Bridge request failed (${status})` }
   }
 }
 
 async function request<T>(path: string, init?: RequestInit, retrySession = true, timeoutMs = bridgeRequestTimeoutMs, externalSignal?: AbortSignal, notifyGlobal = true, transientRetries = 2): Promise<T> {
   const startedAt = performanceDiagnosticsEnabled() ? performance.now() : 0
   const headers = new Headers(init?.headers)
+  const accessToken = currentAccessToken()
+  if (accessToken) headers.set('X-LMM-Access-Token', accessToken)
   Object.entries(performanceOperationHeaders()).forEach(([key, value]) => headers.set(key, value))
   const method = (init?.method ?? 'GET').toUpperCase()
   if (path !== '/health') {
@@ -221,6 +233,19 @@ async function request<T>(path: string, init?: RequestInit, retrySession = true,
     }
     const body = await response.text()
     const error = parseBridgeError(body, response.status)
+    if (response.status >= 400 && !path.startsWith('/api/performance-diagnostics/') && !path.startsWith('/api/runtime-logs/')) {
+      recordFrontendError({
+        type: 'api_error',
+        message: `${method} ${path.split('?')[0]} -> HTTP ${response.status}: ${error.message}`,
+        url: path.split('?')[0],
+        status: response.status,
+      })
+    }
+    if (response.status === 401 && error.code === 'ACCESS_LOCKED') {
+      clearAccessToken()
+      window.dispatchEvent(new Event('lmm:access-lock-changed'))
+      throw new Error(error.message || '访问密码锁已开启，请先解锁。')
+    }
     if (response.status === 401 && retrySession && error.code === 'INVALID_SESSION') {
       console.warn('[bridge] Session token was rejected; refreshing once and retrying.', { path, method, status: response.status })
       await sessionToken(true)
@@ -274,13 +299,16 @@ async function request<T>(path: string, init?: RequestInit, retrySession = true,
   }
 }
 
-async function download(path: string, fileName: string): Promise<void> {
-  const headers = new Headers()
+async function download(path: string, fileName: string, init?: RequestInit): Promise<void> {
+  const headers = new Headers(init?.headers)
+  const accessToken = currentAccessToken()
+  if (accessToken) headers.set('X-LMM-Access-Token', accessToken)
   if (clientRuntime?.serverMode !== 'Remote') {
     const token = await sessionToken()
     if (token) headers.set('X-LMM-Session', token)
   }
-  const response = await fetch(`${serverOrigin()}${path}`, { headers })
+  if (init?.body && !(init.body instanceof FormData)) headers.set('Content-Type', 'application/json')
+  const response = await fetch(`${serverOrigin()}${path}`, { ...init, headers })
   if (!response.ok) {
     const error = parseBridgeError(await response.text(), response.status)
     throw new Error(error.message)
@@ -368,17 +396,17 @@ export const bridge = {
   createMovieGroup: (movieIds: number[], canonicalMovieId?: number) => request<{ message: string; groupId: number }>('/api/movie-groups', { method: 'POST', body: JSON.stringify({ movieIds, canonicalMovieId }) }),
   addMovieGroupMembers: (groupId: number, movieIds: number[], canonicalMovieId?: number) => request<{ message: string; groupId: number }>(`/api/movie-groups/${groupId}/members`, { method: 'POST', body: JSON.stringify({ movieIds, canonicalMovieId }) }),
   removeMovieGroupMember: (groupId: number, movieId: number) => request<{ message: string }>(`/api/movie-groups/${groupId}/members/${movieId}`, { method: 'DELETE' }),
-  allSettings: (bypassCache = false) => {
+  allSettings: (bypassCache = false, timeoutMs = bridgeRequestTimeoutMs, transientRetries = 2) => {
     if (bypassCache) {
       invalidateBridgeCache('/api/settings/all')
-      return request<UnifiedSettings>('/api/settings/all')
+      return request<UnifiedSettings>('/api/settings/all', undefined, true, timeoutMs, undefined, true, transientRetries)
     }
-    return cachedGet('/api/settings/all', 30_000, () => request<UnifiedSettings>('/api/settings/all'))
+    return cachedGet('/api/settings/all', 30_000, () => request<UnifiedSettings>('/api/settings/all', undefined, true, timeoutMs, undefined, true, transientRetries))
   },
   defaultSettings: () => request<UnifiedSettings>('/api/settings/defaults'),
   saveAllSettings: (value: UnifiedSettings, createMissingMediaStorageRoot = false) => request<UnifiedSettingsSaveResult>(`/api/settings/all?${new URLSearchParams({ createMissingMediaStorageRoot: String(createMissingMediaStorageRoot) })}`, { method: 'PUT', body: JSON.stringify(value) }),
   saveMetadataHealthRules: (enabledFields: string[]) => request<import('@/types/settings').MetadataHealthSettings>('/api/settings/metadata-health/rules', { method: 'PUT', body: JSON.stringify({ enabledFields }) }),
-  dataSafetyOverview: (signal?: AbortSignal) => request<DataSafetyOverview>('/api/settings/data-safety/overview', undefined, true, bridgeRequestTimeoutMs, signal),
+  dataSafetyOverview: (signal?: AbortSignal, timeoutMs = bridgeRequestTimeoutMs, transientRetries = 2) => request<DataSafetyOverview>('/api/settings/data-safety/overview', undefined, true, timeoutMs, signal, true, transientRetries),
   automationPlans: () => request<AutomationPlan[]>('/api/automation/plans'),
   automationCleanupItems: () => request<AutomationCleanupItem[]>('/api/automation/cleanup/items'),
   automationPlanEnabled: (id: number, enabled: boolean) => request<AutomationPlan>(`/api/automation/plans/${id}/enabled`, { method: 'PUT', body: JSON.stringify({ enabled }) }),
@@ -410,6 +438,15 @@ export const bridge = {
   openPerformanceDiagnosticsDirectory: () => request<PlatformOpenResult>('/api/performance-diagnostics/open-directory', { method: 'POST' }),
   cleanupPerformanceDiagnostics: () => request<{ deletedSessions: number; logDirectory: string }>('/api/performance-diagnostics/cleanup', { method: 'POST' }),
   exportPerformanceDiagnostics: (hideMediaFileNames = true) => download(`/api/performance-diagnostics/export?${new URLSearchParams({ hideMediaFileNames: String(hideMediaFileNames) })}`, `performance-diagnostics-${new Date().toISOString().replace(/[:.]/g, '-')}.zip`),
+  runtimeLogStatus: () => request<import('@/types/settings').RuntimeLogStatus>('/api/runtime-logs/status'),
+  setRuntimeLogMode: (mode: 'normal' | 'verbose') => request<import('@/types/settings').RuntimeLogStatus>('/api/runtime-logs/mode', { method: 'POST', body: JSON.stringify({ mode }) }),
+  exportRuntimeLogBundle: (payload: {
+    hideMediaFileNames: boolean
+    frontendErrors: import('@/types/settings').FrontendErrorEntry[]
+    desktopSnapshot?: import('@/types/settings').DesktopLogSnapshot
+  }) => download('/api/runtime-logs/export', `lmm-logs-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.zip`, { method: 'POST', body: JSON.stringify(payload) }),
+  cleanupRuntimeLogs: () => request<import('@/types/settings').RuntimeLogCleanupResult>('/api/runtime-logs/cleanup', { method: 'POST' }),
+  openRuntimeLogDirectory: () => request<PlatformOpenResult>('/api/runtime-logs/open-directory', { method: 'POST' }),
   checkUpdates: () => request<UpdateCheckResult>('/api/system/update/check', { method: 'POST' }),
   scraperVersions: (force = false) => request<ScraperVersionsOverview>(`/api/settings/providers/versions${force ? '?force=true' : ''}`, undefined, true, 30_000, undefined, false),
   prepareAmaneWebSession: (baseUrl: string, apiToken: string) => request<AmaneWebSessionResult>('/api/settings/providers/amane/web-session', { method: 'POST', body: JSON.stringify({ baseUrl, apiToken }) }, true, bridgeRequestTimeoutMs, undefined, false),
@@ -487,9 +524,25 @@ export const bridge = {
   parseMovieMetadataFromFilename: (movieId: number) => request<MovieMetadataFilenameParseResult>(`/api/videos/${movieId}/metadata-editor/parse-filename`, { method: 'POST' }),
   readMovieMetadataFromNfo: (movieId: number) => request<MovieMetadataNfoImportDraft>(`/api/videos/${movieId}/metadata-editor/read-nfo`, { method: 'POST' }),
   previewMovieMetadataNfo: (movieId: number, command: MovieMetadataEditorSaveCommand) => request<MovieMetadataNfoPreview>(`/api/videos/${movieId}/metadata-editor/nfo-preview`, { method: 'POST', body: JSON.stringify(command) }),
-  replaceActorAvatar: (actorId: number, path: string) => request<ImageMutationResult>(`/api/actors/${actorId}/image/replace`, { method: 'POST', body: JSON.stringify({ path }) }),
-  uploadActorAvatar: (actorId: number, file: Blob, fileName: string) => { const form = new FormData(); form.append('file', file, fileName); return request<ImageMutationResult>(`/api/actors/${actorId}/image/upload`, { method: 'POST', body: form }, true, 120_000) },
-  setActorAvatarFromMovie: (actorId: number, movieId: number) => request<ImageMutationResult>(`/api/actors/${actorId}/image/from-movie`, { method: 'POST', body: JSON.stringify({ movieId }) }),
+  replaceActorAvatar: (actorId: number, path: string, crop?: { x: number; y: number; width: number; height: number }) =>
+    request<ImageMutationResult>(`/api/actors/${actorId}/image/replace`, {
+      method: 'POST',
+      body: JSON.stringify(crop
+        ? { path, cropX: crop.x, cropY: crop.y, cropWidth: crop.width, cropHeight: crop.height }
+        : { path }),
+    }),
+  uploadActorAvatar: (actorId: number, file: Blob, fileName: string, crop?: { x: number; y: number; width: number; height: number }) => {
+    const form = new FormData()
+    form.append('file', file, fileName)
+    if (crop) {
+      form.append('cropX', String(crop.x))
+      form.append('cropY', String(crop.y))
+      form.append('cropWidth', String(crop.width))
+      form.append('cropHeight', String(crop.height))
+    }
+    return request<ImageMutationResult>(`/api/actors/${actorId}/image/upload`, { method: 'POST', body: form }, true, 120_000)
+  },
+  setActorAvatarFromMovie: (actorId: number, movieId: number, crop?: { x: number; y: number; width: number; height: number }) => request<ImageMutationResult>(`/api/actors/${actorId}/image/from-movie`, { method: 'POST', body: JSON.stringify({ movieId, ...(crop ? { cropX: crop.x, cropY: crop.y, cropWidth: crop.width, cropHeight: crop.height } : {}) }) }),
   setScreenshotAsDisplay: (movieId: number, imageId: number, confirmed = false, target: 'wall' | 'detail' | 'both' | 'still' = 'both') => request<ImageDisplaySelectionResult>(`/api/videos/${movieId}/images/${imageId}/set-display`, { method: 'POST', body: JSON.stringify({ confirmed, target }) }),
   coverCrop: (movieId: number) => request<CoverCrop>(`/api/videos/${movieId}/cover-crop`),
   coverCrops: (movieIds: number[], signal?: AbortSignal) => request<Record<string, CoverCrop>>(`/api/videos/cover-crops?ids=${movieIds.join(',')}`, undefined, true, bridgeRequestTimeoutMs, signal),
@@ -633,22 +686,25 @@ export const bridge = {
   resolveFnosMediaFolder: (path: string) => request<FnosMediaPathSelection>('/api/platform/fnos/media-folder/resolve', { method: 'POST', body: JSON.stringify({ path }) }),
   fnosScraperStatus: (refresh = false, signal?: AbortSignal) => request<FnosScraperDeployStatus>(`/api/platform/fnos/scrapers/status${refresh ? '?refresh=true' : ''}`, undefined, true, bridgeRequestTimeoutMs, signal),
   fnosScraperAction: (command: FnosScraperDeployCommand) => request<FnosScraperDeployStatus>('/api/platform/fnos/scrapers/action', { method: 'POST', body: JSON.stringify(command) }),
+  fnosScraperSyncSettings: () => request<FnosScraperSettingsSyncResult>('/api/platform/fnos/scrapers/sync-settings', { method: 'POST' }),
+  getFnosScraperLogs: (service: 'amane' | 'metatube' | 'javinizer' | string, tail = 50, signal?: AbortSignal) =>
+    request<FnosScraperLogs>(`/api/platform/fnos/scrapers/logs?${new URLSearchParams({ service, tail: String(Math.max(1, Math.min(200, tail))) })}`, { signal }),
   mediaDirectories: (path = '/media') => request<MediaDirectoryListing>(`/api/media-directories?${new URLSearchParams({ path })}`),
   createLibrary: (value: LibraryInput) => request<LibraryMutationResult>('/api/libraries', { method: 'POST', body: JSON.stringify(value) }),
   updateLibrary: (libraryId: number, value: LibraryInput) => request<LibraryMutationResult>(`/api/libraries/${libraryId}`, { method: 'PUT', body: JSON.stringify(value) }),
   previewDeleteLibrary: (libraryId: number) => request<LibraryDeletePreview>(`/api/libraries/${libraryId}/delete-preview`),
-  deleteLibrary: (libraryId: number, confirmationToken: string) => request<LibraryMutationResult>(`/api/libraries/${libraryId}/delete`, { method: 'POST', body: JSON.stringify({ confirmationToken }) }),
+  deleteLibrary: (libraryId: number, confirmationToken: string, removeExclusiveMovies = false) => request<LibraryMutationResult>(`/api/libraries/${libraryId}/delete`, { method: 'POST', body: JSON.stringify({ confirmationToken, removeExclusiveMovies }) }),
   previewLibraryMissingCleanup: (libraryId: number) => request<LibraryMissingCleanupPreview>(`/api/libraries/${libraryId}/missing-cleanup-preview`),
   cleanupLibraryMissing: (libraryId: number, confirmationToken: string) => request<LibraryMissingCleanupResult>(`/api/libraries/${libraryId}/missing-cleanup`, { method: 'POST', body: JSON.stringify({ confirmationToken }) }),
-  scanLibrary: (libraryId: number, fullScan = false, autoSync = true) => request<ScanLaunchResult>(`/api/libraries/${libraryId}/scan`, { method: 'POST', body: JSON.stringify({ fullScan, autoSync }) }),
-  scanAllLibraries: (fullScan = false, autoSync = true) => request<ScanLaunchResult>('/api/libraries/scan-all', { method: 'POST', body: JSON.stringify({ fullScan, autoSync }) }),
+  scanLibrary: (libraryId: number, fullScan = false, autoSync = true, forceRefresh = false) => request<ScanLaunchResult>(`/api/libraries/${libraryId}/scan`, { method: 'POST', body: JSON.stringify({ fullScan, autoSync, forceRefresh }) }),
+  scanAllLibraries: (fullScan = false, autoSync = true, forceRefresh = false) => request<ScanLaunchResult>('/api/libraries/scan-all', { method: 'POST', body: JSON.stringify({ fullScan, autoSync, forceRefresh }) }),
   storageLayoutOnboarding: () => request<StorageLayoutOnboardingStatus>('/api/settings/storage-layout/onboarding', undefined, true, 15_000, undefined, false),
   previewStorageLayoutMigration: (command: { libraryId: number; targetMode: 'centralized' | 'per_movie_folder'; includeVideos?: boolean }) =>
     request<StorageLayoutMigrationPreview>('/api/storage-layout/migration/preview', { method: 'POST', body: JSON.stringify({ libraryId: command.libraryId, targetMode: command.targetMode, includeVideos: command.includeVideos ?? true }) }, true, 120_000),
   executeStorageLayoutMigration: (command: { libraryId: number; targetMode: 'centralized' | 'per_movie_folder'; includeVideos: boolean; confirmationToken: string; skipConflicts?: boolean }) =>
     request<StorageLayoutMigrationLaunchResult>('/api/storage-layout/migration/execute', { method: 'POST', body: JSON.stringify({ libraryId: command.libraryId, targetMode: command.targetMode, includeVideos: command.includeVideos, confirmationToken: command.confirmationToken, skipConflicts: command.skipConflicts ?? true }) }, true, 60_000),
   task: (taskId: number, signal?: AbortSignal) => request<TaskItem>(`/api/tasks/${taskId}`, undefined, true, bridgeRequestTimeoutMs, signal),
-  tasksPage: (limit = 50, offset = 0, status = 'all', types = '', signal?: AbortSignal) => request<{ items: TaskItem[]; total: number; limit: number; offset: number; counts: { type: string; status: string; count: number }[] }>(`/api/tasks/page?${new URLSearchParams({ limit: String(limit), offset: String(offset), status, types })}`, undefined, true, bridgeRequestTimeoutMs, signal),
+  tasksPage: (limit = 50, offset = 0, status = 'all', types = '', signal?: AbortSignal, timeoutMs = bridgeRequestTimeoutMs, transientRetries = 2) => request<{ items: TaskItem[]; total: number; limit: number; offset: number; counts: { type: string; status: string; count: number }[] }>(`/api/tasks/page?${new URLSearchParams({ limit: String(limit), offset: String(offset), status, types })}`, undefined, true, timeoutMs, signal, true, transientRetries),
   taskLogs: (taskId: number, limit = 200, signal?: AbortSignal, beforeId?: number) => request<TaskLogItem[]>(`/api/tasks/${taskId}/logs?limit=${limit}${beforeId ? `&beforeId=${beforeId}` : ''}`, undefined, true, bridgeRequestTimeoutMs, signal),
   pauseTask: (taskId: number, localUpdate = false) => request<TaskMutationResult>(`/api/tasks/${taskId}/pause`, { method: 'POST' }, true, bridgeRequestTimeoutMs, undefined, !localUpdate),
   resumeTask: (taskId: number, localUpdate = false) => request<TaskMutationResult>(`/api/tasks/${taskId}/resume`, { method: 'POST' }, true, bridgeRequestTimeoutMs, undefined, !localUpdate),
@@ -783,6 +839,24 @@ export const bridge = {
   smartImageRepairStates: (taskIds: number[], signal?: AbortSignal) => request<import('@/types/media').SmartImageRepairTask[]>('/api/smart-organization/images/repair-state', { method: 'POST', body: JSON.stringify(taskIds) }, true, bridgeRequestTimeoutMs, signal, false),
   controlQueuedImageRepairs: (taskIds: number[], action: 'pause' | 'resume' | 'cancel') => request<{ count: number; message: string }>('/api/smart-organization/images/repair-control', { method: 'POST', body: JSON.stringify({ taskIds, action }) }, true, bridgeRequestTimeoutMs, undefined, false),
   backfillSmartScreenshots: (movieIds?: number[], maxCount = 50) => request<import('@/types/media').SmartScreenshotBackfillResult>('/api/smart-organization/images/backfill-screenshots', { method: 'POST', body: JSON.stringify({ movieIds: movieIds?.length ? movieIds : null, maxCount }) }, true, 60_000),
+  probeMedia: (id: number) => request<unknown>(`/api/media/${id}/probe`, { method: 'POST' }, true, 120_000, undefined, false),
+  accessLockStatus: () => request<AccessLockStatus>('/api/access-lock/status', undefined, true, 8_000, undefined, false, 3),
+  accessLockUnlock: (password: string, remember: boolean) => request<AccessLockResult>('/api/access-lock/unlock', { method: 'POST', body: JSON.stringify({ password, remember }) }, true, 15_000, undefined, false),
+  accessLockReset: (securityAnswer: string, newPassword: string, confirmPassword: string) => request<AccessLockResult>('/api/access-lock/reset', { method: 'POST', body: JSON.stringify({ securityAnswer, newPassword, confirmPassword }) }, true, 15_000, undefined, false),
+  accessLockConfigure: (password: string, confirmPassword: string, securityQuestion: string, securityAnswer: string, currentPassword?: string) => request<AccessLockResult>('/api/access-lock/configure', { method: 'POST', body: JSON.stringify({ password, confirmPassword, securityQuestion, securityAnswer, currentPassword }) }, true, 15_000, undefined, false),
+  accessLockDisable: (currentPassword?: string) => request<AccessLockResult>('/api/access-lock/disable', { method: 'POST', body: JSON.stringify({ currentPassword }) }, true, 15_000, undefined, false),
+  accessLockLock: () => request<AccessLockResult>('/api/access-lock/lock', { method: 'POST' }, true, 8_000, undefined, false),
+  remoteConnections: () => request<RemoteConnection[]>('/api/remote-connections'),
+  createRemoteConnection: (command: RemoteConnectionCommand) => request<RemoteConnection>('/api/remote-connections', { method: 'POST', body: JSON.stringify(command) }),
+  updateRemoteConnection: (id: number, command: RemoteConnectionCommand) => request<RemoteConnection>(`/api/remote-connections/${id}`, { method: 'PUT', body: JSON.stringify(command) }),
+  deleteRemoteConnection: (id: number) => request<{ message: string }>(`/api/remote-connections/${id}`, { method: 'DELETE' }),
+  testRemoteConnection: (id: number, networkPolicy?: 'direct' | 'proxy') => request<RemoteConnectionTestResult>(`/api/remote-connections/${id}/test${networkPolicy ? `?networkPolicy=${networkPolicy}` : ''}`, { method: 'POST' }, true, 60_000),
+  testRemoteConnectionDraft: (command: RemoteConnectionCommand) => request<RemoteConnectionTestResult>('/api/remote-connections/test', { method: 'POST', body: JSON.stringify(command) }, true, 60_000),
+  browseRemoteConnection: (id: number, path: string, refresh = false, forceRefresh = false, networkPolicy?: string, page = 1, pageSize = 200) => {
+    const query = new URLSearchParams({ path, page: String(page), pageSize: String(pageSize), refresh: String(refresh), forceRefresh: String(forceRefresh) })
+    if (networkPolicy) query.set('networkPolicy', networkPolicy)
+    return request<RemoteDirectoryPage>(`/api/remote-connections/${id}/browse?${query.toString()}`)
+  },
   playSource: (dataId: number) => request<PlaybackSource>(`/api/videos/${dataId}/play-source`),
   playSourceFile: (dataId: number, mediaFileId: number) => request<PlaybackSource>(`/api/videos/${dataId}/media-files/${mediaFileId}/play-source`),
   streamTicket: (dataId: number) => request<{
@@ -816,6 +890,8 @@ export const bridge = {
     const qs = params.toString()
     return request<SeekPreviewInfo>(`/api/videos/${dataId}/seek-preview${qs ? `?${qs}` : ''}`, undefined, true, bridgeRequestTimeoutMs, signal, false)
   },
+  cloudSubtitles: (dataId: number, mediaFileId?: number, signal?: AbortSignal) =>
+    request<VideoSubtitleList>(`/api/media/${dataId}/cloud-subtitles?mediaFileId=${mediaFileId ?? 0}`, undefined, true, 15_000, signal, false),
   videoSubtitles: (dataId: number, mediaFileId?: number, signal?: AbortSignal) => {
     const query = mediaFileId && mediaFileId > 0 ? `?mediaFileId=${mediaFileId}` : ''
     return request<VideoSubtitleList>(`/api/videos/${dataId}/subtitles${query}`, undefined, true, bridgeRequestTimeoutMs, signal, false)
@@ -849,7 +925,18 @@ export const bridge = {
   syncBatchProgress: (taskIds: number[], signal?: AbortSignal) => request<SyncBatchProgress>('/api/videos/batch/sync-progress', { method: 'POST', body: JSON.stringify({ taskIds }) }, true, bridgeRequestTimeoutMs, signal, false),
   previewFilteredSync: (filters: AdvancedSearchFilters) => request<FilteredMovieSyncPreview>('/api/videos/filter-sync/preview', { method: 'POST', body: JSON.stringify(filters) }),
   createFilteredSync: (filters: AdvancedSearchFilters) => request<FilteredMovieSyncResult>('/api/videos/filter-sync', { method: 'POST', body: JSON.stringify(filters) }),
-  createFilteredScreenshots: (filters: AdvancedSearchFilters) => request<FilteredMovieSyncResult>('/api/videos/filter-images/screenshot', { method: 'POST', body: JSON.stringify(filters) }),
+  createFilteredScreenshots: (filters: AdvancedSearchFilters, options?: { allowCloud?: boolean; cloudMode?: 'cover' | 'normal' }) => request<FilteredMovieSyncResult>('/api/videos/filter-images/screenshot', { method: 'POST', body: JSON.stringify({ ...filters, ...(options ?? {}) }) }),
+  enqueueCloudLibraryScreenshots: (libraryId: number, mode: 'cover' | 'normal' = 'cover', maxCount = 50) => request<import('@/types/media').CloudLibraryScreenshotBatchResult>(`/api/libraries/${libraryId}/cloud-screenshots`, { method: 'POST', body: JSON.stringify({ mode, maxCount }) }, true, 60_000),
+  orphanMovieRecordCount: () => request<{ count: number }>('/api/orphan-resources/movie-records/count'),
+  previewOrphanMovieRecords: () => request<{
+    orphanMovieCount: number
+    orphanFileCount: number
+    totalCount: number
+    confirmationToken: string
+    items: Array<{ movieId: number; code: string; title: string; mediaFileId: number; filePath: string; staleLibraryId: number; willRemoveMovie: boolean }>
+    message: string
+  }>('/api/orphan-resources/movie-records/preview', { method: 'POST' }),
+  cleanupOrphanMovieRecords: (confirmationToken: string) => request<{ removedMovies: number; removedFiles: number; removed: number; message: string }>('/api/orphan-resources/movie-records/cleanup', { method: 'POST', body: JSON.stringify({ confirmationToken }) }),
   orphanSummary: () => request<import('@/types/media').OrphanResourceSummary>('/api/orphan-resources/summary'),
   orphanResources: (kind = '', classification = 'Confirmed', limit = 200, offset = 0) => request<import('@/types/media').OrphanResourcePage>(`/api/orphan-resources?${new URLSearchParams({kind, classification, limit: String(limit), offset: String(offset)})}`),
   scanOrphans: () => request<SafeDeleteLaunchResult>('/api/orphan-resources/scan', { method: 'POST' }),
@@ -863,7 +950,7 @@ export const bridge = {
   previewSafeDelete: (value: SafeDeletePreviewCommand) => request<SafeDeletePreview>('/api/delete/preview', { method: 'POST', body: JSON.stringify(value) }, true, 60_000),
   probeMovieMediaFiles: (movieId: number) => request<{ updated: number; files: Array<{ id: number; durationSeconds: number }> }>(`/api/videos/${movieId}/probe-media-files`, { method: 'POST' }, true, 60_000),
   executeSafeDelete: (preview: SafeDeletePreviewCommand, confirmationToken: string, confirmOriginalMedia = false) =>
-    request<SafeDeleteLaunchResult>('/api/delete/execute', { method: 'POST', body: JSON.stringify({ ...preview, confirmationToken, confirmOriginalMedia, allowPermanentDelete: preview.mode === 'permanent' && confirmOriginalMedia, confirmCount: new Set(preview.movieIds).size }) }),
+    request<SafeDeleteLaunchResult>('/api/delete/execute', { method: 'POST', body: JSON.stringify({ ...preview, confirmationToken, confirmOriginalMedia, allowPermanentDelete: preview.mode === 'permanent', confirmCount: new Set(preview.movieIds).size }) }),
   previewMissingMoviesPurge: (value: import('@/types/media').MissingMoviesPurgePreviewCommand) =>
     request<import('@/types/media').MissingMoviesPurgePreview>('/api/delete/missing-movies/preview', { method: 'POST', body: JSON.stringify(value) }, true, 120_000),
   executeMissingMoviesPurge: async (value: import('@/types/media').MissingMoviesPurgeExecuteCommand) => {

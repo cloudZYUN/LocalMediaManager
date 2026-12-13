@@ -34,7 +34,38 @@ public sealed class MediaDirectoryBrowser
                 ?? new Dictionary<string, string>(StringComparer.Ordinal);
         }
         catch { rootLabels = new Dictionary<string, string>(StringComparer.Ordinal); }
+        // Dev/community Compose files may omit LMM_FNOS_MEDIA_MOUNTS even
+        // though the kernel still knows the bind source. Recover friendly
+        // labels from mountinfo so the picker never exposes the hash ID.
+        if (rootLabels.Count == 0 && !OperatingSystem.IsWindows())
+            rootLabels = ReadLinuxMountLabels();
     }
+
+    private static IReadOnlyDictionary<string, string> ReadLinuxMountLabels()
+    {
+        var labels = new Dictionary<string, string>(StringComparer.Ordinal);
+        try {
+            if (!File.Exists("/proc/self/mountinfo")) return labels;
+            foreach (string line in File.ReadLines("/proc/self/mountinfo")) {
+                string[] fields = line.Split(' ');
+                if (fields.Length < 5) continue;
+                string mountPoint = UnescapeMountPath(fields[4]);
+                if (!mountPoint.StartsWith(DefaultRoot + "/", StringComparison.Ordinal)) continue;
+                string root = UnescapeMountPath(fields[3]);
+                if (root.Length <= 1 || root == "/") continue;
+                labels[mountPoint] = FriendlyRoot(root);
+            }
+        } catch {
+            // Mount metadata is an optional display enhancement only.
+        }
+        return labels;
+    }
+
+    private static string UnescapeMountPath(string value) =>
+        value.Replace("\\040", " ", StringComparison.Ordinal)
+            .Replace("\\011", "\t", StringComparison.Ordinal)
+            .Replace("\\012", "\n", StringComparison.Ordinal)
+            .Replace("\\134", "\\", StringComparison.Ordinal);
 
     public MediaDirectoryListing List(string? requestedPath)
     {
@@ -42,7 +73,10 @@ public sealed class MediaDirectoryBrowser
         if (path is null)
             throw new ArgumentException("媒体目录必须位于 /media-roots 下。", nameof(requestedPath));
         string displayName = path == mediaRoot ? "媒体文件" : Path.GetFileName(path);
-        if (standardDockerMode)
+        // fnOS also runs Compose with LMM_DEPLOY_MODE=docker, but it supplies a
+        // host-to-container label map. Only fall back to raw container names
+        // for an unmanaged generic-Docker mount with no such map.
+        if (standardDockerMode && rootLabels.Count == 0)
         {
             if (!Directory.Exists(path))
                 return new(false, path, displayName, Array.Empty<MediaDirectoryItem>(),
@@ -75,12 +109,24 @@ public sealed class MediaDirectoryBrowser
         Directory.EnumerateDirectories(path)
             .Where(directory => !ShouldSkipDirectoryName(Path.GetFileName(directory)))
             .Select(directory => new MediaDirectoryItem(
-                useHostLabels && path == mediaRoot && rootLabels.TryGetValue(ToPosix(directory), out string? label)
+                useHostLabels && path == mediaRoot && TryGetRootLabel(directory, out string label)
                     ? label
                     : Path.GetFileName(directory),
                 ToPosix(directory)))
             .OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase)
             .ToArray();
+
+    private bool TryGetRootLabel(string directory, out string label)
+    {
+        string relative = Path.GetRelativePath(mediaRoot, directory).Replace('\\', '/');
+        string virtualPath = "/media-roots/" + relative.TrimStart('/');
+        if (rootLabels.TryGetValue(virtualPath, out string? value) && !string.IsNullOrWhiteSpace(value)) {
+            label = value;
+            return true;
+        }
+        label = "";
+        return false;
+    }
 
     private static bool ShouldSkipDirectoryName(string? name) =>
         string.IsNullOrWhiteSpace(name)

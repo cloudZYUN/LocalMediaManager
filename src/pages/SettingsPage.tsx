@@ -30,13 +30,13 @@ import { showToast } from '@/services/toast'
 import { copyTextToClipboard } from '@/utils/clipboard'
 import { scrollMainTo } from '@/utils/mainScroll'
 import { alpha } from '@mui/material/styles'
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useBlocker, useNavigate, useSearchParams } from 'react-router'
 import { appConfirm } from '@/components/AppConfirmDialog'
 import { AuthorizedDirectoryDialog } from '@/components/AuthorizedDirectoryDialog'
 import { BrandMark } from '@/components/BrandMark'
 import { HelpTip } from '@/components/HelpTip'
-const ProviderPlayground = lazy(() => import('@/components/ProviderPlayground').then(m => ({ default: m.ProviderPlayground })))
+import { AccessLockSettingsSection } from '@/components/AccessLockSettingsSection'
 import { HealthMeter, SurfaceSection } from '@/components/ProductComponents'
 import { normalizeMetadataHealthFields } from '@/components/workspace/MetadataHealthRulesDialog'
 import { DangerConfirmDialog } from '@/components/workspace/DangerConfirmDialog'
@@ -63,16 +63,17 @@ function SettingSwitch(props: SwitchProps) {
   return <Switch {...props} sx={props.sx || settingsSwitchSx}/>
 }
 import { buildInfo } from '@/buildInfo'
-import { defaultMovieWallDisplay, normalizeMovieWallDisplay, writeCachedMovieWallDisplay } from '@/components/workspace/movieWallDisplay'
+import { normalizeMovieWallDisplay, readCachedMovieWallDisplay, withLatestMovieWallDisplay, writeCachedMovieWallDisplay } from '@/components/workspace/movieWallDisplay'
 import { bridge, currentClientRuntime, type ClientRuntimeSettings } from '@/services/bridge'
 import { desktopPlatform } from '@/services/desktopPlatform'
 import { buildCustomPlayerHref, loadWebDesktopPlayerConfig, saveWebDesktopPlayerConfig, type WebDesktopPlayerKind } from '@/services/externalPlayerLinks'
-import { clientCapabilities, clientPlatform, SERVER_MEDIA_STORAGE_ROOT } from '@/services/clientPlatform'
-import { flushPerformanceEvents, performanceDiagnosticsEnabled, savePerformanceDiagnosticsPreference, startBrowserPerformanceObservers } from '@/services/performanceDiagnostics'
+import { clientCapabilities, SERVER_MEDIA_STORAGE_ROOT } from '@/services/clientPlatform'
+import { getFrontendErrorSnapshot } from '@/services/frontendErrorBuffer'
+import { flushPerformanceEvents, savePerformanceDiagnosticsPreference, startBrowserPerformanceObservers } from '@/services/performanceDiagnostics'
 import { describeFolder, FNOS_AUTH_FALLBACK_HINT, openFnosAppSettings, selectFile, selectFolder } from '@/services/pathPicker'
 import { classifyNoticeSeverity, type NoticeSeverity } from '@/services/noticeSeverity'
 import { formatVisiblePath, useVisiblePathMappings } from '@/services/visiblePath'
-import { closeDesktopApp, destroyDesktopWindow, hideDesktopWindow, onDesktopCloseRequested } from '@/services/desktopWindow'
+import { cancelDesktopExitWatchdog, closeDesktopApp, destroyDesktopWindow, hideDesktopWindow, onDesktopCloseRequested, pauseDesktopExitWatchdog } from '@/services/desktopWindow'
 import { confirmExitIfTasksRunning, runAutoBackupIfDue } from '@/services/desktopShutdown'
 import { useColorMode } from '@/themes/ThemeContext'
 import { formatBytes, pathBaseName } from '@/utils/format'
@@ -93,7 +94,7 @@ import { serialPoll } from '@/services/serialPoll'
 import { getCachedUpdateCheckResult, LMM_UPDATE_CHECK_EVENT, openExternalUrl, publishUpdateCheckResult } from '@/services/updateCheck'
 import { buildScraperComposeYaml } from '@/utils/scraperComposeTemplate'
 import type { BridgeHealth } from '@/types/media'
-import { type AmaneCookieTestStatus, type AmaneRemoteCookieStatus, type AmaneSettings, type AmaneSiteCookies, type AmaneSiteCookieTestItem, type AmaneToolStatus, type AutomationPlanRun, type BackupValidation, type DataBackupSettings, type DataSafetyOverview, type DiagnosticCheck, type FfmpegPluginSettings, type FfmpegToolStatus, type FnosScraperDeployAction, type FnosScraperDeployStatus, type JavBusMirrorBatchTestResult, type JavBusSettings, type JavinizerSettings, type LocalDockerScrapersStatus, type MediaStorageSettings, type MetaTubeSettings, type MovieWallDisplaySettings, type PerformanceDiagnosticsStatus, type PersonDetectionStatus, type PlaybackSettings, type ProviderDiagnosticResult, type ProviderNetworkSettings, type RenameSettings, type RuntimeStorageInfo, type ScanSettings, type ScraperServiceVersion, type ScraperVersionsOverview, type SystemDiagnostic, type SystemSettings, type UnifiedSettings, type UpdateCheckResult } from '@/types/settings'
+import { type AmaneCookieTestStatus, type AmaneRemoteCookieStatus, type AmaneSettings, type AmaneSiteCookies, type AmaneSiteCookieTestItem, type AmaneToolStatus, type AutomationPlanRun, type BackupValidation, type DataBackupSettings, type DataSafetyOverview, type DiagnosticCheck, type FfmpegPluginSettings, type FfmpegToolStatus, type FnosScraperDeployAction, type FnosScraperDeployStatus, type JavBusMirrorBatchTestResult, type JavBusSettings, type JavinizerSettings, type LocalDockerScraperLogs, type LocalDockerScrapersStatus, type ScraperPortCheckResult, type MediaStorageSettings, type MetaTubeSettings, type PersonDetectionStatus, type PlaybackSettings, type ProviderDiagnosticResult, type ProviderNetworkSettings, type RenameSettings, type RuntimeLogStatus, type RuntimeStorageInfo, type ScanSettings, type ScraperServiceVersion, type ScraperVersionsOverview, type SystemDiagnostic, type SystemSettings, type UnifiedSettings, type UpdateCheckResult } from '@/types/settings'
 import type { ImageCachePreview } from '@/types/media'
 import type { MediaDirectoryListing } from '@/types/settings'
 
@@ -251,7 +252,8 @@ const automationRunLabel = (run: { scheduleId: number; scheduleKey: string }, pl
 function AutomationSection() {
   const navigate = useNavigate()
   const { isMobile } = useMobileLayout()
-  const [plans, setPlans] = useState<Awaited<ReturnType<typeof bridge.automationPlans>>>([])
+  const [allPlans, setAllPlans] = useState<Awaited<ReturnType<typeof bridge.automationPlans>>>([])
+  const plans = useMemo(() => allPlans.filter(plan => plan.planKey !== 'database_backup'), [allPlans])
   const [tab, setTab] = useState<'builtIn' | 'runs'>('builtIn')
   const [busyKeys, setBusyKeys] = useState<string[]>([])
   const [editing, setEditing] = useState<{ planId: number; scheduleId: number } | null>(null)
@@ -271,7 +273,7 @@ function AutomationSection() {
       severity: classifyNoticeSeverity(msg, 'info'),
     })
   }, [])
-  const load = useCallback(async () => { const nextPlans = await bridge.automationPlans(); setPlans(nextPlans.filter(plan => plan.planKey !== 'database_backup')) }, [])
+  const load = useCallback(async () => { const nextPlans = await bridge.automationPlans(); setAllPlans(nextPlans) }, [])
   const loadRuns = useCallback(async () => {
     setRunsLoading(true)
     try { setRuns(await bridge.automationAllRuns()) }
@@ -344,6 +346,15 @@ function AutomationSection() {
     setBusy(key, true); setMessage('保存中…')
     try {
       await bridge.automationSchedule(editing.scheduleId, scheduleValue)
+      const targetPlan = plans.find(plan => plan.id === editing.planId)
+      if (targetPlan) {
+        if (draft.enabled && !targetPlan.isEnabled) {
+          await bridge.automationPlanEnabled(targetPlan.id, true)
+        } else if (!draft.enabled && targetPlan.isEnabled
+          && targetPlan.schedules.every(item => item.id === editing.scheduleId ? false : !item.isEnabled)) {
+          await bridge.automationPlanEnabled(targetPlan.id, false)
+        }
+      }
       setEditing(null); await load(); setMessage('配置已保存')
     } catch (reason) { setMessage(`保存失败：${(reason as Error).message}`) }
     finally { setBusy(key, false) }
@@ -363,16 +374,16 @@ function AutomationSection() {
         : editingPlan?.planKey === 'orphan_resource_scan'
           ? '定期只读扫描磁盘孤立资源并刷新统计，不会自动删除任何文件。'
           : editingPlan?.planKey === 'missing_screenshot_backfill'
-            ? '为尚无截图的影片按批补抽最佳截图；普通/文件夹库缺少封面时自动选择最佳截图为封面，标准库绝不覆盖已有海报/背景图。'
-            : draft.name.includes('增量') ? '定期检查已配置媒体库中新增或发生变化的文件，只处理变化内容；不会删除正式影片，也不会覆盖评分、收藏和标签。'
-            : draft.name.includes('全库') ? '遍历已配置媒体库并核对文件与数据库状态，可能比增量扫描耗时更长；不会自动删除原始影片或个人数据。'
+            ? '为尚无截图的本地影片按批补抽最佳截图（自动跳过网盘与挂载库以防风控）；普通/文件夹库缺少封面时自动选择最佳截图为封面，标准库绝不覆盖已有海报/背景图。'
+            : draft.name.includes('增量') ? '定期检查本地媒体库中新增或发生变化的文件（网盘与挂载库由各自的「定时全量扫」独立控制）；不会删除正式影片，也不会覆盖评分、收藏和标签。'
+            : draft.name.includes('全库') ? '遍历本地媒体库并核对文件与数据库状态（网盘与挂载库由各自的「定时全量扫」独立控制）；不会自动删除原始影片或个人数据。'
             : draft.name.includes('元数据') ? '检查标准媒体库中资料缺失的影片并补充已有来源支持的内容；完整资料会跳过，不强制重同步、不覆盖人工修改、评分、收藏、标签或有效图片。'
-            : draft.name.includes('清理') ? '按固定规则分批清理所有到期任务历史、超过 30 天的应用历史日志、到期补全报告及过期临时目录；不会清理原始影片、正式图片、NFO、数据库文件、WAL 或个人数据。'
+            : draft.name.includes('清理') ? '按固定规则分批清理所有到期任务历史、超过 30 天的应用与运行历史日志、超过 24 小时的日志导出临时包、到期补全报告及过期临时目录；不会清理原始影片、正式图片、NFO、数据库文件、WAL 或个人数据。'
             : '配置该自动化计划的执行周期和时间。'
   const runEntries = useMemo(() => runs.map(item => ({
     run: item,
-    label: automationRunLabel(item, plans),
-  })), [runs, plans])
+    label: automationRunLabel(item, allPlans),
+  })), [runs, allPlans])
   const runPlanOptions = useMemo(() => Array.from(new Set(runEntries.map(item => item.label))).sort((a, b) => a.localeCompare(b, 'zh-Hans-CN')), [runEntries])
   const filteredRuns = useMemo(() => runEntries.filter(({ run: r, label }) => {
     if (runPlanFilter !== 'all' && label !== runPlanFilter) return false
@@ -739,13 +750,17 @@ export default function SettingsPage() {
           return
         }
         const canExit = await confirmExitIfTasksRunning()
-        if (!canExit) return
+        if (!canExit) {
+          void cancelDesktopExitWatchdog()
+          return
+        }
         closingAppRef.current = true
         await runAutoBackupIfDue()
         await closeDesktopApp()
         return
       }
       event.preventDefault()
+      void pauseDesktopExitWatchdog()
       leaveIntentRef.current = 'window'
       setLeavePromptOpen(true)
     }).then((dispose) => { unlisten = dispose }).catch(() => undefined)
@@ -771,10 +786,25 @@ export default function SettingsPage() {
     if (key === 'appearance') setMode((value as UnifiedSettings['appearance']).themeMode)
   }
 
+  useEffect(() => {
+    const onDisplayUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<UnifiedSettings['movieWallDisplay']>).detail
+      if (!detail) return
+      const display = normalizeMovieWallDisplay(detail)
+      setDraft(current => current ? { ...current, movieWallDisplay: display } : current)
+    }
+    window.addEventListener('lmm:movie-wall-display-updated', onDisplayUpdated)
+    return () => window.removeEventListener('lmm:movie-wall-display-updated', onDisplayUpdated)
+  }, [])
+
   const saveAll = async (createMissingMediaStorageRoot = false, patch?: Partial<UnifiedSettings>) => {
     const baseDraft = draftRef.current ?? draft
     if (!baseDraft || !original) return false
-    const effectiveDraft = patch ? { ...baseDraft, ...patch } : baseDraft
+    const patchedDraft = patch ? { ...baseDraft, ...patch } : baseDraft
+    // The display popover writes localStorage synchronously before its debounced
+    // backend save. Prefer that snapshot so saving an unrelated setting cannot
+    // resurrect an older movieWallDisplay value from the Settings draft.
+    const effectiveDraft = withLatestMovieWallDisplay(patchedDraft, readCachedMovieWallDisplay())
     if (patch) {
       draftRef.current = effectiveDraft
       setDraft(effectiveDraft)
@@ -881,6 +911,7 @@ export default function SettingsPage() {
 
   const closeLeavePrompt = () => {
     setLeavePromptOpen(false)
+    void cancelDesktopExitWatchdog()
     allowWindowCloseRef.current = false
     leaveIntentRef.current = 'none'
     if (blocker.state === 'blocked') blocker.reset()
@@ -891,6 +922,7 @@ export default function SettingsPage() {
       if (blocker.state === 'blocked') blocker.reset()
       leaveIntentRef.current = 'none'
       setLeavePromptOpen(false)
+      void cancelDesktopExitWatchdog()
       return
     }
     if (action === 'discard' && original) {
@@ -947,9 +979,9 @@ export default function SettingsPage() {
         : <StatusBadge tone="success" label="已保存"/>
 
   const activeCategorySection = <>
-    {category === 'general' && <GeneralSection system={draft.system} setSystem={(value) => updateDraft('system', value)} mode={draft.appearance.themeMode} setMode={(value) => updateDraft('appearance', { themeMode: value })} movieWallDisplay={normalizeMovieWallDisplay(draft.movieWallDisplay ?? defaultMovieWallDisplay)} setMovieWallDisplay={(value) => updateDraft('movieWallDisplay', normalizeMovieWallDisplay(value))}/>}
+    {category === 'general' && <Stack spacing={2}><GeneralSection system={draft.system} setSystem={(value) => updateDraft('system', value)} mode={draft.appearance.themeMode} setMode={(value) => updateDraft('appearance', { themeMode: value })}/><AccessLockSettingsSection/></Stack>}
     {category === 'dataServer' && canConfigureRuntime && <DataServerSection onRuntimeReady={() => void load()}/>}
-    {category === 'plugins' && <PluginsSection amane={draft.amane ?? { enabled: false, baseUrl: 'http://amane:8000/', apiToken: '', timeoutSeconds: 120, downloadImages: true, fillMissingOnly: true, actorProfilePriority: 3, siteCookies: { javDb: '', javBus: '', javLibrary: '', dmm: '', fc2: '' } }} setAmane={(value) => updateDraft('amane', value)} metaTube={draft.metaTube} setMetaTube={(value) => updateDraft('metaTube', value)} javinizer={draft.javinizer ?? { enabled: false, baseUrl: 'http://127.0.0.1:8765/', apiToken: '', timeoutSeconds: 60, downloadImages: true, fillMissingOnly: true }} setJavinizer={(value) => updateDraft('javinizer', value)} providerNetwork={draft.providerNetwork} setProviderNetwork={(value) => updateDraft('providerNetwork', value)} javBus={draft.javBus} setJavBus={(value) => updateDraft('javBus', value)} setNotice={setNotice} onSave={() => saveAll()} onSaveAmane={(nextAmane) => saveAll(false, { amane: nextAmane })} onApplyScraperPreset={(nextAmane, nextMetaTube, nextJavinizer) => saveAll(false, { amane: nextAmane, metaTube: nextMetaTube, ...(nextJavinizer ? { javinizer: nextJavinizer } : {}) })} initialConfigureKey={initialConfigureKey} onInitialConfigureHandled={clearInitialPluginParam}/>}
+    {category === 'plugins' && <PluginsSection amane={draft.amane ?? { enabled: false, baseUrl: 'http://127.0.0.1:18086/', apiToken: '', timeoutSeconds: 120, downloadImages: true, fillMissingOnly: true, actorProfilePriority: 3, maxConcurrent: 3, siteCookies: { javDb: '', javBus: '', javLibrary: '', dmm: '', fc2: '' } }} setAmane={(value) => updateDraft('amane', value)} metaTube={draft.metaTube} setMetaTube={(value) => updateDraft('metaTube', value)} javinizer={draft.javinizer ?? { enabled: false, baseUrl: 'http://127.0.0.1:8765/', apiToken: '', timeoutSeconds: 60, downloadImages: true, fillMissingOnly: true }} setJavinizer={(value) => updateDraft('javinizer', value)} providerNetwork={draft.providerNetwork} setProviderNetwork={(value) => updateDraft('providerNetwork', value)} javBus={draft.javBus} setJavBus={(value) => updateDraft('javBus', value)} setNotice={setNotice} onSave={() => saveAll()} onReloadSettings={load} onSaveAmane={(nextAmane) => saveAll(false, { amane: nextAmane })} onApplyScraperPreset={(nextAmane, nextMetaTube, nextJavinizer) => saveAll(false, { amane: nextAmane, metaTube: nextMetaTube, ...(nextJavinizer ? { javinizer: nextJavinizer } : {}) })} initialConfigureKey={initialConfigureKey} onInitialConfigureHandled={clearInitialPluginParam}/>}
     {category === 'rename' && <RenameSettingsSection value={draft.rename} setValue={(value) => updateDraft('rename', value)}/>}
     {category === 'mediaStorage' && <Stack spacing={2}>
       <MediaStorageSection metaTube={draft.metaTube} setMetaTube={(value) => updateDraft('metaTube', value)} scan={draft.scan} setScan={(value) => updateDraft('scan', value)} mediaStorage={draft.mediaStorage} defaults={defaults.mediaStorage} runtimeStorage={runtimeStorage} setMediaStorage={(value) => updateDraft('mediaStorage', value)} setNotice={setNotice}/>
@@ -961,15 +993,28 @@ export default function SettingsPage() {
     {category === 'automation' && <AutomationSection/>}
     {category === 'diagnostics' && <Stack spacing={2}>
       <LogsSection diagnostics={diagnostics} runDiagnostics={() => { void bridge.settingsDiagnostics().then(setDiagnostics).catch((reason: Error) => setError(reason.message)) }}/>
-      <PerformanceDiagnosticsSection/>
-      <Suspense fallback={<Box sx={{ py: 3, display: 'grid', placeItems: 'center' }}><CircularProgress size={24}/></Box>}><ProviderPlayground/></Suspense>
+      <RuntimeLogsSection/>
     </Stack>}
     {category === 'about' && <AboutSection overview={overview ?? emptyDataSafetyOverview} health={health} system={draft.system} setSystem={(value) => updateDraft('system', value)} updateResult={updateResult} checkUpdates={checkUpdates}/>}
   </>
 
   const sharedDialogs = <>
-    <DangerConfirmDialog open={Boolean(confirm)} title="确认危险操作" description={confirmDescription(confirm)} warnings={confirmWarnings(confirm)} confirmText={confirm === 'restore' ? 'CONFIRM' : undefined} busy={busy} onClose={() => setConfirm(undefined)} onConfirm={() => {
-      if (confirm === 'backup') void run(() => bridge.createBackup({ includeConfig: true, includeGeneratedCache: false }), '备份已创建')
+    <Dialog open={confirm === 'backup'} onClose={() => !busy && setConfirm(undefined)} maxWidth="xs" fullWidth>
+      <DialogTitle>创建数据备份</DialogTitle>
+      <DialogContent>
+        <DialogContentText>{confirmDescription('backup')}</DialogContentText>
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
+          只读打包当前数据库与配置快照到备份目录，不会修改或删除任何现有数据。
+        </Typography>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={() => setConfirm(undefined)} disabled={busy}>取消</Button>
+        <Button variant="contained" disabled={busy} onClick={() => void run(() => bridge.createBackup({ includeConfig: true, includeGeneratedCache: false }), '备份已创建')}>
+          {busy ? '正在备份…' : '开始备份'}
+        </Button>
+      </DialogActions>
+    </Dialog>
+    <DangerConfirmDialog open={Boolean(confirm && confirm !== 'backup')} title="确认危险操作" description={confirmDescription(confirm)} warnings={confirmWarnings(confirm)} confirmText={confirm === 'restore' ? 'CONFIRM' : undefined} busy={busy} onClose={() => setConfirm(undefined)} onConfirm={() => {
       if (confirm === 'cache' && cachePreview) void run(() => bridge.cleanupImageCache(cachePreview.confirmationToken), '缓存已清理')
       if (confirm === 'thumbs') void run(() => bridge.rebuildImageCache(), '缩略图重建任务已创建')
       if (confirm === 'restore') void run(() => bridge.createRestorePlan(backupPath, 'all'), '恢复计划已创建，请重启后按计划恢复')
@@ -1051,8 +1096,8 @@ export default function SettingsPage() {
             <Typography variant="subtitle1" noWrap sx={{ fontWeight: 750, flex: 1, textAlign: 'center', minWidth: 0 }}>{currentTitle}</Typography>
             <Box sx={{ flexShrink: 0 }}>{saveStatusBadge}</Box>
           </Paper>
-          <Box sx={{ pb: 2 }}>{activeCategorySection}</Box>
-          <Paper elevation={2} sx={{ position: 'sticky', bottom: 0, zIndex: 2, mt: 1, px: 1.25, py: 0.75, borderTop: 1, borderColor: 'divider', bgcolor: 'background.paper', borderRadius: 2 }}>
+          <Box sx={{ pb: 5 }}>{activeCategorySection}</Box>
+          <Paper elevation={3} sx={{ position: 'sticky', bottom: 0, zIndex: 4, mt: 1, px: 1.25, py: 0.75, borderTop: 1, borderColor: 'divider', bgcolor: 'background.paper', borderRadius: 2 }}>
             <Stack direction="row" spacing={1} sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
               <Button size="small" variant="text" onClick={() => setRestoreDefaultsOpen(true)}>恢复默认</Button>
               {(hasUnsavedChanges || saveState === 'error' || busy) && (
@@ -1084,8 +1129,8 @@ export default function SettingsPage() {
             {saveStatusBadge}
           </Stack>
         </Box>
-        <Box sx={{ pb: 2.5 }}>{activeCategorySection}</Box>
-    <Paper elevation={4} sx={{ position: 'sticky', bottom: 0, zIndex: 2, mt: 1, px: { xs: 1.5, md: 2 }, py: 1.25, borderTop: 1, borderColor: 'divider', bgcolor: 'background.paper', width: '100%', maxWidth: '100%', boxSizing: 'border-box', borderRadius: 2 }}>
+        <Box sx={{ pb: 5 }}>{activeCategorySection}</Box>
+    <Paper elevation={3} sx={{ position: 'sticky', bottom: 0, zIndex: 4, mt: 1, px: { xs: 1.5, md: 2 }, py: 1.25, border: 1, borderColor: 'divider', bgcolor: 'background.paper', width: '100%', maxWidth: '100%', boxSizing: 'border-box', borderRadius: 2 }}>
       <Stack direction="row" spacing={1.5} sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
         <Button variant="text" onClick={() => setRestoreDefaultsOpen(true)}>恢复默认</Button>
         {(hasUnsavedChanges || saveState === 'error' || busy) && (
@@ -1170,7 +1215,7 @@ function DataServerSection({ onRuntimeReady }: { onRuntimeReady?: () => void } =
   </SurfaceSection>
 }
 
-function GeneralSection({ system, setSystem, mode, setMode, movieWallDisplay, setMovieWallDisplay }: { system: SystemSettings; setSystem: (value: SystemSettings) => void; mode: 'light' | 'dark'; setMode: (value: 'light' | 'dark') => void; movieWallDisplay: MovieWallDisplaySettings; setMovieWallDisplay: (value: MovieWallDisplaySettings) => void }) {
+function GeneralSection({ system, setSystem, mode, setMode }: { system: SystemSettings; setSystem: (value: SystemSettings) => void; mode: 'light' | 'dark'; setMode: (value: 'light' | 'dark') => void }) {
   const isDesktop = clientCapabilities().isDesktop
   return <Stack spacing={2}>
     <SurfaceSection
@@ -1191,7 +1236,6 @@ function GeneralSection({ system, setSystem, mode, setMode, movieWallDisplay, se
       description="浅色或深色主题"
       action={<Box sx={{ width: { xs: 'auto', sm: 220 }, minWidth: { xs: 140, sm: 220 } }}><SegmentedControl label="" value={mode} options={[{ value: 'light', label: <><LightModeRoundedIcon sx={{ fontSize: 16, verticalAlign: 'middle', mr: .5 }}/>浅色</> }, { value: 'dark', label: <><DarkModeRoundedIcon sx={{ fontSize: 16, verticalAlign: 'middle', mr: .5 }}/>深色</> }]} onChange={setMode}/></Box>}
     />
-    <MovieWallSection value={movieWallDisplay} setValue={setMovieWallDisplay}/>
   </Stack>
 }
 
@@ -1205,7 +1249,7 @@ function normalizeAmaneCookiesDraft(value?: Partial<AmaneSiteCookies>): AmaneSit
   }
 }
 
-function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, setJavinizer, providerNetwork, setProviderNetwork, javBus, setJavBus, setNotice, onSave, onSaveAmane, onApplyScraperPreset, initialConfigureKey, onInitialConfigureHandled }: {
+function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, setJavinizer, providerNetwork, setProviderNetwork, javBus, setJavBus, setNotice, onSave, onReloadSettings, onSaveAmane, onApplyScraperPreset, initialConfigureKey, onInitialConfigureHandled }: {
   amane: AmaneSettings
   setAmane: (value: AmaneSettings) => void
   metaTube: MetaTubeSettings
@@ -1218,6 +1262,7 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
   setJavBus: (value: JavBusSettings) => void
   setNotice: (value: string, severity?: NoticeSeverity) => void
   onSave: () => Promise<boolean>
+  onReloadSettings: () => Promise<void>
   onSaveAmane: (nextAmane: AmaneSettings) => Promise<boolean>
   onApplyScraperPreset: (nextAmane: AmaneSettings, nextMetaTube: MetaTubeSettings, nextJavinizer?: JavinizerSettings) => Promise<boolean>
   initialConfigureKey?: string
@@ -1247,6 +1292,12 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
   const [dockerProxyUrl, setDockerProxyUrl] = useState('')
   const [dockerAmanePort, setDockerAmanePort] = useState('18086')
   const [dockerMetaTubePort, setDockerMetaTubePort] = useState('8080')
+  const [dockerJavinizerPort, setDockerJavinizerPort] = useState('8765')
+  const [dockerPortCheck, setDockerPortCheck] = useState<ScraperPortCheckResult>()
+  const [dockerPortChecking, setDockerPortChecking] = useState(false)
+  const [dockerLogsService, setDockerLogsService] = useState<'amane' | 'metatube' | 'javinizer' | ''>('')
+  const [dockerLogs, setDockerLogs] = useState<LocalDockerScraperLogs>()
+  const [dockerLogsBusy, setDockerLogsBusy] = useState(false)
   const [dockerWaitingStart, setDockerWaitingStart] = useState(false)
   const dockerProxyInitializedRef = useRef(false)
   const [ffmpegInstallBusy, setFfmpegInstallBusy] = useState(false)
@@ -1425,7 +1476,7 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
     .then(value => { setFfmpegSettings(value); setFfmpegSettingsOpen(false); setNotice('FFmpeg 插件设置已保存'); void refreshFfmpeg() })
     .catch((reason: Error) => setNotice(reason.message))
   const refreshAmane = () => bridge.amaneStatus().then(setAmaneStatus).catch((reason: Error) => setAmaneStatus({ success: false, provider: 'Amane', message: reason.message, elapsedMilliseconds: 0 }))
-  const toDiagnosticItem = useCallback((name: string, result: { success: boolean; provider: string; message: string; elapsedMilliseconds: number }) => ({
+  const toDiagnosticItem = useCallback((name: string, result: { success: boolean; provider: string; message: string; elapsedMilliseconds: number; diagnosticCode?: string }) => ({
     provider: result.provider,
     reachable: result.success,
     scope: name === 'JavBus' ? 'title / director / series / tags / cover' : name === 'AI' ? 'AI enrich / search / translation' : 'movie data / actors / tags / images',
@@ -1434,6 +1485,7 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
     testedAt: new Date().toISOString(),
     elapsedMilliseconds: result.elapsedMilliseconds,
     status: (result.success ? 'Available' : 'Unavailable') as 'Available' | 'Unavailable',
+    diagnosticCode: result.diagnosticCode,
     lastSuccessfulAt: result.success ? new Date().toISOString() : undefined,
   }), [])
   const refreshDiagnostics = useCallback(() => {
@@ -1506,6 +1558,7 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
           dockerProxyInitializedRef.current = true
           if (status.amanePort >= 1024) setDockerAmanePort(String(status.amanePort))
           if (status.metaTubePort >= 1024) setDockerMetaTubePort(String(status.metaTubePort))
+          if (status.javinizerPort >= 1024) setDockerJavinizerPort(String(status.javinizerPort))
           const initialProxy = status.configuredProxy
             || (network.proxyMode === 'Manual' ? network.proxyUrl.trim() : '')
           if (initialProxy) setDockerProxyUrl(initialProxy)
@@ -1514,6 +1567,25 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
       .catch((reason: Error) => setDockerError(reason.message))
       .finally(() => setDockerBusy(false))
   }, [capabilities.canManageLocalDockerScrapers, network.proxyMode, network.proxyUrl])
+  useEffect(() => {
+    if (!capabilities.canManageLocalDockerScrapers) return
+    const a = Number.parseInt(dockerAmanePort, 10)
+    const m = Number.parseInt(dockerMetaTubePort, 10)
+    const j = Number.parseInt(dockerJavinizerPort, 10)
+    if (![a, m, j].every(port => Number.isInteger(port) && port >= 1024 && port <= 65535)) {
+      setDockerPortCheck(undefined)
+      return
+    }
+    setDockerPortChecking(true)
+    setDockerPortCheck(undefined)
+    const timer = window.setTimeout(() => {
+      desktopPlatform.checkLocalScraperPorts(a, m, j)
+        .then(setDockerPortCheck)
+        .catch(() => setDockerPortCheck(undefined))
+        .finally(() => setDockerPortChecking(false))
+    }, 450)
+    return () => { window.clearTimeout(timer); setDockerPortChecking(false) }
+  }, [capabilities.canManageLocalDockerScrapers, dockerAmanePort, dockerJavinizerPort, dockerMetaTubePort])
   useEffect(() => {
     if (!capabilities.canManageLocalDockerScrapers || !dockerWaitingStart) return
     let active = true
@@ -1544,68 +1616,26 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
       window.clearInterval(timer)
     }
   }, [capabilities.canManageLocalDockerScrapers, dockerWaitingStart, setNotice])
-  const resolveFnosEffectiveHost = useCallback((status: FnosScraperDeployStatus) => {
-    const isPrivateLanIpv4 = (host: string) =>
-      /^192\.168\.\d+\.\d+$/.test(host) || /^10\.\d+\.\d+\.\d+$/.test(host) || /^172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+$/.test(host)
-    const reported = status.hostLanIp.trim()
-    let browserOrRemoteHost = ''
+  const applyFnosScraperPreset = useCallback(async (_status?: FnosScraperDeployStatus) => {
     try {
-      const runtimeUrl = currentClientRuntime()?.serverUrl
-      if (runtimeUrl) {
-        const parsed = new URL(runtimeUrl)
-        if (parsed.hostname && parsed.hostname !== '127.0.0.1' && parsed.hostname !== 'localhost') {
-          browserOrRemoteHost = parsed.hostname
-        }
+      const result = await bridge.fnosScraperSyncSettings()
+      if (!result.success) {
+        setNotice(result.message || 'NAS 同步地址与 Token 保存失败。', 'warning')
+        return
       }
-    } catch { /* ignore */ }
-    if (!browserOrRemoteHost && typeof window !== 'undefined' && window.location.hostname && window.location.hostname !== '127.0.0.1' && window.location.hostname !== 'localhost') {
-      browserOrRemoteHost = window.location.hostname
-    }
-    if (reported && isPrivateLanIpv4(reported)) return reported
-    if (browserOrRemoteHost && isPrivateLanIpv4(browserOrRemoteHost)) return browserOrRemoteHost
-    return reported || browserOrRemoteHost
-  }, [])
-  const applyFnosScraperPreset = useCallback(async (status: FnosScraperDeployStatus) => {
-    const host = resolveFnosEffectiveHost(status)
-    const amaneUrl = status.amaneUrl || (host ? `http://${host}:${status.amanePort || 18086}/` : '')
-    const metaTubeUrl = status.metaTubeUrl || (host ? `http://${host}:${status.metaTubePort || 8080}/` : '')
-    const javinizerUrl = status.javinizerUrl || (host ? `http://${host}:${status.javinizerPort || 8765}/` : '')
-    if (!amaneUrl && !metaTubeUrl && !javinizerUrl) return
-    const nextAmane: AmaneSettings = status.amaneRunning && amaneUrl
-      ? {
-          ...amane,
-          enabled: true,
-          baseUrl: amaneUrl,
-          ...(status.amaneTokenReady && status.amaneToken ? { apiToken: status.amaneToken } : {}),
-        }
-      : amane
-    const nextMetaTube: MetaTubeSettings = status.metaTubeRunning && metaTubeUrl
-      ? { ...metaTube, enabled: true, baseUrl: metaTubeUrl }
-      : metaTube
-    const nextJavinizer: JavinizerSettings = status.javinizerRunning && javinizerUrl
-      ? {
-          ...javinizer,
-          enabled: true,
-          baseUrl: javinizerUrl,
-          ...(status.javinizerTokenReady && status.javinizerToken
-            ? { apiToken: status.javinizerToken, apiTokenUpdateRequested: true }
-            : {}),
-        }
-      : javinizer
-    const saved = await onApplyScraperPreset(nextAmane, nextMetaTube, nextJavinizer)
-    if (saved) {
+      // Reload draft & original from server so subsequent auto-saves never overwrite the newly synced
+      // Amane / MetaTube / Javinizer URLs, enabled flags, or tokens with stale in-memory state.
+      await onReloadSettings()
       void refreshAmane()
       refreshDiagnostics()
       refreshScraperVersions(true)
-      const amaneReady = Boolean(status.amaneTokenReady && status.amaneToken)
-      const javReady = Boolean(!status.javinizerRunning || (status.javinizerTokenReady && status.javinizerToken))
-      setNotice(amaneReady && javReady
-        ? 'NAS 同步服务地址与 Amane / Javinizer API Token 已自动回填并保存。'
-        : amaneReady
-          ? 'NAS 同步服务地址与 Amane Token 已回填保存（Javinizer Token 就绪后可再点「同步地址与 Token」）。'
-          : 'NAS 同步服务地址已回填保存（Token 就绪后可再点「同步地址与 Token」）。')
+      window.setTimeout(() => { refreshDiagnostics(); refreshScraperVersions(true) }, 1800)
+      window.setTimeout(() => refreshDiagnostics(), 5000)
+      setNotice(result.message || 'NAS 同步服务地址与 Token 已由服务端写入软件设置。')
+    } catch (reason) {
+      setNotice(reason instanceof Error ? reason.message : String(reason), 'error')
     }
-  }, [amane, javinizer, metaTube, onApplyScraperPreset, refreshDiagnostics, resolveFnosEffectiveHost, setNotice])
+  }, [onReloadSettings, refreshAmane, refreshDiagnostics, refreshScraperVersions, setNotice])
   const handleFnosStatusUpdate = useCallback((status: FnosScraperDeployStatus) => {
     setFnosScraper(status)
     if (!fnosInitializedRef.current && status.supported) {
@@ -1727,11 +1757,16 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
     const nextMetaTube: MetaTubeSettings = dockerStatus.metaTubeRunning
       ? { ...metaTube, enabled: true, baseUrl: dockerStatus.metaTubeUrl }
       : metaTube
-    const saved = await onApplyScraperPreset(nextAmane, nextMetaTube)
+    const nextJavinizer: JavinizerSettings = dockerStatus.javinizerRunning && dockerStatus.javinizerTokenReady
+      ? { ...javinizer, enabled: true, baseUrl: dockerStatus.javinizerUrl, apiToken: dockerStatus.javinizerToken, apiTokenUpdateRequested: true }
+      : dockerStatus.javinizerRunning
+        ? { ...javinizer, enabled: true, baseUrl: dockerStatus.javinizerUrl }
+        : javinizer
+    const saved = await onApplyScraperPreset(nextAmane, nextMetaTube, nextJavinizer)
     if (saved) {
       void refreshAmane()
       refreshDiagnostics()
-      setNotice('已同步本机 Amane / MetaTube 地址与 Token 并保存。')
+      setNotice('已同步本机 Amane / MetaTube / Javinizer 地址与 Token 并保存。')
     }
   }
   const launchDesktopDocker = async () => {
@@ -1757,13 +1792,15 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
         {
           amanePort: Number.parseInt(dockerAmanePort, 10) || 18086,
           metaTubePort: Number.parseInt(dockerMetaTubePort, 10) || 8080,
+          javinizerPort: Number.parseInt(dockerJavinizerPort, 10) || 8765,
         },
       )
       setDockerStatus(status)
       if (status.amanePort >= 1024) setDockerAmanePort(String(status.amanePort))
       if (status.metaTubePort >= 1024) setDockerMetaTubePort(String(status.metaTubePort))
+      if (status.javinizerPort >= 1024) setDockerJavinizerPort(String(status.javinizerPort))
       if (status.configuredProxy) setDockerProxyUrl(status.configuredProxy)
-      if (status.amaneRunning || status.metaTubeRunning) {
+      if (status.amaneRunning || status.metaTubeRunning || status.javinizerRunning) {
         const nextAmane: AmaneSettings = status.amaneRunning && status.amaneTokenReady
           ? { ...amane, enabled: true, baseUrl: status.amaneUrl, apiToken: status.amaneToken }
           : status.amaneRunning
@@ -1772,11 +1809,18 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
         const nextMetaTube: MetaTubeSettings = status.metaTubeRunning
           ? { ...metaTube, enabled: true, baseUrl: status.metaTubeUrl }
           : metaTube
-        const saved = await onApplyScraperPreset(nextAmane, nextMetaTube)
+        const nextJavinizer: JavinizerSettings = status.javinizerRunning && status.javinizerTokenReady
+          ? { ...javinizer, enabled: true, baseUrl: status.javinizerUrl, apiToken: status.javinizerToken, apiTokenUpdateRequested: true }
+          : status.javinizerRunning
+            ? { ...javinizer, enabled: true, baseUrl: status.javinizerUrl }
+            : javinizer
+        const saved = await onApplyScraperPreset(nextAmane, nextMetaTube, nextJavinizer)
         if (saved) {
           void refreshAmane()
           refreshDiagnostics()
           refreshScraperVersions(pullLatest)
+          window.setTimeout(() => { refreshDiagnostics(); refreshScraperVersions(true) }, 1800)
+          window.setTimeout(() => refreshDiagnostics(), 5000)
         }
       } else if (pullLatest) {
         refreshScraperVersions(true)
@@ -1792,7 +1836,7 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
     if (action === 'remove') {
       const confirmed = await appConfirm({
         title: '移除本机同步容器',
-        message: '确认移除本机 Docker 同步容器（lmm-amane 与 lmm-metatube）吗？数据目录与配置将保留，随时可重新一键启动。',
+        message: '确认移除本机 Docker 同步容器（lmm-amane、lmm-metatube 与 lmm-javinizer）吗？数据目录与配置将保留，随时可重新一键启动。',
         confirmText: '移除容器',
         tone: 'warning',
       })
@@ -1803,11 +1847,35 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
     try {
       const status = await desktopPlatform.controlLocalDockerScrapers(action)
       setDockerStatus(status)
-      setNotice(status.message || 'Docker 操作完成。')
+      if (status.amanePort >= 1024) setDockerAmanePort(String(status.amanePort))
+      if (status.metaTubePort >= 1024) setDockerMetaTubePort(String(status.metaTubePort))
+      if (status.javinizerPort >= 1024) setDockerJavinizerPort(String(status.javinizerPort))
       if (action === 'start' || action === 'restart') {
+        const portsChanged = (status.switchedPorts?.length ?? 0) > 0
+          || (status.amaneRunning && status.amaneUrl && status.amaneUrl !== amane.baseUrl)
+          || (status.metaTubeRunning && status.metaTubeUrl && status.metaTubeUrl !== metaTube.baseUrl)
+          || (status.javinizerRunning && status.javinizerUrl && status.javinizerUrl !== javinizer.baseUrl)
+        const tokenUpdated = Boolean(status.amaneToken || (status.javinizerRunning && status.javinizerTokenReady && status.javinizerToken))
+        if (portsChanged || tokenUpdated) {
+          const nextAmane: AmaneSettings = status.amaneToken
+            ? { ...amane, enabled: true, baseUrl: status.amaneUrl, apiToken: status.amaneToken }
+            : status.amaneRunning
+              ? { ...amane, enabled: true, baseUrl: status.amaneUrl }
+              : amane
+          const nextMetaTube: MetaTubeSettings = status.metaTubeRunning
+            ? { ...metaTube, enabled: true, baseUrl: status.metaTubeUrl }
+            : metaTube
+          const nextJavinizer: JavinizerSettings = status.javinizerRunning && status.javinizerTokenReady && status.javinizerToken
+            ? { ...javinizer, enabled: true, baseUrl: status.javinizerUrl, apiToken: status.javinizerToken, apiTokenUpdateRequested: true }
+            : status.javinizerRunning
+              ? { ...javinizer, enabled: true, baseUrl: status.javinizerUrl }
+              : javinizer
+          await onApplyScraperPreset(nextAmane, nextMetaTube, nextJavinizer)
+        }
         void refreshAmane()
         refreshDiagnostics()
       }
+      setNotice(status.message || 'Docker 操作完成。')
     } catch (reason) {
       setDockerError(reason instanceof Error ? reason.message : String(reason))
     } finally {
@@ -1827,6 +1895,18 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
       setDockerError(reason instanceof Error ? reason.message : String(reason))
     } finally {
       setDockerBusy(false)
+    }
+  }
+  const toggleDockerLogs = async (service: 'amane' | 'metatube' | 'javinizer') => {
+    if (dockerLogsService === service) { setDockerLogsService(''); setDockerLogs(undefined); return }
+    setDockerLogsService(service)
+    setDockerLogsBusy(true)
+    try {
+      setDockerLogs(await desktopPlatform.getLocalDockerScraperLogs(service, 50))
+    } catch (reason) {
+      setDockerLogs({ service, lines: [], message: reason instanceof Error ? reason.message : String(reason) })
+    } finally {
+      setDockerLogsBusy(false)
     }
   }
   useEffect(() => {
@@ -1855,6 +1935,16 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
     const result = resultFor(provider)
     if (!result) return '未检测'
     if (result.reachable) return '已连接'
+    const codeLabel: Record<string, string> = {
+      ContainerNotRunning: '容器未运行',
+      Initializing: '首次初始化中',
+      ConnectionRefused: '连接被拒',
+      Timeout: '探活超时',
+      AuthenticationFailed: '认证失败',
+      UpstreamError: '服务返回异常',
+      Available: '已连接',
+    }
+    if (result.diagnosticCode && codeLabel[result.diagnosticCode]) return codeLabel[result.diagnosticCode]
     const text = result.message.toLowerCase()
     if (text.includes('timeout') || text.includes('超时')) return '连接超时'
     if (text.includes('未完成首次初始化') || text.includes('not initialized')) return '未初始化'
@@ -1869,26 +1959,27 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
   }
   const statusTone = (status: string) => (status === '已连接' || status === '已连接并认证')
     ? 'success'
-    : status === '检测中'
+    : status === '检测中' || status === '首次初始化中'
       ? 'info'
-      : status === '未初始化' || status === '额度不足' || status === '请求限流' || status === '未配置密钥' || status === '未配置完整'
+      : status === '未初始化' || status === '容器未运行' || status === '探活超时' || status === '额度不足' || status === '请求限流' || status === '未配置密钥' || status === '未配置完整'
         ? 'warning'
         : status === '未检测' || status === '未配置'
           ? 'neutral'
           : 'error'
-  const updateTestResult = (name: string, work: Promise<{ success: boolean; provider: string; message: string; elapsedMilliseconds: number }>) => {
+  const updateTestResult = (name: string, work: Promise<{ success: boolean; provider: string; message: string; elapsedMilliseconds: number; diagnosticCode?: string }>) => {
     setProbingProviders(current => ({ ...current, [name]: true }))
     work.then(result => {
       setDiagnostics(current => [...current.filter(item => item.provider !== result.provider), toDiagnosticItem(name, result)])
-      setNotice(result.message)
+      setNotice(result.message, result.success ? 'success' : 'warning')
     }).catch((reason: Error) => setDiagnosticsError(reason.message))
       .finally(() => setProbingProviders(current => ({ ...current, [name]: false })))
   }
-  const amaneStatusLabel = !amaneStatus
-    ? (amane.enabled ? '未检测' : '未启用')
-    : amaneStatus.success
-      ? '已连接并认证'
-      : amaneStatus.message.includes('未启用') ? '未启用'
+  const amaneStatusLabel = !amane.enabled
+    ? '未启用'
+    : !amaneStatus || amaneStatus.message.includes('未启用')
+      ? '未检测'
+      : amaneStatus.success
+        ? '已连接并认证'
         : /401|403|unauthori[sz]ed|forbidden|token/i.test(amaneStatus.message) ? '认证失败'
           : /timeout|timed out|超时/i.test(amaneStatus.message) ? '连接超时'
             : '连接失败'
@@ -1947,6 +2038,9 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
       : '',
     scraperVersions?.metaTube?.status === 'update-available' && scraperVersions.metaTube.latestVersion
       ? `MetaTube v${scraperVersions.metaTube.latestVersion}`
+      : '',
+    scraperVersions?.javinizer?.status === 'update-available' && scraperVersions.javinizer.latestVersion
+      ? `Javinizer-Go v${scraperVersions.javinizer.latestVersion}`
       : '',
   ].filter(Boolean)
   const scraperUpdateSummary = scraperUpdateItems.join(' · ')
@@ -2010,20 +2104,32 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
       .catch((reason: Error) => setNotice(`镜像池测试失败：${reason.message}`))
       .finally(() => setJavBusMirrorBusy(false))
   }
+  const dockerEnvironment = (() => {
+    if (!dockerStatus) return { label: dockerBusy ? '检测 Docker 中…' : '等待检测', tone: 'neutral' as const }
+    if (!dockerStatus.environmentState) return dockerStatus.dockerRunning
+      ? { label: '已就绪', tone: 'success' as const }
+      : dockerStatus.dockerInstalled ? { label: 'Docker 未启动', tone: 'warning' as const } : { label: '未安装 Docker Desktop', tone: 'neutral' as const }
+    switch (dockerStatus.environmentState) {
+      case 'ready': return { label: '已就绪', tone: 'success' as const }
+      case 'not_installed': return { label: '未安装 Docker Desktop', tone: 'neutral' as const }
+      case 'daemon_stopped': return { label: 'Docker 未启动', tone: 'warning' as const }
+      case 'permission_or_wsl_error': return { label: '权限或 WSL2 异常', tone: 'error' as const }
+      case 'compose_missing': return { label: '缺少 Compose v2', tone: 'warning' as const }
+      default: return { label: '环境状态未知', tone: 'neutral' as const }
+    }
+  })()
+
   return <Stack spacing={2}>
     {capabilities.canManageLocalDockerScrapers && (
       <SurfaceSection
         title="本机同步服务部署"
-        titleExtra={<HelpTip heading="本机 Docker 部署说明" title="仅 Windows 桌面端本机模式可用；Amane 与 MetaTube 容器数据放在独立目录，与 LMM 媒体数据隔离。部署完成后自动回填服务地址与 Amane API Token。" />}
-        description="通过 Docker Desktop 在独立目录运行 Amane 与 MetaTube。"
+        titleExtra={<HelpTip heading="本机 Docker 部署说明" title="仅 Windows 桌面端本机模式可用；Amane、MetaTube 与 Javinizer-Go 容器数据放在独立目录，与 LMM 媒体数据隔离。部署完成后自动回填服务地址、Amane 与 Javinizer API Token。" />}
+        description="通过 Docker Desktop 在独立目录运行 Amane、MetaTube 与 Javinizer-Go 三件套。"
         action={<Button size="small" variant="outlined" startIcon={<RefreshRoundedIcon/>} disabled={dockerBusy} onClick={refreshDockerScrapers}>{dockerBusy ? '检测中…' : '重新检测'}</Button>}
       >
         <Stack spacing={1.5}>
           <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
-            <StatusBadge
-              tone={!dockerStatus && dockerBusy ? 'info' : dockerStatus?.dockerRunning ? 'success' : dockerStatus?.dockerInstalled ? 'warning' : 'neutral'}
-              label={!dockerStatus && dockerBusy ? '检测 Docker 中…' : dockerStatus?.dockerRunning ? 'Docker 已就绪' : dockerStatus?.dockerInstalled ? 'Docker 未启动' : '未检测到 Docker Desktop'}
-            />
+            <StatusBadge tone={dockerEnvironment.tone} label={dockerEnvironment.label}/>
             <StatusBadge
               tone={dockerStatus?.amaneRunning ? 'success' : dockerStatus?.amaneExists ? 'warning' : 'neutral'}
               label={`Amane：${dockerStatus?.amaneRunning ? '运行中' : dockerStatus?.amaneStatus || '未部署'}`}
@@ -2032,10 +2138,23 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
               tone={dockerStatus?.metaTubeRunning ? 'success' : dockerStatus?.metaTubeExists ? 'warning' : 'neutral'}
               label={`MetaTube：${dockerStatus?.metaTubeRunning ? '运行中' : dockerStatus?.metaTubeStatus || '未部署'}`}
             />
+            <StatusBadge
+              tone={dockerStatus?.javinizerRunning ? 'success' : dockerStatus?.javinizerExists ? 'warning' : 'neutral'}
+              label={`Javinizer：${dockerStatus?.javinizerRunning ? '运行中' : dockerStatus?.javinizerStatus || '未部署'}`}
+            />
             {dockerStatus?.amaneTokenReady && <Chip size="small" color="success" variant="outlined" label="Amane Token 已就绪"/>}
+            {dockerStatus?.javinizerTokenReady && <Chip size="small" color="success" variant="outlined" label="Javinizer Token 已就绪"/>}
             {dockerStatus?.dockerVersion && <Chip size="small" variant="outlined" label={dockerStatus.dockerVersion}/>}
+            {dockerStatus?.dockerDesktopInstalled && <Chip size="small" variant="outlined" label="Docker Desktop 已安装"/>}
+            {dockerStatus?.dockerComposeAvailable && <Chip size="small" variant="outlined" label={`Compose ${dockerStatus.dockerComposeVersion || 'v2'}`}/>}
             {scraperUpdateSummary && <Chip size="small" color="warning" label={`有新版可更新：${scraperUpdateSummary}`}/>}
           </Stack>
+          {(dockerStatus?.environmentReason || dockerStatus?.environmentHint) && (
+            <Alert severity={dockerStatus?.environmentState === 'ready' ? 'success' : dockerStatus?.environmentState === 'permission_or_wsl_error' ? 'error' : 'info'}>
+              {dockerStatus?.environmentReason && <Typography variant="body2">{dockerStatus.environmentReason}</Typography>}
+              {dockerStatus?.environmentHint && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.35 }}>{dockerStatus.environmentHint}</Typography>}
+            </Alert>
+          )}
           {dockerBusy && (
             <Stack spacing={0.5}>
               <LinearProgress/>
@@ -2052,32 +2171,67 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
               </Typography>
             </Stack>
           )}
-          {dockerStatus && !dockerStatus.dockerInstalled && (
+          {dockerStatus?.environmentState === 'not_installed' && (
             <Alert
               severity="info"
               action={<Button size="small" color="inherit" variant="outlined" onClick={() => openExternalLink('https://www.docker.com/products/docker-desktop/')}>下载 Docker Desktop</Button>}
             >
-              未检测到 Docker Desktop（仅用内置 JavBus 时无需安装）；安装并启动后点击「重新检测」即可一键部署。
+              未检测到 Docker Desktop（仅用内置 JavBus 时无需安装）；安装并启动后点击「重新检测」即可一键部署。若安装过程提示 WSL 2 下载缓慢，可直接用微软官方 `wsl.x64.msi` 离线安装，无需安装 Ubuntu。
             </Alert>
           )}
-          {dockerStatus?.dockerInstalled && !dockerStatus.dockerRunning && (
+          {dockerStatus?.environmentState === 'daemon_stopped' && (
             <Alert
               severity="warning"
               action={<Button size="small" color="inherit" variant="outlined" disabled={dockerBusy} onClick={() => void launchDesktopDocker()}>一键启动 Docker Desktop</Button>}
             >
-              已安装 Docker Desktop，但后台服务尚未启动。可点击右侧「一键启动 Docker Desktop」。
+              Docker CLI 已安装，但后台服务尚未启动。可点击右侧「一键启动 Docker Desktop」。
             </Alert>
           )}
-          {dockerStatus && !dockerStatus.composeExists && (dockerStatus.amaneExists || dockerStatus.metaTubeExists) && (
+          {dockerStatus?.environmentState === 'permission_or_wsl_error' && (
+            <Alert severity="error">
+              无法访问 Docker 后台：请确认当前 Windows 用户有 Docker Desktop 权限，并检查 WSL 2 是否正常运行（若在线安装 WSL 2 缓慢，可用微软官方 `wsl.x64.msi` 离线安装，无需安装 Ubuntu）。修复后点击「重新检测」。
+            </Alert>
+          )}
+          {dockerStatus?.environmentState === 'compose_missing' && (
+            <Alert severity="warning">
+              当前 Docker 缺少 Compose v2（`docker compose` 不可用）。请更新 Docker Desktop 后重新检测。
+            </Alert>
+          )}
+          {dockerStatus && !dockerStatus.composeExists && (dockerStatus.amaneExists || dockerStatus.metaTubeExists || dockerStatus.javinizerExists) && (
             <Alert severity="info">
-              检测到本机已存在同名容器（lmm-amane 或 lmm-metatube）；如需改由此处一键托管，请先在 Docker Desktop 移除旧容器。
+              检测到本机已存在同名容器（lmm-amane、lmm-metatube 或 lmm-javinizer）；如需改由此处一键托管，请先在 Docker Desktop 移除旧容器。
             </Alert>
           )}
+          {(dockerStatus?.switchedPorts?.length ?? 0) > 0 && (
+            <Alert severity="warning">
+              <Typography variant="body2" sx={{ fontWeight: 800 }}>已自动切换冲突端口</Typography>
+              {dockerStatus!.switchedPorts.map(item => <Typography key={`${item.service}:${item.oldPort}:${item.newPort}`} variant="body2">
+                {item.service === 'amane' ? 'Amane' : item.service === 'metatube' ? 'MetaTube' : 'Javinizer'}：{item.oldPort} → {item.newPort}（{item.reason}）
+              </Typography>)}
+            </Alert>
+          )}
+          {dockerStatus?.dockerRunning && (
+            <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
+              <Typography variant="caption" color="text.secondary">本机镜像状态：</Typography>
+              <StatusBadge tone={dockerStatus.amaneImageExists ? 'success' : 'warning'} label={dockerStatus.amaneImageExists ? 'Amane 镜像已就绪' : '缺少 Amane 镜像'}/>
+              <StatusBadge tone={dockerStatus.metaTubeImageExists ? 'success' : 'warning'} label={dockerStatus.metaTubeImageExists ? 'MetaTube 镜像已就绪' : '缺少 MetaTube 镜像'}/>
+              <StatusBadge tone={dockerStatus.javinizerImageExists ? 'success' : 'warning'} label={dockerStatus.javinizerImageExists ? 'Javinizer-Go 镜像已就绪' : '缺少 Javinizer-Go 镜像'}/>
+            </Stack>
+          )}
+          {dockerStatus?.dockerRunning && (dockerStatus.missingImages?.length ?? 0) > 0 && (
+            <Alert severity="warning">
+              <Typography variant="body2" sx={{ fontWeight: 750 }}>缺失镜像：{dockerStatus.missingImages!.join('、')}</Typography>
+              <Typography variant="caption" component="div" sx={{ mt: 0.35 }}>
+                点击「一键部署 / 更新镜像」时若直连 ghcr.io 失败，将自动回退国内镜像（ghcr.nju.edu.cn / ghcr.m.daocloud.io）；如仍受限，可在 Docker Desktop 配置代理或使用下方「导入离线镜像 (.tar)」。
+              </Typography>
+            </Alert>
+          )}
+          {dockerStatus?.javinizerError && <Alert severity="error">Javinizer 诊断：{dockerStatus.javinizerError}</Alert>}
           {dockerError && <Alert severity="error">{dockerError}</Alert>}
           {dockerStatus?.message && !dockerError && dockerStatus.dockerInstalled && (
             <Typography variant="body2" color="text.secondary">{dockerStatus.message}</Typography>
           )}
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 1 }}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, minmax(0, 1fr))' }, gap: 1 }}>
             <TextField
               size="small"
               type="number"
@@ -2094,7 +2248,38 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
               disabled={dockerBusy}
               onChange={event => setDockerMetaTubePort(event.target.value)}
             />
+            <TextField
+              size="small"
+              type="number"
+              label="Javinizer 端口"
+              value={dockerJavinizerPort}
+              disabled={dockerBusy}
+              onChange={event => setDockerJavinizerPort(event.target.value)}
+            />
           </Box>
+          <Stack spacing={0.5}>
+            {dockerPortChecking && <Typography variant="caption" color="text.secondary">正在预检端口…</Typography>}
+            {dockerPortCheck && [dockerPortCheck.amane, dockerPortCheck.metaTube, dockerPortCheck.javinizer].map((check, index) => (
+              <Typography key={`${check.port}:${index}`} variant="caption" sx={{ color: check.status === 'free' ? 'success.main' : 'error.main', fontWeight: check.status === 'free' ? 500 : 700 }}>
+                {index === 0 ? 'Amane' : index === 1 ? 'MetaTube' : 'Javinizer'} 端口 {check.port}：{check.status === 'free' ? '可用' : check.message}
+              </Typography>
+            ))}
+          </Stack>
+          <Stack spacing={0.75}>
+            <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
+              <Typography variant="caption" color="text.secondary">查看容器最近日志：</Typography>
+              {(['amane', 'metatube', 'javinizer'] as const).map(service => (
+                <Button key={service} size="small" variant={dockerLogsService === service ? 'contained' : 'outlined'} disabled={dockerLogsBusy} onClick={() => void toggleDockerLogs(service)}>
+                  {service === 'amane' ? 'Amane' : service === 'metatube' ? 'MetaTube' : 'Javinizer'}
+                </Button>
+              ))}
+            </Stack>
+            {dockerLogsService && <Paper variant="outlined" sx={{ p: 1, borderRadius: 1.5, bgcolor: 'action.hover' }}>
+              {dockerLogsBusy ? <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}><CircularProgress size={14}/><Typography variant="caption">读取中…</Typography></Stack>
+                : dockerLogs ? <Box component="pre" sx={{ m: 0, maxHeight: 220, overflow: 'auto', fontSize: '0.7rem', lineHeight: 1.35, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{dockerLogs.lines.length ? dockerLogs.lines.join('\n') : dockerLogs.message}</Box>
+                  : null}
+            </Paper>}
+          </Stack>
           <TextField
             size="small"
             fullWidth
@@ -2107,13 +2292,15 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
           />
           {(() => {
             const dockerDeployed = Boolean(dockerStatus?.composeExists)
-            const dockerAnyRunning = Boolean(dockerStatus?.amaneRunning || dockerStatus?.metaTubeRunning)
-            const dockerAllRunning = Boolean(dockerStatus?.amaneRunning && dockerStatus?.metaTubeRunning)
+            const dockerAnyRunning = Boolean(dockerStatus?.amaneRunning || dockerStatus?.metaTubeRunning || dockerStatus?.javinizerRunning)
+            const dockerAllRunning = Boolean(dockerStatus?.amaneRunning && dockerStatus?.metaTubeRunning && dockerStatus?.javinizerRunning)
             const dockerPortAmane = Number.parseInt(dockerAmanePort, 10) || 18086
             const dockerPortMeta = Number.parseInt(dockerMetaTubePort, 10) || 8080
+            const dockerPortJavinizer = Number.parseInt(dockerJavinizerPort, 10) || 8765
             const dockerConfigDirty = dockerDeployed && Boolean(dockerStatus) && (
               (dockerStatus!.amanePort >= 1024 && dockerPortAmane !== dockerStatus!.amanePort)
               || (dockerStatus!.metaTubePort >= 1024 && dockerPortMeta !== dockerStatus!.metaTubePort)
+              || (dockerStatus!.javinizerPort >= 1024 && dockerPortJavinizer !== dockerStatus!.javinizerPort)
               || dockerProxyUrl.trim() !== (dockerStatus!.configuredProxy || '').trim()
             )
             return (
@@ -2260,6 +2447,27 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
               </Alert>
             )
           })()}
+          {fnosScraper.lastFailure && (
+            <Alert severity="warning">
+              <Typography variant="body2" sx={{ fontWeight: 800 }}>
+                上次失败：{fnosScraper.lastFailure.action || fnosScraper.lastFailure.stage} · {new Date(fnosScraper.lastFailure.updatedAt * 1000).toLocaleString()}
+              </Typography>
+              <Typography variant="body2">{fnosScraper.lastFailure.error || fnosScraper.lastFailure.message}</Typography>
+              {fnosScraper.lastFailure.serviceDiagnostics && Object.entries(fnosScraper.lastFailure.serviceDiagnostics).map(([service, text]) => (
+                <Box component="details" key={service} sx={{ mt: 0.5 }}>
+                  <Typography component="summary" variant="caption" sx={{ cursor: 'pointer' }}>{service} 诊断</Typography>
+                  <Box component="pre" sx={{ m: 0, mt: 0.25, maxHeight: 160, overflow: 'auto', whiteSpace: 'pre-wrap', fontSize: '0.68rem' }}>{text}</Box>
+                </Box>
+              ))}
+            </Alert>
+          )}
+          {fnosScraper.javinizerError && (
+            <Alert severity="error">
+              <Typography variant="body2" sx={{ fontWeight: 800 }}>Javinizer 容器诊断</Typography>
+              <Typography variant="body2">{fnosScraper.javinizerError}</Typography>
+              {(fnosScraper.javinizerDiagnostic || fnosScraper.javinizerError) && <Box component="pre" sx={{ m: 0, mt: 0.5, maxHeight: 160, overflow: 'auto', whiteSpace: 'pre-wrap', fontSize: '0.68rem', lineHeight: 1.35 }}>{fnosScraper.javinizerDiagnostic || fnosScraper.javinizerError}</Box>}
+            </Alert>
+          )}
           {!fnosScraper.composeExists && (fnosScraper.amaneExists || fnosScraper.metaTubeExists || fnosScraper.javinizerExists) && (
             <Alert severity="info">
               检测到宿主机已存在同名容器（lmm-amane / lmm-metatube / lmm-javinizer）；如需改由此处一键托管，请先在飞牛 Docker 移除旧容器。
@@ -2543,6 +2751,10 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
               },
             }}
           />
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 1.5 }}>
+            <TextField size="small" type="number" label="单次等待超时（秒）" value={amane.timeoutSeconds ?? 120} onChange={event => setAmane({ ...amane, timeoutSeconds: Number(event.target.value) })} slotProps={{ htmlInput: { min: 15, max: 180 } }} helperText="Amane 单片刮削等待上限（15–180 秒），外部队列较慢时可调高。"/>
+            <TextField size="small" type="number" label="最大同步并发数" value={amane.maxConcurrent ?? 3} onChange={event => setAmane({ ...amane, maxConcurrent: Number(event.target.value) })} slotProps={{ htmlInput: { min: 1, max: 12 } }} helperText="智能自适应并发的硬上限（1–12，推荐 2–4），避免一次塞爆 Amane 队列。"/>
+          </Box>
           <Paper variant="outlined" sx={{ p: 1.25, borderRadius: 2, bgcolor: 'action.hover' }}>
             <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
               <Box>
@@ -2579,7 +2791,7 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
               ? '未配置密钥'
               : baseStatus
           return (
-        <PluginRow title="Javinizer-Go 同步服务" description="多站聚合：影片元数据、演员、封面与预览图补充。" status={javinizerStatusLabel} tone={javinizer.enabled ? statusTone(javinizerStatusLabel) : 'neutral'} enabled={javinizer.enabled} onEnabledChange={enabled => setJavinizer({ ...javinizer, enabled })} expanded={expandedPlugin === 'javinizer'} onToggle={() => setExpandedPlugin(expandedPlugin === 'javinizer' ? '' : 'javinizer')} onSave={onSave} actions={<Button size="small" variant="outlined" onClick={() => updateTestResult('Javinizer', bridge.testJavinizer(javinizer))}>测试同步</Button>}>
+        <PluginRow title="Javinizer-Go 同步服务" description="多站聚合：影片元数据、演员、封面与预览图补充。" status={javinizerStatusLabel} tone={javinizer.enabled ? statusTone(javinizerStatusLabel) : 'neutral'} versionBadge={renderVersionBadge(scraperVersions?.javinizer)} enabled={javinizer.enabled} onEnabledChange={enabled => setJavinizer({ ...javinizer, enabled })} expanded={expandedPlugin === 'javinizer'} onToggle={() => setExpandedPlugin(expandedPlugin === 'javinizer' ? '' : 'javinizer')} onSave={onSave} actions={<Button size="small" variant="outlined" onClick={() => updateTestResult('Javinizer', bridge.testJavinizer(javinizer))}>测试同步</Button>}>
           <TextField size="small" fullWidth label="Javinizer 服务地址" placeholder="http://127.0.0.1:8765/" helperText="支持上方飞牛 NAS 一键部署自动接入，也可填写本机或局域网 self-hosted javinizer-go 容器地址（默认端口 8765）。" value={javinizer.baseUrl} onChange={event => setJavinizer({ ...javinizer, baseUrl: event.target.value })}/>
           <TextField
             size="small"
@@ -2821,9 +3033,9 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
       </DialogActions>
     </Dialog>
     <SurfaceSection
-      title="来源网络"
-      titleExtra={<HelpTip heading="代理接入说明" title={'• 代理工具独立运行在软件外部，无需放进 LMM 目录；此处仅支持 http:// 或 https:// 协议地址（不支持 socks5://）。\n• Windows 本机使用：开启代理软件的系统代理后选「系统代理」，或选「手动代理」填本机 HTTP 端口（例如 http://127.0.0.1:7890）。\n• NAS / Docker 使用：请开放代理容器的局域网 HTTP 端口并选「手动代理」，填 http://<NAS_IP>:<端口>（例如 http://192.168.1.50:7890）。\n• 代理仅用于外网同步与图片下载；局域网服务（127.0.0.1、localhost、192.168.x.x、10.x.x.x 等，如局域网部署的 Amane / MetaTube）会自动直连，不会被代理误转发。'} />}
-      description="配置外网同步与外部图片下载代理。"
+      title="外网刮削与更新代理"
+      titleExtra={<HelpTip heading="代理接入说明" title={'• 本机、局域网及国内主流网盘默认直连，不受此处代理影响。\n• 此代理仅用于外网刮削、图片下载与软件更新；支持 http:// 或 https://（不支持 socks5://）。\n• Windows 本机可填 http://127.0.0.1:7890；NAS 请填局域网 HTTP 代理地址。\n• 「直连排除域名」用于补充必须直连的外网域名，逗号或换行分隔。'} />}
+      description="仅用于外网刮削、图片下载与更新；本机、局域网和网盘默认直连。"
     >
       <Stack spacing={1.5}>
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '180px minmax(0,1fr)' }, gap: 1.5 }}>
@@ -2834,6 +3046,14 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
           </TextField>
           <TextField size="small" label="手动代理地址" placeholder="http://127.0.0.1:7890" value={network.proxyUrl} disabled={network.proxyMode !== 'Manual'} onChange={event => setProviderNetwork({ ...network, proxyUrl: event.target.value })}/>
         </Box>
+        <TextField
+          size="small"
+          label="直连排除域名（可选）"
+          placeholder="example.com, media.example.net"
+          value={network.directBypassDomains ?? ''}
+          onChange={event => setProviderNetwork({ ...network, directBypassDomains: event.target.value })}
+          helperText="逗号或换行分隔；命中域名始终直连，不走本页代理。"
+        />
       </Stack>
     </SurfaceSection>
     {diagnosticsError && <Alert severity="warning">{diagnosticsError}</Alert>}
@@ -3480,56 +3700,17 @@ function PlaybackSection({ playback, setPlayback, isMobile }: { playback: Playba
     <SettingRow label="默认静音播放" description="每次打开影片时默认以静音开始播放。" control={<SettingSwitch checked={playback.defaultMuted} onChange={event => setPlayback({ ...playback, defaultMuted: event.target.checked })}/>}/>
   </Stack></SurfaceSection>
 }
-function MovieWallSection({ value, setValue }: { value: MovieWallDisplaySettings; setValue: (value: MovieWallDisplaySettings) => void }) {
-  const sizes: { key: MovieWallDisplaySettings['posterSize']; label: string; width: number; height: number }[] = [
-    { key: 'small', label: '小', width: 46, height: 64 },
-    { key: 'medium', label: '中', width: 58, height: 72 },
-    { key: 'large', label: '大', width: 78, height: 64 },
-  ]
-  const orientations: { key: MovieWallDisplaySettings['posterOrientation']; label: string; description: string; width: number; height: number }[] = [
-    { key: 'landscape', label: '横版海报', description: '显示横幅大图', width: 140, height: 78 },
-    { key: 'portrait', label: '竖版海报', description: '显示竖向封面图', width: 66, height: 96 },
-  ]
-  const imageSources: { key: MovieWallDisplaySettings['wallImageSource']; label: string }[] = [
-    { key: 'poster', label: '海报' },
-    { key: 'thumbnail', label: '缩略图' },
-    { key: 'fanart', label: '背景图' },
-  ]
-  return <SurfaceSection
-    title="影片墙显示"
-    titleExtra={<HelpTip heading="影片墙同步说明" title={'所有复用影片墙的页面会同步使用这里的外观设置。\n默认值：展示墙海报、详情页背景图。'} />}
-    description="调整影片墙卡片尺寸、方向与图片来源。"
-  >
-    <Stack spacing={2}>
-      <Box>
-        <VisualChoiceRow label="影片卡片大小" description="影响卡片视图的海报尺寸和每页可见密度。" options={sizes} value={value.posterSize} onChange={posterSize => setValue({ ...value, posterSize })}/>
-      </Box>
-      <Box>
-        <VisualChoiceRow label="海报方向" description="只影响卡片视图；列表视图保持现有布局。" options={orientations.map(option => ({ ...option, label: option.key === 'landscape' ? '横版' : '竖版' }))} value={value.posterOrientation} onChange={posterOrientation => setValue({ ...value, posterOrientation })}/>
-      </Box>
-      <Stack spacing={1.5}>
-        <VisualChoiceRow label="展示墙图片来源" description="影片墙卡片使用的图片来源。横版卡片推荐使用背景图，竖版卡片推荐使用缩略图。" options={imageSources.map(option => ({ key: option.key, label: option.label }))} value={value.wallImageSource} onChange={wallImageSource => setValue({ ...value, wallImageSource })}/>
-        <VisualChoiceRow label="详情页图片来源" description="详情页使用的背景图片来源。" options={imageSources.map(option => ({ key: option.key, label: option.label }))} value={value.detailImageSource} onChange={detailImageSource => setValue({ ...value, detailImageSource })}/>
-        <VisualChoiceRow label="封面裁切" description="控制封面图片的裁切位置。" helpHeading="封面裁切说明" helpTip="控制封面图片的对齐裁切位置；「智能」会优先检测并保留人物面部区域，仅在生成墙图与卡片裁切时生效。" options={[{ key: 'AutoFace', label: '智能' }, { key: 'Left', label: '居左' }, { key: 'Center', label: '居中' }, { key: 'Right', label: '居右' }]} value={value.coverCropMode} onChange={coverCropMode => setValue({ ...value, coverCropMode })}/>
-      </Stack>
-    </Stack>
-  </SurfaceSection>
-}
-
 function SegmentedControl<T extends string>({ label, value, options, onChange, disabled = false }: { label: string; value: T; options: { value: T; label: ReactNode }[]; onChange: (value: T) => void; disabled?: boolean }) {
-  const selectedIndex = Math.max(0, options.findIndex(option => option.value === value))
+  const selectedIndex = options.findIndex(option => option.value === value)
   return <Box sx={{ minWidth: 0 }}>
     {label && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: .35 }}>{label}</Typography>}
     <Box sx={{ position: 'relative', display: 'grid', gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))`, gap: .4, p: .35, minHeight: { xs: 28, md: 36 }, borderRadius: 999, bgcolor: theme => disabled ? theme.palette.action.disabledBackground : theme.palette.mode === 'dark' ? 'rgba(255,255,255,.08)' : 'rgba(0,0,0,.06)', opacity: disabled ? .6 : 1 }}>
-      <Box aria-hidden sx={{ position: 'absolute', zIndex: 0, top: 3, bottom: 3, left: 3, width: `calc((100% - 6px - ${(options.length - 1) * 4}px) / ${options.length})`, borderRadius: 999, bgcolor: 'primary.main', transform: `translateX(calc(${selectedIndex} * (100% + 4px)))`, transition: 'transform 180ms ease, background-color 180ms ease' }}/>
+      {selectedIndex >= 0 && <Box aria-hidden sx={{ position: 'absolute', zIndex: 0, top: 3, bottom: 3, left: 3, width: `calc((100% - 6px - ${(options.length - 1) * 4}px) / ${options.length})`, borderRadius: 999, bgcolor: 'primary.main', transform: `translateX(calc(${selectedIndex} * (100% + 4px)))`, transition: 'transform 180ms ease, background-color 180ms ease' }}/>}
       {options.map(option => <ButtonBase key={option.value} disabled={disabled} onClick={() => onChange(option.value)} sx={{ position: 'relative', zIndex: 1, minWidth: 0, minHeight: { xs: 24, md: 30 }, px: { xs: .65, md: .75 }, fontSize: { xs: '0.74rem', md: '0.875rem' }, borderRadius: 999, color: value === option.value ? 'primary.contrastText' : 'text.secondary', fontWeight: value === option.value ? 800 : 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{option.label}</ButtonBase>)}
     </Box>
   </Box>
 }
 
-function VisualChoiceRow<T extends string>({ label, description, helpTip, helpHeading, options, value, onChange }: { label: string; description: string; helpTip?: string; helpHeading?: string; options: { key: T; label: string }[]; value: T; onChange: (value: T) => void }) {
-  return <SettingRow label={label} description={description} helpTip={helpTip} helpHeading={helpHeading} control={<Box sx={{ width: { xs: options.length > 3 ? '100%' : 'auto', sm: 220 }, minWidth: { xs: options.length > 3 ? 0 : 148, sm: 220 }, flexShrink: 0 }}><SegmentedControl label="" value={value} options={options.map(option => ({ value: option.key, label: option.label }))} onChange={onChange}/></Box>}/>
-}
 function ShortcutSection({ system, setSystem }: { system: SystemSettings; setSystem: (value: SystemSettings) => void }) {
   const keys = [
     ['←', '影片墙上一页', '仅列表聚焦且无弹窗/输入框时生效'],
@@ -3684,11 +3865,11 @@ function DataSection({ overview, dataBackup, setDataBackup, backupPath, setBacku
     </SurfaceSection>
   </Stack>
 }
-function PerformanceDiagnosticsSection() {
-  const [status, setStatus] = useState<PerformanceDiagnosticsStatus>()
-  const [enabled, setEnabled] = useState(performanceDiagnosticsEnabled())
+function RuntimeLogsSection() {
+  const [status, setStatus] = useState<RuntimeLogStatus>()
   const [hideMediaFileNames, setHideMediaFileNames] = useState(true)
   const [busy, setBusy] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const setMessage = useCallback((msg: string) => {
     if (!msg) return
     showToast({
@@ -3696,69 +3877,151 @@ function PerformanceDiagnosticsSection() {
       severity: classifyNoticeSeverity(msg, 'info'),
     })
   }, [])
-  const refresh = useCallback(() => bridge.performanceDiagnosticsStatus().then(setStatus).catch(reason => setMessage((reason as Error).message)), [setMessage])
+  const refresh = useCallback(() => bridge.runtimeLogStatus().then(setStatus).catch(reason => setMessage((reason as Error).message)), [setMessage])
   useEffect(() => { void refresh() }, [refresh])
+  const isVerbose = status?.mode === 'verbose'
   useEffect(() => {
-    if (!enabled) return
-    return serialPoll(() => refresh(), 5000)
-  }, [enabled, refresh])
+    if (!isVerbose) return
+    return serialPoll(() => refresh(), 8000)
+  }, [isVerbose, refresh])
 
-  const toggle = async (next: boolean) => {
-    setBusy(true); setMessage('')
+  const switchMode = async (nextMode: 'normal' | 'verbose') => {
+    if (busy || status?.mode === nextMode) return
+    setBusy(true)
     try {
-      if (next) {
+      if (nextMode === 'verbose') {
         savePerformanceDiagnosticsPreference(true)
-        setEnabled(true)
         startBrowserPerformanceObservers()
-        setStatus(await bridge.startPerformanceDiagnostics({ clientKind: clientPlatform(), clientVersion: buildInfo.version, browser: navigator.userAgent }))
-        setMessage('性能诊断 Session 已开始。')
       } else {
-        await flushPerformanceEvents()
-        setStatus(await bridge.stopPerformanceDiagnostics())
+        await flushPerformanceEvents().catch(() => undefined)
         savePerformanceDiagnosticsPreference(false)
-        setEnabled(false)
-        setMessage('性能诊断已关闭，摘要已经生成。')
       }
+      const next = await bridge.setRuntimeLogMode(nextMode)
+      setStatus(next)
+      setMessage(nextMode === 'verbose'
+        ? '已切换为「详细档」排障日志（≤50 MB 滚动），24 小时或重启后自动切回「普通档」。'
+        : '已切回「普通档」运行日志（≤15 MB 滚动）。')
     } catch (reason) {
-      if (next) savePerformanceDiagnosticsPreference(false)
-      setEnabled(!next)
       setMessage((reason as Error).message)
-    } finally { setBusy(false) }
+    } finally {
+      setBusy(false)
+    }
   }
 
-  const run = async (work: () => Promise<unknown>, success: string) => {
-    setBusy(true); setMessage('')
-    try { await work(); setMessage(success); await refresh() } catch (reason) { setMessage((reason as Error).message) } finally { setBusy(false) }
+  const exportBundle = async () => {
+    if (exporting) return
+    setExporting(true)
+    try {
+      if (isVerbose) {
+        await flushPerformanceEvents().catch(() => undefined)
+      }
+      const [desktopSnapshot, frontendErrors] = await Promise.all([
+        desktopPlatform.collectDesktopLogSnapshot(),
+        Promise.resolve(getFrontendErrorSnapshot()),
+      ])
+      await bridge.exportRuntimeLogBundle({
+        hideMediaFileNames,
+        frontendErrors,
+        desktopSnapshot,
+      })
+      setMessage('日志包已导出（已自动脱敏，不含数据库、凭据与原始媒体文件）。')
+      await refresh()
+    } catch (reason) {
+      setMessage((reason as Error).message)
+    } finally {
+      setExporting(false)
+    }
   }
 
-  return <Stack spacing={2}>
-    <SurfaceSection
-      title="性能诊断"
-      titleExtra={<HelpTip heading="滚动容量与隐私脱敏" title={'默认关闭，设置仅保存在本机。单文件 10 MB 滚动，总容量 100 MB，最多保留最近 3 个会话。\n导出的诊断包不包含数据库、Token、Cookie、密码、私钥、原始影片或图片。'} />}
-      description="按会话记录前端、接口、数据库与图片耗时。"
-    >
-      <Stack spacing={1.5}>
-        <SettingRow label={enabled ? '性能诊断模式（已开启）' : '性能诊断模式（已关闭）'} description="设置仅保存在本机，用完建议关闭" control={<SettingSwitch checked={enabled} disabled={busy} onChange={event => void toggle(event.target.checked)}/>}/>
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(2,minmax(0,1fr))' }, gap: 1 }}>
-          <DiagnosticValue label="当前会话 ID" value={status?.sessionId || '无'}/>
-          <DiagnosticValue label="开始时间" value={status?.startedAt ? new Date(status.startedAt).toLocaleString() : '未开始'}/>
-          <DiagnosticValue label="当前日志大小" value={formatBytes(status?.logBytes, { empty: '0 MB', decimals: 1 })}/>
-          <DiagnosticValue label="操作 / 慢操作 / 错误" value={`${status?.operationCount ?? 0} / ${status?.slowOperationCount ?? 0} / ${status?.errorCount ?? 0}`}/>
+  const cleanupLogs = async () => {
+    const confirmed = await appConfirm({
+      title: '清理日志',
+      message: '将清空当前运行日志、历史滚动日志、旧排障追踪与临时导出压缩包，不会影响数据库、配置或媒体文件。确定继续吗？',
+      confirmText: '确认清理',
+      tone: 'warning',
+    })
+    if (!confirmed) return
+    setBusy(true)
+    try {
+      const result = await bridge.cleanupRuntimeLogs()
+      setMessage(`已清理 ${result.deletedFiles} 个日志文件与 ${result.deletedDiagnosticSessions} 个排障会话（释放 ${formatBytes(result.freedBytes, { empty: '0 B', decimals: 1 })}）。`)
+      await refresh()
+    } catch (reason) {
+      setMessage((reason as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const openDir = async () => {
+    setBusy(true)
+    try {
+      await bridge.openRuntimeLogDirectory()
+      setMessage('已打开日志目录。')
+    } catch (reason) {
+      setMessage((reason as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <SurfaceSection
+    title="运行日志"
+    titleExtra={<HelpTip heading="日志包范围与隐私脱敏" title={'一键导出日志包包含 8 项运行诊断信息：系统与报错摘要、后端运行日志、桌面端部署日志、Docker 刮削器状态与最近 150 行日志、网盘/远程故障日志、最近 30 条失败任务日志、前端异常缓冲，以及详细档下的耗时与 SQLite 锁追踪。\n任何档位均不打包数据库、原始影片或图片，并自动剔除密码、Token、Cookie、API Key、代理账密与签名直链参数。'} />}
+    description="默认常开「普通档」记录报错与关键节点；反馈问题时可随时一键导出脱敏日志包。"
+  >
+    <Stack spacing={1.75}>
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'center' }, justifyContent: 'space-between' }}>
+        <Box>
+          <Typography variant="body2" sx={{ fontWeight: 750 }}>日志记录级别</Typography>
+          <Typography variant="caption" color="text.secondary">
+            {isVerbose
+              ? `详细档（≤50 MB 滚动）：含全量 API/SQLite/刮削明细，将于 ${status?.verboseExpiresAt ? new Date(status.verboseExpiresAt).toLocaleString() : '24 小时后'} 或重启后自动切回普通档。`
+              : '普通档（默认常开 · ≤15 MB 滚动）：持续记录全部 Error/Warn、扫描同步、网盘风控与 Docker 部署输出。'}
+          </Typography>
         </Box>
-        <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>最近诊断文件：{status?.recentDiagnosticFile || '无'}</Typography>
-        <SettingRow label="导出时隐藏媒体文件名" description="诊断包中不包含原始媒体文件名。" control={<SettingSwitch checked={hideMediaFileNames} onChange={event => setHideMediaFileNames(event.target.checked)}/>}/>
-        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-          {clientCapabilities().canOpenLocalFolder && <Button variant="outlined" startIcon={<FolderRoundedIcon/>} disabled={busy} onClick={() => void run(() => bridge.openPerformanceDiagnosticsDirectory(), '已打开日志目录')}>打开日志目录</Button>}
-          <Button variant="outlined" disabled={busy || !status?.enabled} onClick={() => void run(() => bridge.generatePerformanceSummary(), '诊断摘要已生成')}>生成诊断摘要</Button>
-          <Button variant="outlined" startIcon={<CloudDownloadRoundedIcon/>} disabled={busy || !status?.sessionId} onClick={() => void run(() => bridge.exportPerformanceDiagnostics(hideMediaFileNames), '诊断包已导出')}>导出诊断包</Button>
-          <Button color="error" variant="outlined" disabled={busy} onClick={() => {
-            void appConfirm({ title: '清理旧诊断日志', message: '只会清理旧的性能诊断会话，不会删除数据库、普通日志或媒体文件。确定继续吗？', confirmText: '确认清理', tone: 'error' })
-              .then((confirmed) => { if (confirmed) void run(() => bridge.cleanupPerformanceDiagnostics(), '旧性能诊断日志已清理') })
-          }}>清理旧诊断日志</Button>
+        <Stack direction="row" spacing={0.75} sx={{ flexShrink: 0 }}>
+          <Button size="small" variant={!isVerbose ? 'contained' : 'outlined'} disabled={busy} onClick={() => void switchMode('normal')}>
+            普通
+          </Button>
+          <Button size="small" variant={isVerbose ? 'contained' : 'outlined'} color={isVerbose ? 'warning' : 'primary'} disabled={busy} onClick={() => void switchMode('verbose')}>
+            详细
+          </Button>
         </Stack>
       </Stack>
-    </SurfaceSection>
-  </Stack>
+
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 1 }}>
+        <DiagnosticValue label="当前日志档位" value={isVerbose ? '详细（排障专用）' : '普通（常开）'}/>
+        <DiagnosticValue label="当前日志体积" value={formatBytes(status?.totalBytes, { empty: '0 B', decimals: 1 })}/>
+      </Box>
+
+      {status?.logDirectory && (
+        <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+          日志目录：{status.logDirectory}
+        </Typography>
+      )}
+
+      <SettingRow
+        label="导出时隐藏媒体文件名"
+        description="默认开启；隐藏本地/NAS 影片文件路径与文件名，只保留问题定位所需的错误上下文。"
+        control={<SettingSwitch checked={hideMediaFileNames} onChange={event => setHideMediaFileNames(event.target.checked)}/>}
+      />
+
+      <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+        {clientCapabilities().canOpenLocalFolder && (
+          <Button variant="outlined" startIcon={<FolderRoundedIcon/>} disabled={busy || exporting} onClick={() => void openDir()}>
+            打开日志目录
+          </Button>
+        )}
+        <Button color="warning" variant="outlined" disabled={busy || exporting} onClick={() => void cleanupLogs()}>
+          清理日志
+        </Button>
+        <Button variant="contained" startIcon={exporting ? <CircularProgress size={16} color="inherit"/> : <CloudDownloadRoundedIcon/>} disabled={exporting} onClick={() => void exportBundle()}>
+          {exporting ? '正在打包日志…' : '一键导出日志包'}
+        </Button>
+      </Stack>
+    </Stack>
+  </SurfaceSection>
 }
 
 function DiagnosticValue({ label, value }: { label: string; value: string }) {

@@ -20,7 +20,7 @@ internal static class MovieManualEditLocks
         await using SqliteCommand command = connection.CreateCommand();
         command.Transaction = transaction as SqliteTransaction;
         command.CommandText = "SELECT DISTINCT FieldName FROM MovieManualEdits WHERE MovieId=$id";
-        command.Parameters.AddWithValue("$id", movieId);
+        command.Parameters.AddWithValueSafe("$id", movieId);
         await using SqliteDataReader reader = await command.ExecuteReaderAsync(token);
         while (await reader.ReadAsync(token)) {
             if (!reader.IsDBNull(0)) locks.Add(reader.GetString(0));
@@ -40,7 +40,7 @@ internal static class MovieManualEditLocks
         await using SqliteCommand command = connection.CreateCommand();
         command.Transaction = transaction as SqliteTransaction;
         command.CommandText = "SELECT DISTINCT ImageType FROM Images WHERE MovieId=$movie AND ActorId IS NULL AND (IsLocked=1 OR Ownership='User')";
-        command.Parameters.AddWithValue("$movie", movieId);
+        command.Parameters.AddWithValueSafe("$movie", movieId);
         await using SqliteDataReader reader = await command.ExecuteReaderAsync(token);
         while (await reader.ReadAsync(token)) {
             if (!reader.IsDBNull(0))
@@ -79,7 +79,7 @@ internal static class MovieManualEditLocks
         await using SqliteCommand command = connection.CreateCommand();
         command.Transaction = transaction as SqliteTransaction;
         command.CommandText = "SELECT COUNT(*) FROM Images WHERE MovieId IS NULL AND ActorId=$actor AND ImageType='ActorAvatar' AND (IsLocked=1 OR Ownership='User')";
-        command.Parameters.AddWithValue("$actor", actorId);
+        command.Parameters.AddWithValueSafe("$actor", actorId);
         return Convert.ToInt64(await command.ExecuteScalarAsync(token) ?? 0L) > 0;
     }
 
@@ -95,7 +95,7 @@ internal static class MovieManualEditLocks
         await using SqliteCommand command = connection.CreateCommand();
         command.Transaction = transaction as SqliteTransaction;
         command.CommandText = "SELECT TagId FROM MovieTagExclusions WHERE MovieId=$id";
-        command.Parameters.AddWithValue("$id", movieId);
+        command.Parameters.AddWithValueSafe("$id", movieId);
         await using SqliteDataReader reader = await command.ExecuteReaderAsync(token);
         while (await reader.ReadAsync(token)) excluded.Add(reader.GetInt64(0));
         return excluded;

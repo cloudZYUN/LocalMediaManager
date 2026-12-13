@@ -15,6 +15,7 @@ public sealed class ImageCacheTaskService(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var errorBackoff = new WorkerErrorBackoff("Image cache runner");
         try { await RecoverInterruptedAsync(stoppingToken); }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
         catch (Exception error) { Console.Error.WriteLine($"Image cache recovery skipped: {error}"); }
@@ -23,6 +24,7 @@ public sealed class ImageCacheTaskService(
                 await SqlitePriority.WaitForBackgroundTurnAsync(stoppingToken);
                 long wakeVersion = TaskQueueWakeup.Capture(TaskQueueWakeup.ImageCache);
                 long? taskId = await SqliteBusyRetry.ExecuteAsync(ClaimAsync, stoppingToken);
+                errorBackoff.Reset();
                 if (taskId is null) { await TaskQueueWakeup.WaitAsync(TaskQueueWakeup.ImageCache, wakeVersion, TimeSpan.FromSeconds(3), stoppingToken); continue; }
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
                 cancellations[taskId.Value] = linked;
@@ -30,7 +32,7 @@ public sealed class ImageCacheTaskService(
                 finally { cancellations.TryRemove(taskId.Value, out _); }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
-            catch (Exception error) { Console.Error.WriteLine($"Image cache runner: {error}"); await Task.Delay(1000, stoppingToken); }
+            catch (Exception error) { await errorBackoff.DelayAfterFailureAsync(error, stoppingToken); }
         }
     }
 
@@ -46,7 +48,7 @@ public sealed class ImageCacheTaskService(
         long total = (await images.ReadThumbnailCandidatesAsync()).Count;
         await using SqliteCommand command = connection.CreateCommand();
         command.CommandText = "INSERT INTO Tasks(TaskType,Status,Stage,Progress,TotalItems,CompletedItems,CreatedAt,UpdatedAt) VALUES('ImageCacheRebuild','Pending','Pending',0,$total,0,$at,$at); SELECT last_insert_rowid();";
-        command.Parameters.AddWithValue("$total", total); command.Parameters.AddWithValue("$at", Now());
+        command.Parameters.AddWithValueSafe("$total", total); command.Parameters.AddWithValueSafe("$at", Now());
         long id = Convert.ToInt64(await command.ExecuteScalarAsync());
         await logs.WriteAsync(id, "Info", $"图片缓存重建任务已创建，共 {total} 部影片。");
         TaskQueueWakeup.Signal(TaskQueueWakeup.ImageCache);
@@ -211,7 +213,7 @@ public sealed class ImageCacheTaskService(
         params (string Name, object? Value)[] parameters)
     {
         await using SqliteCommand command = connection.CreateCommand(); command.CommandText = sql;
-        foreach ((string name, object? value) in parameters) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        foreach ((string name, object? value) in parameters) command.Parameters.AddWithValueSafe(name, value ?? DBNull.Value);
         await command.ExecuteNonQueryAsync();
     }
 
@@ -219,7 +221,7 @@ public sealed class ImageCacheTaskService(
         params (string Name, object? Value)[] parameters)
     {
         await using SqliteCommand command = connection.CreateCommand(); command.CommandText = sql;
-        foreach ((string name, object? value) in parameters) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        foreach ((string name, object? value) in parameters) command.Parameters.AddWithValueSafe(name, value ?? DBNull.Value);
         return Convert.ToInt64(await command.ExecuteScalarAsync() ?? 0L);
     }
 
@@ -227,7 +229,7 @@ public sealed class ImageCacheTaskService(
         params (string Name, object? Value)[] parameters)
     {
         await using SqliteCommand command = connection.CreateCommand(); command.CommandText = sql;
-        foreach ((string name, object? value) in parameters) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        foreach ((string name, object? value) in parameters) command.Parameters.AddWithValueSafe(name, value ?? DBNull.Value);
         return (await command.ExecuteScalarAsync())?.ToString();
     }
 

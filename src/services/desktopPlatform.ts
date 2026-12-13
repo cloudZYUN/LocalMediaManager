@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { clientCapabilities } from '@/services/clientPlatform'
-import type { LocalDockerScrapersStatus } from '@/types/settings'
+import type { DesktopLogSnapshot, LocalDockerScraperLogs, LocalDockerScrapersStatus, ScraperPortCheckResult } from '@/types/settings'
 
 function requireDesktop() {
   if (!clientCapabilities().isDesktop) throw new Error('当前操作仅适用于 Windows Desktop。')
@@ -32,7 +32,7 @@ export const desktopPlatform = {
   deployLocalDockerScrapers: async (
     proxyUrl?: string,
     pullLatest = false,
-    ports?: { amanePort?: number; metaTubePort?: number },
+    ports?: { amanePort?: number; metaTubePort?: number; javinizerPort?: number },
   ) => {
     requireLocalDockerScraperControl()
     return invoke<LocalDockerScrapersStatus>('deploy_local_docker_scrapers', {
@@ -40,7 +40,16 @@ export const desktopPlatform = {
       pullLatest,
       amanePort: ports?.amanePort,
       metaTubePort: ports?.metaTubePort,
+      javinizerPort: ports?.javinizerPort,
     })
+  },
+  checkLocalScraperPorts: async (amanePort: number, metaTubePort: number, javinizerPort: number) => {
+    requireLocalDockerScraperControl()
+    return invoke<ScraperPortCheckResult>('check_local_scraper_ports', { amanePort, metaTubePort, javinizerPort })
+  },
+  getLocalDockerScraperLogs: async (service: 'amane' | 'metatube' | 'javinizer' | string, tail = 50) => {
+    requireLocalDockerScraperControl()
+    return invoke<LocalDockerScraperLogs>('get_local_docker_scraper_logs', { service, tail })
   },
   controlLocalDockerScrapers: async (action: 'start' | 'stop' | 'restart' | 'remove') => {
     requireLocalDockerScraperControl()
@@ -49,5 +58,13 @@ export const desktopPlatform = {
   loadLocalDockerScraperArchive: async (tarPath: string) => {
     requireLocalDockerScraperControl()
     return invoke<LocalDockerScrapersStatus>('load_local_docker_scraper_archive', { tarPath })
+  },
+  collectDesktopLogSnapshot: async (): Promise<DesktopLogSnapshot | undefined> => {
+    if (!clientCapabilities().isDesktop) return undefined
+    try {
+      return await invoke<DesktopLogSnapshot>('collect_desktop_log_snapshot')
+    } catch {
+      return undefined
+    }
   },
 }

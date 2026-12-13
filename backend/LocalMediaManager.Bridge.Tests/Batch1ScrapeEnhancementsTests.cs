@@ -118,7 +118,12 @@ public sealed class Batch1ScrapeEnhancementsTests : IAsyncLifetime
         Assert.Equal("RateLimited", MetadataSyncFailureCatalog.Classify("Failed", "HTTP 429 Too Many Requests").Category);
         Assert.Equal("VerificationBlocked", MetadataSyncFailureCatalog.Classify("Failed", "JavBus Cloudflare challenge detected.").Category);
         Assert.Equal("WriteError", MetadataSyncFailureCatalog.Classify("Failed", "图片写入失败：Access to the path is denied").Category);
-        Assert.Equal("ServiceError", MetadataSyncFailureCatalog.Classify("Failed", "HTTP 502 Bad Gateway").Category);
+        Assert.Equal("Http5xx", MetadataSyncFailureCatalog.Classify("Failed", "HTTP 502 Bad Gateway").Category);
+        Assert.Equal("ConnectionRefused", MetadataSyncFailureCatalog.Classify("Failed", "MetaTube: Connection refused (127.0.0.1:8080)").Category);
+        Assert.Equal("ProxyError", MetadataSyncFailureCatalog.Classify("Failed", "JavBus: HTTP 407 Proxy Authentication Required").Category);
+        Assert.Equal("VerificationBlocked", MetadataSyncFailureCatalog.Classify("Failed", "JavBus HTTP 403 Cloudflare challenge").Category);
+        Assert.Equal("Timeout", MetadataSyncFailureCatalog.Classify("Failed", "Amane timeout; 代理模式: System").Category);
+        Assert.Equal("FieldUnsupported", MetadataSyncFailureCatalog.Classify("NoResult", "当前来源不支持所请求字段：Rating").Category);
 
         await SeedMovieAsync(1, "MISS-404");
         await ConfigureProvidersAsync(metaTubeEnabled: true, javBusEnabled: false);

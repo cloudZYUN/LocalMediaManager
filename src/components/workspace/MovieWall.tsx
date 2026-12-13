@@ -6,6 +6,8 @@ import KeyboardArrowDownRoundedIcon from '@mui/icons-material/KeyboardArrowDownR
 import MoreVertRoundedIcon from '@mui/icons-material/MoreVertRounded'
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded'
 import ShuffleRoundedIcon from '@mui/icons-material/ShuffleRounded'
+import TuneRoundedIcon from '@mui/icons-material/TuneRounded'
+import KeyboardArrowUpRoundedIcon from '@mui/icons-material/KeyboardArrowUpRounded'
 import { Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Divider, Drawer, IconButton, LinearProgress, ListItemIcon, ListItemText, Menu, MenuItem, Paper, Snackbar, Stack, TextField, Tooltip, Typography } from '@mui/material'
 import { useMobileLayout } from '@/hooks/useMobileLayout'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
@@ -14,8 +16,11 @@ import { MissingMoviesCleanupDialog } from '@/components/MissingMoviesCleanupDia
 import { UnifiedSearchField } from '@/components/UnifiedSearchField'
 import { FloatingPagination } from '@/components/workspace/FloatingPagination'
 import { MovieResultContainer, useMovieActions } from '@/components/workspace/MovieResults'
-import { ViewModeToggle, WorkspacePage, refreshAction, type WorkspaceAction, type WorkspaceViewMode } from '@/components/workspace/Workspace'
+import { WorkspacePage, refreshAction, type WorkspaceAction, type WorkspaceViewMode } from '@/components/workspace/Workspace'
 import { defaultMovieWallDisplay, normalizeMovieWallDisplay, readCachedMovieWallDisplay, writeCachedMovieWallDisplay, type MovieWallDisplaySettings } from '@/components/workspace/movieWallDisplay'
+import { MovieWallDisplayPopover } from '@/components/workspace/MovieWallDisplayPopover'
+import { mergeWaterfallMovies } from '@/components/workspace/movieWallWaterfall'
+import { updateMovieWallDisplay } from '@/services/movieWallDisplaySync'
 import { bridge, LMM_DELETION_CHANGED_EVENT } from '@/services/bridge'
 import { serialPoll } from '@/services/serialPoll'
 import { cancelPendingCoverCrops, createCoverCropScope } from '@/services/coverCropBatch'
@@ -45,8 +50,8 @@ const controlSx = {
 }
 
 function FloatingFilterButton({ label, value, onClick, minWidth = 104 }: { label: string; value: string; onClick: (event: MouseEvent<HTMLButtonElement>) => void; minWidth?: number }) {
-  return <Box sx={{ position: 'relative', flex: '0 0 auto', pt: .35 }}>
-    <Typography component="span" variant="caption" sx={{ position: 'absolute', top: -2, left: 10, zIndex: 1, px: .45, bgcolor: 'background.paper', color: 'text.secondary', lineHeight: 1, fontSize: '.72rem' }}>
+  return <Box sx={{ position: 'relative', flex: '0 0 auto', pt: 0.75 }}>
+    <Typography component="span" variant="caption" sx={{ position: 'absolute', top: 0, left: 10, zIndex: 1, px: .45, bgcolor: 'background.paper', color: 'text.secondary', lineHeight: 1, fontSize: '.72rem' }}>
       {label}
     </Typography>
     <Button size="small" variant="outlined" color="inherit" aria-label={`${label}：${value}`} endIcon={<KeyboardArrowDownRoundedIcon fontSize="small"/>} onClick={onClick} sx={{ ...controlSx, height: 40, minWidth: { xs: 'auto', md: minWidth }, px: { xs: 1, md: .9 }, fontWeight: 750, '& .MuiButton-endIcon': { ml: .25, mr: 0 } }}>
@@ -89,6 +94,8 @@ interface SavedMovieWallState {
   scrollY?: number
   restoreScroll?: boolean
   restoreSignature?: string
+  waterfallCount?: number
+  waterfallPage?: number
 }
 
 export interface MovieWallRenderContext {
@@ -102,6 +109,7 @@ export interface MovieWallRenderContext {
   libraryId?: number
   libraryType?: string
   folderPath?: string
+  browseMode?: 'pagination' | 'waterfall'
 }
 
 type MenuKind = 'sort' | 'rating' | 'metadata' | 'image' | 'library'
@@ -277,6 +285,15 @@ export function MovieWall({
   const normalizedInitialSearch = normalizeSearch(initialSearch)
   const hasExplicitInitialSearch = normalizedInitialSearch.length > 0 && normalizedInitialSearch !== (saved.query ?? '')
   const [page, setPage] = useState(canReuseSavedState && !hasExplicitInitialSearch ? saved.page ?? 1 : 1)
+  const [displayPopoverAnchor, setDisplayPopoverAnchor] = useState<HTMLElement | null>(null)
+  const [waterfallLoading, setWaterfallLoading] = useState(false)
+  const [waterfallError, setWaterfallError] = useState('')
+  const [showBackToTop, setShowBackToTop] = useState(false)
+  const waterfallCursor = useRef(canReuseSavedState && !hasExplicitInitialSearch ? Math.max(1, saved.waterfallPage ?? 1) : 1)
+  const waterfallLoadingRef = useRef(false)
+  const waterfallAbort = useRef<AbortController | undefined>(undefined)
+  const waterfallSentinel = useRef<HTMLDivElement>(null)
+  const waterfallRestoreTarget = useRef(canReuseSavedState && !hasExplicitInitialSearch ? Math.max(0, saved.waterfallCount ?? 0) : 0)
   const [search, setSearch] = useState(hasExplicitInitialSearch ? initialSearch : (canReuseSavedState ? saved.search ?? initialSearch : initialSearch))
   const [query, setQuery] = useState(hasExplicitInitialSearch ? normalizedInitialSearch : (canReuseSavedState ? saved.query ?? normalizedInitialSearch : normalizedInitialSearch))
   const lastAppliedInitialSearch = useRef(normalizedInitialSearch)
@@ -349,7 +366,9 @@ export function MovieWall({
   const shouldRestoreScroll = useRef(saved.restoreScroll === true && saved.restoreSignature === stateSignature)
   const pendingScrollY = useRef(typeof saved.scrollY === 'number' ? saved.scrollY : 0)
   const savedStateSnapshotRef = useRef<SavedMovieWallState>({ page, adaptivePageSize, search, query, sort, rating, metadataStatus, imageStatus, libraryId, view, defaultsSignature })
-  savedStateSnapshotRef.current = { page, adaptivePageSize, search, query, sort, rating, metadataStatus, imageStatus, libraryId, view, defaultsSignature }
+  savedStateSnapshotRef.current = { page, adaptivePageSize, search, query, sort, rating, metadataStatus, imageStatus, libraryId, view, defaultsSignature,
+    waterfallCount: (movieWallDisplay.browseMode ?? 'pagination') === 'waterfall' ? items.length : undefined,
+    waterfallPage: (movieWallDisplay.browseMode ?? 'pagination') === 'waterfall' ? waterfallCursor.current : undefined }
   const buildSavedState = useCallback((): SavedMovieWallState => savedStateSnapshotRef.current, [])
   const activeLibrary = useMemo(() => libraries.find((item) => item.id === libraryId), [libraries, libraryId])
   const visibleSortOptions = useMemo(() => buildVisibleSortOptions(activeLibrary?.libraryType), [activeLibrary?.libraryType])
@@ -357,9 +376,9 @@ export function MovieWall({
   const filterDirty = rating !== 'all' || metadataStatus !== (defaults.metadataStatus ?? 'all') || imageStatus !== 'all' || libraryId !== (defaults.libraryId ?? 0)
   const activeFilterCount = (query ? 1 : 0) + (sort !== effectiveDefaultSort ? 1 : 0) + (filterDirty ? 1 : 0)
   const effectivePageSize = adaptivePageSize
-  const alternateViewMode = movieWallDisplay.posterOrientation === 'landscape' ? 'portrait' : 'landscape'
+  const waterfall = (movieWallDisplay.browseMode ?? 'pagination') === 'waterfall'
   const effectiveDisplay = useMemo<MovieWallDisplaySettings>(() => (
-    view === 'list'
+    view === 'list' && (movieWallDisplay.browseMode ?? 'pagination') !== 'waterfall'
       ? (movieWallDisplay.posterOrientation === 'landscape'
           ? {
               ...movieWallDisplay,
@@ -376,7 +395,7 @@ export function MovieWall({
               detailImageSource: 'fanart',
             })
       : movieWallDisplay
-  ), [movieWallDisplay, view])
+  ), [movieWallDisplay, view, waterfall])
   const totalPages = Math.max(1, Math.ceil(total / effectivePageSize))
 
   useEffect(() => {
@@ -422,6 +441,11 @@ export function MovieWall({
       return
     }
     deleteAdjustedPage.current = false
+    waterfallAbort.current?.abort()
+    waterfallLoadingRef.current = false
+    setWaterfallLoading(false)
+    setWaterfallError('')
+    waterfallCursor.current = 1
     cancelPendingCoverCrops(coverCropScopeRef.current)
     const requestCoverCropScope = createCoverCropScope()
     coverCropScopeRef.current = requestCoverCropScope
@@ -493,6 +517,66 @@ export function MovieWall({
         durationMs: performance.now() - advancedSearchStartedAt, result: abortController.signal.aborted ? 'Superseded' : 'Error', extra: { pageSize: effectivePageSize } }); diagnostics.complete(abortController.signal.aborted ? 'Superseded' : 'Error'); if (seq === loadSeq.current && !abortController.signal.aborted) { if (import.meta.env.DEV) console.debug('[MovieWall] Search Error', reason); setError(reason.message) } })
       .finally(() => { if (seq === loadSeq.current) { if (import.meta.env.DEV) console.debug('[MovieWall] Loading End', { seq }); setLoading(false) } })
   }, [buildSearchFilters, effectivePageSize, initialLayoutReady, page, view])
+
+  const loadMoreWaterfall = useCallback(() => {
+    if (!waterfall || loading || waterfallLoadingRef.current || waterfallCursor.current * effectivePageSize >= total) return
+    const controller = new AbortController()
+    waterfallAbort.current?.abort()
+    waterfallAbort.current = controller
+    waterfallLoadingRef.current = true
+    setWaterfallLoading(true)
+    setWaterfallError('')
+    const nextPage = waterfallCursor.current + 1
+    const offset = (nextPage - 1) * effectivePageSize
+    bridge.advancedSearch(buildSearchFilters(effectivePageSize, offset), controller.signal)
+      .then(result => {
+        if (controller.signal.aborted) return
+        if (result.items.length > 0) void prefetchMovieImageTickets(result.items.map(item => item.dataId))
+        setItems(current => mergeWaterfallMovies(current, result.items))
+        setTotal(result.total)
+        waterfallCursor.current = nextPage
+      })
+      .catch((reason: Error) => {
+        if (!controller.signal.aborted) setWaterfallError(reason.message || '加载下一批影片失败。')
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          waterfallLoadingRef.current = false
+          setWaterfallLoading(false)
+        }
+      })
+  }, [buildSearchFilters, effectivePageSize, loading, total, waterfall])
+
+  useEffect(() => {
+    if (!waterfall) return
+    const target: EventTarget = getMainScrollContainer() ?? window
+    const update = () => setShowBackToTop(getMainScrollTop() > window.innerHeight)
+    update()
+    target.addEventListener('scroll', update, { passive: true })
+    return () => target.removeEventListener('scroll', update)
+  }, [waterfall])
+
+  useEffect(() => {
+    if (!waterfall || waterfallError || !initialLayoutReady || loading || items.length === 0 || items.length >= total) return
+    const sentinel = waterfallSentinel.current
+    if (!sentinel || typeof IntersectionObserver === 'undefined') return
+    const root = getMainScrollContainer()
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some(entry => entry.isIntersecting)) loadMoreWaterfall()
+    }, { root: root instanceof HTMLElement ? root : null, rootMargin: '600px 0px' })
+    observer.observe(sentinel)
+    return () => observer.disconnect()
+  }, [initialLayoutReady, items.length, loadMoreWaterfall, loading, total, waterfall, waterfallError])
+
+  useEffect(() => {
+    if (!waterfall || waterfallError || items.length === 0) return
+    const target = waterfallRestoreTarget.current
+    if (target > items.length && items.length < total) {
+      loadMoreWaterfall()
+      return
+    }
+    if (target > 0) waterfallRestoreTarget.current = 0
+  }, [items.length, loadMoreWaterfall, total, waterfall, waterfallError])
 
   useEffect(() => {
     movieWallDiagnostic('MOVIEWALL_MOUNT', { view, itemsLength: items.length })
@@ -671,7 +755,7 @@ export function MovieWall({
     load()
   }, [load, reloadSignal])
   useEffect(() => {
-    if (loading || error || !initialLayoutReady || page >= totalPages || deleteOverlays.current.size > 0) return
+    if (waterfall || loading || error || !initialLayoutReady || page >= totalPages || deleteOverlays.current.size > 0) return
     const controller = new AbortController()
     const timer = window.setTimeout(() => {
       const nextOffset = page * effectivePageSize
@@ -684,7 +768,7 @@ export function MovieWall({
         .catch(() => undefined)
     }, 200)
     return () => { window.clearTimeout(timer); controller.abort() }
-  }, [buildSearchFilters, effectivePageSize, error, initialLayoutReady, loading, page, totalPages, view])
+  }, [buildSearchFilters, effectivePageSize, error, initialLayoutReady, loading, page, totalPages, view, waterfall])
   const missingCoverIdsKey = useMemo(() => items.filter(item => !item.coverUrl).map(item => item.dataId).join(','), [items])
   useEffect(() => {
     if (!missingCoverIdsKey) return
@@ -717,7 +801,7 @@ export function MovieWall({
     window.addEventListener('lmm:cover-display-updated', onCoverUpdated)
     return () => window.removeEventListener('lmm:cover-display-updated', onCoverUpdated)
   }, [])
-  useEffect(() => () => { loadSeq.current += 1; loadAbortController.current?.abort(); randomAbortController.current?.abort() }, [])
+  useEffect(() => () => { loadSeq.current += 1; loadAbortController.current?.abort(); randomAbortController.current?.abort(); waterfallAbort.current?.abort() }, [])
   useEffect(() => {
     if (!performanceDiagnosticsEnabled()) return
     const target: EventTarget = getMainScrollContainer() ?? window
@@ -765,9 +849,18 @@ export function MovieWall({
       setMovieWallDisplay(current => {
         const layoutChanged = current.posterOrientation !== display.posterOrientation || current.posterSize !== display.posterSize
         const contentChanged = current.wallImageSource !== display.wallImageSource || current.coverCropMode !== display.coverCropMode
-        const anyChanged = layoutChanged || contentChanged || current.detailImageSource !== display.detailImageSource || current.defaultViewMode !== display.defaultViewMode
+        const browseChanged = (current.browseMode ?? 'pagination') !== (display.browseMode ?? 'pagination')
+        const anyChanged = layoutChanged || contentChanged || browseChanged
+          || (current.cardScale ?? 100) !== (display.cardScale ?? 100)
+          || current.detailImageSource !== display.detailImageSource || current.defaultViewMode !== display.defaultViewMode
         if (layoutChanged) setInitialLayoutReady(false)
         else if (contentChanged) reloadForContentChange = true
+        if (browseChanged) {
+          waterfallRestoreTarget.current = 0
+          waterfallCursor.current = 1
+          setPage(1)
+          reloadForContentChange = true
+        }
         return anyChanged ? display : current
       })
       if (reloadForContentChange) window.setTimeout(() => loadRef.current(), 0)
@@ -828,7 +921,7 @@ export function MovieWall({
     }
     shouldRestoreScroll.current = false
     window.sessionStorage.setItem(stateKey, JSON.stringify(next))
-  }, [adaptivePageSize, buildSavedState, saved.restoreSignature, stateKey, stateSignature])
+  }, [adaptivePageSize, buildSavedState, items.length, saved.restoreSignature, stateKey, stateSignature])
   useEffect(() => {
     const timer = window.setTimeout(() => {
       if (shouldRestoreScroll.current) return
@@ -838,10 +931,11 @@ export function MovieWall({
   }, [search, stateKey])
   useLayoutEffect(() => {
     if (!shouldRestoreScroll.current || loading || error || !initialLayoutReady || items.length === 0) return
+    if (waterfall && waterfallRestoreTarget.current > items.length && items.length < total) return
     shouldRestoreScroll.current = false
     scrollMainTo(pendingScrollY.current, 'auto')
     window.sessionStorage.setItem(stateKey, JSON.stringify(buildSavedState()))
-  }, [buildSavedState, error, initialLayoutReady, items.length, loading, stateKey, total, view])
+  }, [buildSavedState, error, initialLayoutReady, items.length, loading, stateKey, total, view, waterfall])
   const rememberScrollForDetail = useCallback(() => {
     window.sessionStorage.setItem(stateKey, JSON.stringify({ ...buildSavedState(), scrollY: getMainScrollTop(), restoreScroll: true, restoreSignature: stateSignature }))
   }, [buildSavedState, stateKey, stateSignature])
@@ -853,6 +947,7 @@ export function MovieWall({
     scrollMainTo(0, 'auto')
   }, [page, totalPages])
   const updatePageCapacity = useCallback((nextCapacity: number) => {
+    if (waterfall && initialLayoutReady) return
     if (performance.now() < capacityUpdateSuppressedUntil.current) return
     movieWallDiagnostic('MOVIEWALL_UPDATE_CAPACITY', { oldCapacity: adaptivePageSize, newCapacity: nextCapacity, initialLayoutReadyBefore: initialLayoutReady, initialLayoutReadyAfter: true })
     if (!initialLayoutReady) {
@@ -866,7 +961,7 @@ export function MovieWall({
     capacityTimer.current = window.setTimeout(() => {
       setAdaptivePageSize(current => Math.abs(current - nextCapacity) <= 1 ? current : nextCapacity)
     }, 120)
-  }, [initialLayoutReady])
+  }, [initialLayoutReady, waterfall])
   useEffect(() => () => { window.clearTimeout(capacityTimer.current) }, [])
   useEffect(() => {
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -877,7 +972,7 @@ export function MovieWall({
         setPageInputFocusSignal((value) => value + 1)
         return
       }
-      if (event.ctrlKey || event.altKey || event.metaKey) return
+      if (event.ctrlKey || event.altKey || event.metaKey || waterfall) return
       if (event.key === 'ArrowLeft' && page > 1) {
         event.preventDefault()
         goToPage(page - 1)
@@ -888,7 +983,7 @@ export function MovieWall({
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [goToPage, page, shortcutsEnabled, totalPages])
+  }, [goToPage, page, shortcutsEnabled, totalPages, waterfall])
 
   const onOpenItemRef = useRef(onOpenItem)
   onOpenItemRef.current = onOpenItem
@@ -994,7 +1089,7 @@ export function MovieWall({
     setPage(1)
   }
   const activeLibraryType = libraryId ? libraries.find((item) => item.id === libraryId)?.libraryType : undefined
-  const context = { total, items, loading, query, filters: buildSearchFilters(1, 0), reload: load, libraryId, libraryType: activeLibraryType } satisfies MovieWallRenderContext
+  const context = { total, items, loading, query, filters: buildSearchFilters(1, 0), reload: load, libraryId, libraryType: activeLibraryType, browseMode: waterfall ? 'waterfall' : 'pagination' } satisfies MovieWallRenderContext
   const stats = defaultLabel || renderStats ? <Stack spacing={1}>{defaultLabel}{renderStats?.(context)}</Stack> : undefined
 
   const showingMissingOnly = metadataStatus === 'missing-media' || defaults.fileStatus === 'missing'
@@ -1086,7 +1181,7 @@ export function MovieWall({
 
   const inlineBatchBar = !isMobile ? batchBar?.(context, { inline: true }) : undefined
 
-  const filters = <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', flexWrap: { xs: 'nowrap', md: 'wrap' }, overflowX: { xs: 'auto', md: 'visible' }, pb: { xs: .5, md: 0 }, maxWidth: '100%', WebkitOverflowScrolling: 'touch', scrollbarWidth: 'none', '&::-webkit-scrollbar': { display: 'none' }, minWidth: 0 }}>
+  const filters = <Stack direction="row" spacing={0.75} useFlexGap sx={{ alignItems: 'center', rowGap: 0.75, flexWrap: { xs: 'nowrap', md: 'wrap' }, overflowX: { xs: 'auto', md: 'visible' }, pb: { xs: .5, md: 0 }, maxWidth: '100%', WebkitOverflowScrolling: 'touch', scrollbarWidth: 'none', '&::-webkit-scrollbar': { display: 'none' }, minWidth: 0 }}>
     {[
       { key: 'rating', caption: '收藏评分', value: labelForRating(rating) },
       { key: 'metadata', caption: '资料状态', value: labelForMetadata(metadataStatus) },
@@ -1094,7 +1189,19 @@ export function MovieWall({
       { key: 'library', caption: '媒体库', value: labelForLibrary(libraryId, libraries) },
     ].map((item) => <FloatingFilterButton key={item.key} label={item.caption} value={item.value} minWidth={(inlineBatchBar ? { rating: 108, metadata: 118, image: 108, library: 124 } : { rating: 126, metadata: 132, image: 126, library: 142 })[item.key as 'rating' | 'metadata' | 'image' | 'library']} onClick={(event) => openMenu(event.currentTarget, item.key as MenuKind)}/>)}
     <FloatingFilterButton label="排序" value={labelForSort(sort)} minWidth={inlineBatchBar ? 116 : 132} onClick={(event) => openMenu(event.currentTarget, 'sort')}/>
-    <ViewModeToggle value={view} secondMode={alternateViewMode} onChange={(next) => { setView(next); setInitialLayoutReady(false) }}/>
+    <Tooltip title="显示设置">
+      <Button
+        size="small"
+        variant="outlined"
+        color="inherit"
+        aria-label="显示设置"
+        title="显示设置"
+        onClick={(event) => setDisplayPopoverAnchor(current => current ? null : event.currentTarget)}
+        aria-haspopup="dialog"
+        aria-expanded={Boolean(displayPopoverAnchor)}
+        sx={{ ...controlSx, height: 40, minWidth: 40, width: 40, p: 0, flexShrink: 0, '& .MuiButton-startIcon': { m: 0 } }}
+      ><TuneRoundedIcon fontSize="small"/></Button>
+    </Tooltip>
     <Menu open={Boolean(menuAnchor && menuKind)} anchorEl={menuAnchor} onClose={closeMenu}>
       {menuOptions.map((item) => <MenuItem key={item.value} selected={menuKind === 'sort' ? sortBase(menuValue) === item.value : menuValue === item.value} onClick={() => menuKind && applyMenuValue(menuKind, item.value)}>
         {item.label}
@@ -1103,6 +1210,15 @@ export function MovieWall({
   </Stack>
 
   const wallContent = <>
+    <MovieWallDisplayPopover
+      open={Boolean(displayPopoverAnchor)}
+      anchorEl={displayPopoverAnchor}
+      value={movieWallDisplay}
+      onClose={() => setDisplayPopoverAnchor(null)}
+      onChange={(next) => {
+        setMovieWallDisplay(updateMovieWallDisplay(next))
+      }}
+    />
     {isMobile && batchBar?.(context, { inline: false })}
     {aiSearchResult && (
       <Paper variant="outlined" sx={{ px: 1.25, py: 0.75, mb: 1, borderRadius: 2 }}>
@@ -1173,7 +1289,24 @@ export function MovieWall({
       )}
     </Box>
     </Box>
-    {total > effectivePageSize && <FloatingPagination page={page} totalPages={totalPages} onPageChange={goToPage} focusSignal={pageInputFocusSignal} enableKeyboardShortcuts={false} loading={loading && items.length > 0}/>}
+    {waterfall ? (
+      <Box ref={waterfallSentinel} sx={{ mt: 2, mb: 1, minHeight: 48, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 0.75 }}>
+        {waterfallLoading || loading ? <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}><CircularProgress size={18}/><Typography variant="caption" color="text.secondary">正在加载下一批影片…</Typography></Stack> : null}
+        {waterfallError ? <Alert severity="error" sx={{ py: 0 }} action={<Button size="small" onClick={() => loadMoreWaterfall()}>重试</Button>}>{waterfallError}</Alert> : null}
+        {!waterfallError && !waterfallLoading && !loading && items.length >= total && total > 0
+          ? <Typography variant="caption" color="text.secondary">{`已显示全部 ${total} 部影片`}</Typography>
+          : !waterfallError && !waterfallLoading && !loading && items.length < total
+            ? <Button size="small" variant="text" onClick={() => loadMoreWaterfall()}>继续加载（已显示 {items.length} / {total}）</Button>
+            : null}
+      </Box>
+    ) : total > effectivePageSize ? <FloatingPagination page={page} totalPages={totalPages} onPageChange={goToPage} focusSignal={pageInputFocusSignal} enableKeyboardShortcuts={false} loading={loading && items.length > 0}/> : null}
+    {waterfall && showBackToTop && <Button
+      size="small"
+      variant="contained"
+      startIcon={<KeyboardArrowUpRoundedIcon/>}
+      onClick={() => scrollMainTo(0, 'smooth')}
+      sx={{ position: 'fixed', right: { xs: 14, md: 24 }, bottom: { xs: 74, md: 26 }, zIndex: 8, borderRadius: 999, boxShadow: 6, textTransform: 'none' }}
+    >回到顶部</Button>}
     {childrenAfterResults?.(context)}
     <MissingMoviesCleanupDialog
       open={missingCleanupOpen}
@@ -1321,10 +1454,11 @@ export function MovieWall({
           <TextField select fullWidth size="small" label="图片状态" value={imageStatus} onChange={(event) => { applyMenuValue('image', event.target.value) }}>
             {imageOptions.map((item) => <MenuItem key={item.value} value={item.value}>{item.label}</MenuItem>)}
           </TextField>
-          <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', pt: 0.5 }}>
-            <Typography variant="body2" sx={{ fontWeight: 700 }}>视图模式</Typography>
-            <ViewModeToggle value={view} secondMode={alternateViewMode} onChange={(next) => { setView(next); setInitialLayoutReady(false) }}/>
-          </Stack>
+          <Tooltip title="显示设置">
+            <Button variant="outlined" aria-label="显示设置" title="显示设置" onClick={(event) => { setMobileFilterOpen(false); setDisplayPopoverAnchor(event.currentTarget) }} sx={{ minHeight: 40, minWidth: 40, width: 40, p: 0, borderRadius: 1.25 }}>
+              <TuneRoundedIcon/>
+            </Button>
+          </Tooltip>
         </Stack>
         <Stack direction="row" spacing={1.25} sx={{ px: 2, pt: 1, borderTop: 1, borderColor: 'divider' }}>
           <Button variant="outlined" disabled={activeFilterCount === 0} onClick={() => { clearAllFilters() }} sx={{ minHeight: 42, whiteSpace: 'nowrap' }}>重置全部</Button>

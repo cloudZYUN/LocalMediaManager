@@ -81,6 +81,17 @@ public sealed class FnosScraperDeployServiceTests : IDisposable
             message = "running",
             error = "",
             updatedAt = 123456,
+            lastFailure = new
+            {
+                state = "failed",
+                stage = "failed",
+                message = "第一次更新失败",
+                error = "pull timeout",
+                action = "pull",
+                requestId = "failed-req",
+                updatedAt = 123450,
+                serviceDiagnostics = new Dictionary<string, string> { ["javinizer"] = "pull failed" },
+            },
         }));
         await File.WriteAllTextAsync(Path.Combine(runDir, "scraper-amane-token"), "token-abc-123\n");
         await File.WriteAllTextAsync(Path.Combine(runDir, "scraper-javinizer-token"), "jvz-tok-456\n");
@@ -94,14 +105,21 @@ public sealed class FnosScraperDeployServiceTests : IDisposable
         Assert.Equal("http://192.168.1.88:8080/", dto.MetaTubeUrl);
         Assert.Equal("http://192.168.1.88:8765/", dto.JavinizerUrl);
         Assert.True(dto.AmaneTokenReady);
-        Assert.Equal("token-abc-123", dto.AmaneToken);
+        Assert.Equal("", dto.AmaneToken);
         Assert.True(dto.JavinizerTokenReady);
-        Assert.Equal("jvz-tok-456", dto.JavinizerToken);
+        Assert.Equal("", dto.JavinizerToken);
+        (string amaneToken, string javinizerToken) = await service.ReadTokensAsync(CancellationToken.None);
+        Assert.Equal("token-abc-123", amaneToken);
+        Assert.Equal("jvz-tok-456", javinizerToken);
         Assert.True(dto.JavinizerInitialized);
         Assert.True(dto.ComposeOutdated);
         Assert.False(dto.JavinizerImageExists);
         Assert.Equal(["Javinizer"], dto.MissingImages);
         Assert.Equal(["Javinizer"], dto.MissingServices);
+        Assert.NotNull(dto.LastFailure);
+        Assert.Equal("pull timeout", dto.LastFailure!.Error);
+        Assert.Equal("pull", dto.LastFailure.Action);
+        Assert.Equal("pull failed", dto.LastFailure.ServiceDiagnostics!["javinizer"]);
     }
 
     [Fact]

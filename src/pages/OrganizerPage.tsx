@@ -977,9 +977,9 @@ export function DuplicateOrganizerView({
         <Stack direction={{ xs: 'column', lg: 'row' }} spacing={1} sx={{ alignItems: { lg: 'center' }, justifyContent: 'space-between' }}>
           <Stack direction="row" spacing={0.75} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap', flex: 1 }}>
             <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 500 }}>
-              全库高精度深度扫描（64 帧 · 推荐汉明距 ≤ 10 · 并发自动 · 指纹缓存永久复用）
+              全库高精度深度扫描（64 帧 · 推荐汉明距 ≤ 10 · 并发自动 · 指纹缓存永久复用 · 自动跳过网盘与挂载库以防风控）
             </Typography>
-            <HelpTip title="固定对全部本地可访问影片以高精度深度模式（64 帧）提取 DCT pHash 指纹并永久增量缓存，后续扫描自动复用已有指纹；采用推荐严格度（汉明距 ≤ 10）与自动并发，勾选待删项后需预览确认。"/>
+            <HelpTip title="固定对全部本地可访问影片以高精度深度模式（64 帧）提取 DCT pHash 指纹并永久增量缓存，后续扫描自动复用已有指纹（自动跳过网盘与挂载库以防风控）；采用推荐严格度（汉明距 ≤ 10）与自动并发，勾选待删项后需预览确认。"/>
           </Stack>
           <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
             {visualRunning ? (

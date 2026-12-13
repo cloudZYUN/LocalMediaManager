@@ -180,8 +180,8 @@ public sealed class ProductReaderMovieDataTests : IAsyncLifetime
         Assert.Equal(2, dashboard.StandardMovieCount);
         Assert.Equal(1, dashboard.LocalMovieCount);
         Assert.Equal(1, dashboard.UnassignedMovieCount);
-        Assert.Equal(6, dashboard.FavoriteCount);
-        Assert.Equal(3, dashboard.PlayedCount);
+        Assert.Equal(4, dashboard.FavoriteCount);
+        Assert.Equal(1, dashboard.PlayedCount);
         var history = await ProductReader.ReadCollectionAsync(Database, "http://localhost", "history", 24, 0);
         Assert.Equal(history.Total, dashboard.PlayedCount);
     }

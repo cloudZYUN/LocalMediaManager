@@ -103,7 +103,7 @@ public static class ProviderCatalog
             ["MetaTube"] = Describe("MetaTube", 2, 150,
                 ["Title", "OriginalTitle", "Actors", "Genres", "Director", "Studio", "Publisher", "Series", "ReleaseDate", "Duration", "Description", "Plot", "Poster", "Fanart", "Preview", "Rating", "NFO", "SourceURL", "SearchByCode", "SearchByTitle"]),
             ["Javinizer"] = Describe("Javinizer", 3, 200,
-                ["Title", "OriginalTitle", "Actors", "Genres", "Director", "Studio", "Publisher", "Series", "ReleaseDate", "Duration", "Description", "Plot", "Poster", "Fanart", "Preview", "Rating", "SourceURL", "SearchByCode", "Detail"]),
+                ["Title", "OriginalTitle", "Actors", "Genres", "Director", "Studio", "Publisher", "Series", "ReleaseDate", "Duration", "Description", "Plot", "Poster", "Fanart", "Preview", "Rating", "SourceURL", "SearchByCode", "Detail"], requiresAuthentication: true),
             ["JavBus"] = Describe("JavBus", 4, 900,
                 ["Title", "Actors", "Genres", "Director", "Studio", "Publisher", "Series", "ReleaseDate", "Duration", "Poster", "Fanart", "Preview", "SourceURL", "SearchByCode", "Detail"]),
         };
@@ -207,8 +207,16 @@ public sealed class ProviderManager
     {
         IEnumerable<string> names = Registered.Select(value => value.Name);
         if (!string.IsNullOrWhiteSpace(context.PreferredSource)) names = names.Where(value => value.Equals(context.PreferredSource, StringComparison.OrdinalIgnoreCase));
-        return names.Where(name => IsEnabled(name, context)).Select(Resolve).ToArray();
+        return names.Where(name => IsEnabled(name, context))
+            .OrderBy(name => ConfiguredPriority(name, context))
+            .ThenBy(name => Resolve(name).Descriptor.Priority)
+            .Select(Resolve).ToArray();
     }
+
+    private int ConfiguredPriority(string provider, MetadataProviderContext context) =>
+        provider.Equals("JavBus", StringComparison.OrdinalIgnoreCase)
+            ? Math.Clamp(context.JavBus.Priority, 1, 99)
+            : Resolve(provider).Descriptor.Priority;
 
     public IReadOnlyList<IMetadataProvider> OrderedMetadataProviders(MetadataProviderContext context)
     {
@@ -443,6 +451,7 @@ public sealed class ProviderPlaygroundService(ProviderManager manager, MetadataP
         await settings.ReadJavBusAsync(),
         Network: await settings.ReadNetworkAsync()) {
         Amane = await settings.ReadAmaneAsync(),
+        Javinizer = await settings.ReadJavinizerAsync(),
     };
 }
 

@@ -1,5 +1,7 @@
+import CloudQueueRoundedIcon from '@mui/icons-material/CloudQueueRounded'
 import CollectionsBookmarkRoundedIcon from '@mui/icons-material/CollectionsBookmarkRounded'
 import FolderRoundedIcon from '@mui/icons-material/FolderRounded'
+import StorageRoundedIcon from '@mui/icons-material/StorageRounded'
 import MoreVertRoundedIcon from '@mui/icons-material/MoreVertRounded'
 import NewReleasesRoundedIcon from '@mui/icons-material/NewReleasesRounded'
 import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded'
@@ -8,7 +10,7 @@ import { alpha } from '@mui/material/styles'
 import { Children, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { SmartImage } from '@/components/SmartImage'
 import { useMobileLayout } from '@/hooks/useMobileLayout'
-import { movieWallGridTemplate } from '@/components/workspace/movieWallGrid'
+import { movieWallCompactCard, movieWallGridGap, movieWallGridTemplate } from '@/components/workspace/movieWallGrid'
 import { movieWallPageCapacity } from '@/components/workspace/movieWallPageCapacity'
 import { defaultMovieWallDisplay, movieWallAspectRatio, type MovieWallDisplaySettings } from '@/components/workspace/movieWallDisplay'
 import type { CoverCrop, MediaItem } from '@/types/media'
@@ -64,6 +66,7 @@ function resolveDisplayCoverUrl(url: string | undefined, wallImageSource: MovieW
 export function MediaCardGrid({ children, display = defaultMovieWallDisplay, onPageCapacityChange, measureOnly = false, diagnostic = movieWallDiagnostic }: { children?: ReactNode; display?: MovieWallDisplaySettings; onPageCapacityChange?: (capacity: number) => void; measureOnly?: boolean; diagnostic?: typeof movieWallDiagnostic }) {
   const gridRef = useRef<HTMLDivElement>(null)
   const hasItems = measureOnly || Children.count(children) > 0
+  const cardScale = display.cardScale ?? 100
   useLayoutEffect(() => {
     const grid = gridRef.current
     if (!grid || !onPageCapacityChange || !hasItems) return
@@ -82,7 +85,7 @@ export function MediaCardGrid({ children, display = defaultMovieWallDisplay, onP
       const rowGap = Number.parseFloat(styles.rowGap) || gap
       const gridRect = grid.getBoundingClientRect()
       const cardRect = card.getBoundingClientRect()
-      const nominalCardHeight = cardRect.width > 0 ? cardRect.width * aspectRatio + 84 : cardRect.height
+      const nominalCardHeight = cardRect.width > 0 ? cardRect.width * aspectRatio + 98 : cardRect.height
       const main = grid.closest('main')
       const scrollTop = main ? main.scrollTop : window.scrollY
       const stableTop = Math.max(0, gridRect.top + scrollTop)
@@ -107,15 +110,16 @@ export function MediaCardGrid({ children, display = defaultMovieWallDisplay, onP
     window.addEventListener('resize', updateCapacity)
     updateCapacity()
     return () => { observer.disconnect(); diagnostic('MOVIEWALL_RESIZE_OBSERVER_DISCONNECT'); window.removeEventListener('resize', updateCapacity) }
-  }, [hasItems, display.posterOrientation, display.posterSize, onPageCapacityChange, measureOnly])
+  }, [hasItems, display.posterOrientation, display.posterSize, cardScale, onPageCapacityChange, measureOnly])
 
   return <Box ref={gridRef} sx={{
     display: 'grid',
     gridTemplateColumns: {
       xs: display.posterOrientation === 'portrait' ? 'repeat(3, minmax(0, 1fr))' : 'repeat(2, minmax(0, 1fr))',
-      sm: movieWallGridTemplate(display.posterOrientation, display.posterSize),
+      sm: movieWallGridTemplate(display.posterOrientation, display.posterSize, cardScale),
     },
-    gap: { xs: 0.75, md: 1.5 },
+    gap: { xs: 0.75, md: movieWallGridGap(cardScale) },
+    alignItems: 'stretch',
     minWidth: 0,
     width: '100%',
   }}>{measureOnly ? <Box aria-hidden sx={{ width: '100%', '&::before': { content: '""', display: 'block', aspectRatio: movieWallAspectRatio[display.posterOrientation] }, '&::after': { content: '""', display: 'block', height: 114 } }} /> : children}</Box>
@@ -200,6 +204,7 @@ export const MediaCard = memo(function MediaCard({ item, display = defaultMovieW
     setCoverFailed(true)
   }, [coverFallback, coverUrl, item.coverUrl])
   const recent = isRecent(item.importedAt)
+  const compact = movieWallCompactCard(display.cardScale ?? 100)
   const isCollection = Boolean(item.isFolderCollection)
   const displayTitle = item.title && !item.title.includes('\uFFFD') ? item.title : ''
   const primaryText = isCollection
@@ -216,12 +221,14 @@ export const MediaCard = memo(function MediaCard({ item, display = defaultMovieW
   return (
     <Card data-lmm-movie-card role={onOpen ? 'button' : undefined} tabIndex={onOpen ? 0 : undefined} onContextMenu={(event) => { if (!isCollection) onContextMenu?.(event, item) }} onKeyDown={(event) => { if (event.target !== event.currentTarget) return; if (onOpen && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onOpen(item) } }}
       onPointerDown={(event) => { pointerDownOnControlRef.current = isInteractiveCardControl(event.target) }}
+      data-card-scale={display.cardScale ?? 100}
       onClick={(event) => {
         const startedOnControl = pointerDownOnControlRef.current
         pointerDownOnControlRef.current = false
         if (startedOnControl || event.defaultPrevented || isInteractiveCardControl(event.target)) return
         if (onOpen) onOpen(item)
-      }} sx={{ overflow: 'hidden', minWidth: 0, cursor: onOpen ? 'pointer' : 'default', position: 'relative', borderRadius: 2.25, borderColor: selected && !isCollection ? 'primary.main' : undefined,
+      }} sx={{ overflow: 'hidden', minWidth: 0, height: '100%', display: 'flex', flexDirection: 'column', cursor: onOpen ? 'pointer' : 'default', position: 'relative', borderRadius: compact ? 1.75 : 2.25, borderColor: selected && !isCollection ? 'primary.main' : undefined,
+        contentVisibility: 'auto', containIntrinsicSize: `auto ${display.posterOrientation === 'landscape' ? 330 : 390}px`,
         transition: 'transform .24s cubic-bezier(.2,.8,.2,1), border-color .22s ease, box-shadow .24s ease',
         ...(!isMobile && onOpen ? {
           '@media (hover: hover) and (pointer: fine)': {
@@ -242,6 +249,21 @@ export const MediaCard = memo(function MediaCard({ item, display = defaultMovieW
             {isCollection && <FolderRoundedIcon sx={{ fontSize: isMobile ? 28 : 42, opacity: 0.45 }}/>}
             <Typography variant="caption" color="inherit">{isCollection ? '暂无封面' : '暂无海报'}</Typography>
           </Box>
+        )}
+        {!isCollection && item.storageType && item.storageType !== 'local' && (
+          <Tooltip title={item.storageType === 'cloud_mount' ? '网盘挂载' : '远程网盘'}>
+            <Box sx={{
+              position: 'absolute', left: isMobile ? 5 : 7, bottom: isMobile ? 5 : 7, zIndex: 2,
+              width: 20, height: 20, borderRadius: 1,
+              display: 'grid', placeItems: 'center',
+              bgcolor: 'rgba(10,13,20,.68)', color: 'common.white',
+              border: '1px solid rgba(255,255,255,.28)', boxShadow: '0 2px 8px rgba(0,0,0,.28)',
+            }}>
+              {item.storageType === 'cloud_mount'
+                ? <StorageRoundedIcon sx={{ fontSize: 13 }}/>
+                : <CloudQueueRoundedIcon sx={{ fontSize: 14, color: '#a5f3fc' }}/>}
+            </Box>
+          </Tooltip>
         )}
         {!isMobile && <Box className="media-vignette" aria-hidden="true" sx={{ position: 'absolute', inset: 0, pointerEvents: 'none', opacity: 0, transition: 'opacity .24s ease', background: 'linear-gradient(180deg, rgba(6,8,14,.14) 0%, rgba(6,8,14,0) 42%, rgba(6,8,14,.58) 100%)' }}/>}
         {onSelect && !isCollection && (
@@ -368,11 +390,11 @@ export const MediaCard = memo(function MediaCard({ item, display = defaultMovieW
           </Tooltip>
         </Box>
       </Box>
-      <CardContent sx={isMobile ? { p: 0.55, '&:last-child': { pb: 0.6 } } : { px: 1, pt: 0.65, pb: 0.65, '&:last-child': { pb: 0.65 } }}>
-        <Tooltip title={primaryText} placement="top"><Typography noWrap align="center" sx={isMobile ? { fontWeight: 700, fontSize: '0.74rem', lineHeight: 1.25 } : { fontWeight: 800, fontSize: '0.94rem', lineHeight: 1.25 }}>{isCollection ? primaryText : (item.code || `#${item.dataId}`)}</Typography></Tooltip>
-        <Tooltip title={secondaryTitle || primaryText} placement="top"><Typography variant="caption" color="text.secondary" noWrap align="center" sx={{ display: 'block', mt: isMobile ? .1 : .1, minHeight: isMobile ? 14 : 15, ...(isMobile ? { fontSize: '0.65rem', lineHeight: 1.2 } : { lineHeight: 1.25 }) }}>{secondaryTitle || '\u00A0'}</Typography></Tooltip>
+      <CardContent sx={isMobile ? { p: compact ? 0.4 : 0.55, flex: '1 1 auto', display: 'flex', flexDirection: 'column', '&:last-child': { pb: compact ? 0.45 : 0.6 } } : { px: compact ? 0.65 : 1, pt: compact ? 0.45 : 0.65, pb: compact ? 0.5 : 0.65, flex: '1 1 auto', display: 'flex', flexDirection: 'column', '&:last-child': { pb: compact ? 0.5 : 0.65 } }}>
+        <Tooltip title={primaryText} placement="top"><Typography align="center" sx={isMobile ? { fontWeight: 700, fontSize: compact ? '0.68rem' : '0.74rem', lineHeight: 1.25, height: '2.5em', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', whiteSpace: 'normal', wordBreak: 'break-word' } : { fontWeight: 800, fontSize: compact ? '0.8rem' : '0.94rem', lineHeight: 1.25, height: '2.5em', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', whiteSpace: 'normal', wordBreak: 'break-word' }}>{isCollection ? primaryText : (item.code || `#${item.dataId}`)}</Typography></Tooltip>
+        <Tooltip title={secondaryTitle || primaryText} placement="top"><Typography variant="caption" color="text.secondary" noWrap align="center" sx={{ display: 'block', mt: .1, height: isMobile ? 14 : 15, ...(isMobile ? { fontSize: '0.65rem', lineHeight: 1.2 } : { lineHeight: 1.25 }) }}>{secondaryTitle || '\u00A0'}</Typography></Tooltip>
         {isMobile ? (
-          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: .25, mt: .2, px: .1 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: .25, mt: .2, px: .1, height: 16 }}>
             <Typography variant="caption" color="text.secondary" noWrap sx={{ fontSize: '0.64rem' }}>
               {isCollection ? (item.importedAt?.slice(0, 10) || '文件夹合集') : (item.releaseDate?.slice(0, 10) || item.importedAt?.slice(0, 10) || '日期未知')}
             </Typography>
@@ -383,16 +405,16 @@ export const MediaCard = memo(function MediaCard({ item, display = defaultMovieW
             )}
           </Box>
         ) : (
-          <Box>
-            <Typography variant="body2" color="text.secondary" noWrap align="center" sx={{ mt: .2, fontSize: '0.78rem', lineHeight: 1.25 }}>
+          <Box sx={{ mt: 'auto' }}>
+            <Typography variant="body2" color="text.secondary" noWrap align="center" sx={{ mt: .2, fontSize: compact ? '0.72rem' : '0.78rem', lineHeight: 1.25, height: 17 }}>
               {isCollection
                 ? `${item.importedAt?.slice(0, 10) || '日期未知'}${item.folderTotalBytes ? ` · ${formatBytes(item.folderTotalBytes)}` : ''}`
                 : (item.releaseDate?.slice(0, 10) || item.importedAt?.slice(0, 10) || '日期未知')}
             </Typography>
-            <Box onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()} sx={{ display: 'flex', justifyContent: 'center' }}>
+            <Box onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()} sx={{ display: 'flex', justifyContent: 'center', height: compact ? 20 : 23 }}>
               <Tooltip title={onRatingClick && !isCollection ? '收藏评分：点击 1–5 星自动加入「我的收藏」' : ''}>
                 <Box sx={{ display: 'inline-flex' }}>
-                  <Rating size="medium" readOnly={!onRatingClick || isCollection} value={Math.max(0, Math.min(5, item.grade))} onChange={(_, value) => onRatingClick?.(item, value)} sx={{ mt: .2, display: 'flex', '& .MuiRating-icon': { mx: .05, fontSize: '1.15rem' } }} />
+                  <Rating size="medium" readOnly={!onRatingClick || isCollection} value={Math.max(0, Math.min(5, item.grade))} onChange={(_, value) => onRatingClick?.(item, value)} sx={{ mt: .2, display: 'flex', '& .MuiRating-icon': { mx: .05, fontSize: compact ? '1rem' : '1.15rem' } }} />
                 </Box>
               </Tooltip>
             </Box>

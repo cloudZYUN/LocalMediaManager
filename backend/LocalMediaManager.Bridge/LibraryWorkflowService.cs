@@ -25,25 +25,39 @@ public sealed record LibraryCommand(
     IReadOnlyList<LibraryFolderCommand> Folders,
     string LibraryType = nameof(LocalMediaManager.Bridge.LibraryType.Standard),
     string SourceType = nameof(LibrarySourceType.LocalStorage),
-    string StorageLayoutMode = "inherit");
+    string StorageLayoutMode = "inherit",
+    string StorageType = "local",
+    bool RiskControlEnabled = true,
+    bool ReadRemoteNfo = false,
+    string NetworkPolicy = "direct",
+    long? RemoteConnectionId = null,
+    string RemoteRootPath = "",
+    string ScanSchedule = "manual");
 
 public sealed record LibraryMutationResult(long Id, bool Changed, long AuditId, string Message);
+public sealed record LibraryDeleteCommand(string ConfirmationToken, bool? RemoveExclusiveMovies = null)
+{
+    public bool ShouldRemoveExclusiveMovies => RemoveExclusiveMovies ?? true;
+}
 public sealed record LibraryDeletePreview(
     long LibraryId,
     string Name,
     long FolderCount,
     long LinkedFiles,
     string ConfirmationToken,
-    IReadOnlyList<string> Warnings);
+    IReadOnlyList<string> Warnings,
+    long ExclusiveMovieCount = 0,
+    long SharedMovieCount = 0);
 public sealed record LibraryMissingCleanupPreview(
     long LibraryId,
     string Name,
     long MissingFileCount,
     long AffectedMovies,
+    long OrphanMovies,
     string ConfirmationToken,
     IReadOnlyList<string> Warnings);
-public sealed record LibraryMissingCleanupResult(long LibraryId, long RemovedFiles, long AffectedMovies, long AuditId, string Message);
-public sealed record ScanLibraryCommand(bool FullScan = false, bool AutoSync = true);
+public sealed record LibraryMissingCleanupResult(long LibraryId, long RemovedFiles, long AffectedMovies, long RemovedMovies, long AuditId, string Message);
+public sealed record ScanLibraryCommand(bool FullScan = false, bool AutoSync = true, bool ForceRefresh = false);
 public sealed record ScanLaunchResult(long TaskId, string Status, string Message);
 public sealed record TaskMutationResult(long TaskId, string Status, string Message);
 public sealed record MissingMoviesPurgePreviewCommand(
@@ -91,7 +105,10 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
     Action<TimeSpan>? transactionTiming = null,
     Action? progressUpdate = null,
     VideoSubtitleService? subtitleService = null,
-    Func<long, CancellationToken, Task<SidecarImportLaunchResult?>>? onImportedLibraryScanCompleted = null) : BackgroundService
+    Func<long, CancellationToken, Task<SidecarImportLaunchResult?>>? onImportedLibraryScanCompleted = null,
+    MetadataSyncExecutor? metadataSync = null,
+    SafeDeleteWorkflowService? safeDelete = null,
+    CloudLibraryScanService? cloudScan = null) : BackgroundService
 {
     // Progress is a persisted UI hint, not a per-file journal. Real scan logs
     // showed 43 progress writes taking 26 seconds for 2694 files. Bound writes
@@ -113,14 +130,18 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var errorBackoff = new WorkerErrorBackoff("Library scan runner");
         try { await RecoverInterruptedScansAsync(stoppingToken); }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
         catch (Exception error) { Console.Error.WriteLine($"Library scan recovery skipped: {error}"); }
         while (!stoppingToken.IsCancellationRequested) {
             try {
                 await SqlitePriority.WaitForBackgroundTurnAsync(stoppingToken);
+                await CleanupOrphanMediaFilesAsync(stoppingToken);
+                await RunScheduledCloudScansAsync(stoppingToken);
                 long wakeVersion = TaskQueueWakeup.Capture(TaskQueueWakeup.LibraryScan);
                 long? taskId = await SqliteBusyRetry.ExecuteAsync(ClaimScanAsync, stoppingToken);
+                errorBackoff.Reset();
                 if (taskId is null) {
                     await TaskQueueWakeup.WaitAsync(TaskQueueWakeup.LibraryScan, wakeVersion, TimeSpan.FromSeconds(3), stoppingToken);
                     continue;
@@ -130,9 +151,108 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
                 break;
             } catch (Exception error) {
                 SqliteLockDiagnostics.ObserveException(error, "claim scan", module: "Library", method: nameof(ClaimScanAsync), worker: "LibraryWorkflowService");
-                Console.Error.WriteLine($"Library scan runner: {error}");
-                await Task.Delay(1000, stoppingToken);
+                await errorBackoff.DelayAfterFailureAsync(error, stoppingToken);
             }
+        }
+    }
+
+    private readonly Dictionary<long, DateTimeOffset> scheduledScanRuns = new();
+
+    private async Task RunScheduledCloudScansAsync(CancellationToken token)
+    {
+        if (!File.Exists(databasePath)) return;
+        var due = new List<long>();
+        try {
+            await using var connection = await OpenAsync();
+            var candidates = new List<(long Id, string Schedule)>();
+            await using (var command = connection.CreateCommand()) {
+                command.CommandText = """
+                    SELECT Id,COALESCE(ScanSchedule,'manual')
+                      FROM Libraries
+                     WHERE IsEnabled=1 AND COALESCE(StorageType,'local') IN ('cloud_mount','remote_cloud')
+                       AND COALESCE(ScanSchedule,'manual') IN ('daily','weekly')
+                    """;
+                await using var reader = await command.ExecuteReaderAsync(token);
+                while (await reader.ReadAsync(token))
+                    candidates.Add((reader.GetInt64(0), reader.GetString(1)));
+            }
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+            foreach ((long id, string schedule) in candidates) {
+                if (!scheduledScanRuns.TryGetValue(id, out DateTimeOffset last)) {
+                    string? lastText = await ScalarTextAsync(connection, null, """
+                        SELECT MAX(COALESCE(CompletedAt, StartedAt, CreatedAt))
+                          FROM Tasks
+                         WHERE TaskType='Scan'
+                           AND Status IN ('Pending','Preparing','Running','Retrying','Completed','CompletedWithWarnings')
+                           AND json_valid(PayloadJson)
+                           AND json_extract(PayloadJson,'$.LibraryId')=$id
+                        """, ("$id", id));
+                    if (!string.IsNullOrWhiteSpace(lastText)
+                        && DateTimeOffset.TryParse(lastText, out DateTimeOffset persisted)) {
+                        scheduledScanRuns[id] = persisted;
+                        last = persisted;
+                    }
+                }
+                if (scheduledScanRuns.TryGetValue(id, out last)) {
+                    if (schedule == "daily" && last.LocalDateTime.Date == now.LocalDateTime.Date) continue;
+                    if (schedule == "weekly" && now - last < TimeSpan.FromDays(7)) continue;
+                }
+                scheduledScanRuns[id] = now;
+                due.Add(id);
+            }
+        } catch (OperationCanceledException) { throw; }
+        catch (Exception error) { Console.Error.WriteLine($"Scheduled scan query skipped: {error.Message}"); return; }
+        foreach (long id in due) {
+            try {
+                _ = await StartScanAsync(id, new ScanLibraryCommand(FullScan: true, AutoSync: false, ForceRefresh: false));
+            } catch (Exception error) {
+                Console.Error.WriteLine($"Scheduled scan skipped for library {id}: {error.Message}");
+            }
+        }
+    }
+
+    private async Task CleanupOrphanMediaFilesAsync(CancellationToken token)
+    {
+        if (!File.Exists(databasePath)) return;
+        try {
+            await using var connection = await OpenAsync();
+            await using var transaction = await connection.BeginTransactionAsync(token);
+            var affected = new List<long>();
+            await using (var query = connection.CreateCommand()) {
+                query.Transaction = (SqliteTransaction)transaction;
+                query.CommandText = """
+                    SELECT DISTINCT f.MovieId
+                      FROM MediaFiles f
+                     WHERE f.LibraryId IS NOT NULL
+                       AND NOT EXISTS (SELECT 1 FROM Libraries l WHERE l.Id=f.LibraryId)
+                       AND EXISTS (SELECT 1 FROM MediaFiles other
+                                    JOIN Libraries l ON l.Id=other.LibraryId
+                                   WHERE other.MovieId=f.MovieId AND other.MediaType='Video')
+                    """;
+                await using var reader = await query.ExecuteReaderAsync(token);
+                while (await reader.ReadAsync(token)) affected.Add(reader.GetInt64(0));
+            }
+            if (affected.Count == 0) { await transaction.RollbackAsync(token); return; }
+            await using (var delete = connection.CreateCommand()) {
+                delete.Transaction = (SqliteTransaction)transaction;
+                delete.CommandText = """
+                    DELETE FROM MediaFiles
+                     WHERE LibraryId IS NOT NULL
+                       AND NOT EXISTS (SELECT 1 FROM Libraries l WHERE l.Id=MediaFiles.LibraryId)
+                       AND EXISTS (SELECT 1 FROM MediaFiles other
+                                     JOIN Libraries l ON l.Id=other.LibraryId
+                                    WHERE other.MovieId=MediaFiles.MovieId
+                                      AND other.MediaType='Video')
+                    """;
+                await delete.ExecuteNonQueryAsync(token);
+            }
+            foreach (long movieId in affected)
+                await PromoteSurvivingPrimaryMediaFileAsync(connection, transaction, movieId, token);
+            await transaction.CommitAsync(token);
+            LibraryCacheVersion.BumpMetadata(databasePath);
+        } catch (OperationCanceledException) { throw; }
+        catch (Exception error) {
+            Console.Error.WriteLine($"Orphan media file cleanup skipped: {error.Message}");
         }
     }
 
@@ -142,7 +262,7 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
         await using var connection = await OpenAsync();
         await using var transaction = await connection.BeginTransactionAsync();
         long id = await InsertLibraryAsync(connection, transaction, clean);
-        await ReplaceFoldersAsync(connection, transaction, id, clean.Folders);
+        await ReplaceFoldersAsync(connection, transaction, id, clean.Folders, clean.StorageType, clean.RemoteConnectionId);
         LibraryType createdType = MediaLibraryType.Parse(clean.LibraryType);
         string effectiveOverride = createdType == LibraryType.Standard
             ? LibraryStorageLayoutStore.NormalizeOverride(clean.StorageLayoutMode)
@@ -159,8 +279,35 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
         await using var connection = await OpenAsync();
         object before = await ReadLibrarySnapshotAsync(connection, libraryId)
             ?? throw new KeyNotFoundException("媒体库不存在。");
+        (string PrevStorageType, long PrevConnectionId, string PrevRootPath, LibraryType PrevLibraryType)? previous =
+            await ReadCloudBindingAsync(connection, libraryId);
         await using var transaction = await connection.BeginTransactionAsync();
+        // cloud_mount stores real local mount paths. Remember the previous folder
+        // set so a manual folder edit can retire only the files that fell outside
+        // the newly saved folders (mirroring the remote_cloud root-change path).
+        IReadOnlyList<string>? previousCloudMountFolders = clean.StorageType == "cloud_mount"
+            ? await ReadEnabledFolderPathsAsync(connection, transaction, libraryId)
+            : null;
         LibraryType parsedType = MediaLibraryType.Parse(clean.LibraryType);
+        bool isNowRemoteCloud = clean.StorageType == "remote_cloud";
+        string prevStorageType = previous?.PrevStorageType ?? "local";
+        long prevConnectionId = previous?.PrevConnectionId ?? 0;
+        string prevRootPath = previous?.PrevRootPath ?? "";
+        LibraryType prevLibraryType = previous?.PrevLibraryType ?? LibraryType.Standard;
+        IReadOnlyList<string> previousRemoteFolders = isNowRemoteCloud
+            ? await ReadEffectiveRemoteFoldersAsync(connection, transaction, libraryId, prevRootPath)
+            : Array.Empty<string>();
+        string[] newRemoteFolders = isNowRemoteCloud
+            ? (clean.Folders.Where(folder => folder.Enabled).Select(folder => CloudLibraryScanService.NormalizeCloudRoot(folder.Path)).ToArray() is { Length: > 0 } explicitRemote
+                ? explicitRemote
+                : (!string.IsNullOrWhiteSpace(clean.RemoteRootPath) ? [CloudLibraryScanService.NormalizeCloudRoot(clean.RemoteRootPath)] : []))
+            : [];
+        bool remoteConnectionChanged = isNowRemoteCloud
+            && (!prevStorageType.Equals("remote_cloud", StringComparison.OrdinalIgnoreCase)
+                || prevConnectionId != (clean.RemoteConnectionId ?? 0));
+        bool remoteRootChanged = isNowRemoteCloud
+            && !SameRemoteFolderSet(previousRemoteFolders, newRemoteFolders);
+        bool remoteTypeChanged = isNowRemoteCloud && prevLibraryType != parsedType;
         bool hasFolderColumn = await HasColumnAsync(connection, "Libraries", "IsFolder");
         bool hasReadOnlySidecarColumn = await HasColumnAsync(connection, "Libraries", "IsReadOnlySidecar");
         string folderSet = hasFolderColumn ? ",IsFolder=$folder" : string.Empty;
@@ -172,22 +319,103 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
         };
         if (hasFolderColumn) values.Add(("$folder", parsedType == LibraryType.Folder ? 1 : 0));
         if (hasReadOnlySidecarColumn) values.Add(("$readOnly", parsedType == LibraryType.Imported ? 1 : 0));
+        bool hasStorageColumns = await HasColumnAsync(connection, "Libraries", "StorageType");
+        string storageSet = hasStorageColumns
+            ? ",StorageType=$storageType,RiskControlEnabled=$riskControl,ReadRemoteNfo=$readNfo,NetworkPolicy=$networkPolicy,RemoteConnectionId=$remoteConnection,RemoteRootPath=$remoteRoot,ScanSchedule=$scanSchedule"
+            : string.Empty;
+        if (hasStorageColumns) {
+            values.AddRange([
+                ("$storageType", clean.StorageType), ("$riskControl", clean.RiskControlEnabled ? 1 : 0),
+                ("$readNfo", clean.ReadRemoteNfo ? 1 : 0), ("$networkPolicy", clean.NetworkPolicy),
+                ("$remoteConnection", clean.RemoteConnectionId), ("$remoteRoot", clean.RemoteRootPath),
+                ("$scanSchedule", clean.ScanSchedule),
+            ]);
+        }
         await ExecuteAsync(connection, transaction, $"""
             UPDATE Libraries
-               SET Name=$name,Description=$description,IsEnabled=$enabled,LibraryType=$type{folderSet}{readOnlySet},SourceType=$source,
+               SET Name=$name,Description=$description,IsEnabled=$enabled,LibraryType=$type{folderSet}{readOnlySet},SourceType=$source{storageSet},
                    AvailabilityStatus=CASE WHEN SourceType=$source THEN AvailabilityStatus ELSE 'Online' END,
                    LastAvailabilityCheckAt=CASE WHEN SourceType=$source THEN LastAvailabilityCheckAt ELSE NULL END,
                    LastAvailabilityError=CASE WHEN SourceType=$source THEN LastAvailabilityError ELSE NULL END,
                    UpdatedAt=$at
              WHERE Id=$id
             """, values.ToArray());
-        await ReplaceFoldersAsync(connection, transaction, libraryId, clean.Folders);
+        await ReplaceFoldersAsync(connection, transaction, libraryId, clean.Folders, clean.StorageType, clean.RemoteConnectionId);
         string effectiveOverride = parsedType == LibraryType.Standard
             ? LibraryStorageLayoutStore.NormalizeOverride(clean.StorageLayoutMode)
             : "inherit";
         await LibraryStorageLayoutStore.SetOverrideAsync(connection, transaction, libraryId, effectiveOverride);
+        string cloudChangedAt = Now();
+        bool cloudMountFoldersChanged = false;
+        if (clean.StorageType == "cloud_mount" && previousCloudMountFolders is not null) {
+            string[] newFolders = clean.Folders.Where(folder => folder.Enabled).Select(folder => folder.Path).ToArray();
+            cloudMountFoldersChanged = !SameFolderSet(previousCloudMountFolders, newFolders);
+            if (cloudMountFoldersChanged && newFolders.Length > 0)
+                await MarkCloudMountFilesOutsideFoldersMissingAsync(connection, transaction, libraryId, newFolders, cloudChangedAt);
+        }
+        if (remoteConnectionChanged) {
+            // A new connection is effectively a new library source. Keep the
+            // movie metadata but retire every old cloud file immediately.
+            await ExecuteAsync(connection, transaction, """
+                UPDATE MediaFiles
+                   SET ExistsState='Missing',UpdatedAt=$at
+                 WHERE LibraryId=$id AND MediaType='Video' AND COALESCE(ExistsState,'')='Present'
+                """, ("$at", cloudChangedAt), ("$id", libraryId));
+            if (await TableExistsAsync(connection, "CloudSubtitleFiles"))
+                await ExecuteAsync(connection, transaction,
+                    "DELETE FROM CloudSubtitleFiles WHERE LibraryId=$id", ("$id", libraryId));
+        } else if (remoteRootChanged) {
+            var effectiveNewRoots = new List<string>(newRemoteFolders);
+            if (effectiveNewRoots.Count == 0 && clean.RemoteConnectionId is > 0
+                && await TableExistsAsync(connection, "RemoteConnections")) {
+                string connRoot = await ScalarTextAsync(connection, transaction,
+                    "SELECT COALESCE(RootPath,'') FROM RemoteConnections WHERE Id=$id",
+                    ("$id", clean.RemoteConnectionId.Value)) ?? "";
+                if (!string.IsNullOrWhiteSpace(connRoot))
+                    effectiveNewRoots.Add(CloudLibraryScanService.NormalizeCloudRoot(connRoot));
+            }
+            if (effectiveNewRoots.Count == 0) effectiveNewRoots.Add("/");
+            var outOfRootFileIds = new List<long>();
+            await using (var files = connection.CreateCommand()) {
+                files.Transaction = (SqliteTransaction)transaction;
+                files.CommandText = """
+                    SELECT Id,FilePath FROM MediaFiles
+                     WHERE LibraryId=$id AND MediaType='Video' AND COALESCE(ExistsState,'')<>'Missing'
+                    """;
+                files.Parameters.AddWithValueSafe("$id", libraryId);
+                await using var reader = await files.ExecuteReaderAsync();
+                while (await reader.ReadAsync()) {
+                    string filePath = reader.IsDBNull(1) ? "" : reader.GetString(1);
+                    if (!effectiveNewRoots.Any(root => CloudLibraryScanService.IsPathUnderRoot(root, filePath)))
+                        outOfRootFileIds.Add(reader.GetInt64(0));
+                }
+            }
+            bool hasSubtitleTable = await TableExistsAsync(connection, "CloudSubtitleFiles");
+            foreach (long fileId in outOfRootFileIds) {
+                await ExecuteAsync(connection, transaction,
+                    "UPDATE MediaFiles SET ExistsState='Missing',UpdatedAt=$at WHERE Id=$id",
+                    ("$at", cloudChangedAt), ("$id", fileId));
+                if (hasSubtitleTable)
+                    await ExecuteAsync(connection, transaction,
+                        "DELETE FROM CloudSubtitleFiles WHERE MediaFileId=$media", ("$media", fileId));
+            }
+        }
         long auditId = await AuditAsync(connection, transaction, "LibraryUpdate", "Library", libraryId, before, clean);
         await transaction.CommitAsync();
+        bool cloudBindingChanged = remoteConnectionChanged || remoteRootChanged || remoteTypeChanged;
+        if (cloudBindingChanged || cloudMountFoldersChanged) {
+            LibraryCacheVersion.BumpMetadata(databasePath);
+            SmartOrganizationReader.Invalidate(databasePath);
+        }
+        if (isNowRemoteCloud && clean.Enabled && cloudScan is not null && cloudBindingChanged) {
+            try {
+                await StartScanAsync(libraryId, new ScanLibraryCommand(FullScan: true,
+                    AutoSync: parsedType == LibraryType.Standard, ForceRefresh: true));
+                return new(libraryId, true, auditId, "媒体库已保存，已自动开始刷新远程网盘目录。");
+            } catch {
+                // Already scanning or busy — the library save still succeeded.
+            }
+        }
         return new(libraryId, true, auditId, "媒体库已保存。");
     }
 
@@ -198,57 +426,259 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
         if (name is null) throw new KeyNotFoundException("媒体库不存在。");
         long folders = await ScalarLongAsync(connection, null, "SELECT COUNT(*) FROM LibraryFolders WHERE LibraryId=$id", ("$id", libraryId));
         long files = await ScalarLongAsync(connection, null, "SELECT COUNT(*) FROM MediaFiles WHERE LibraryId=$id", ("$id", libraryId));
+        long exclusive = await ScalarLongAsync(connection, null, """
+            SELECT COUNT(DISTINCT f.MovieId)
+              FROM MediaFiles f
+              JOIN Movies m ON m.Id=f.MovieId
+             WHERE f.LibraryId=$id
+               AND NOT EXISTS (
+                   SELECT 1 FROM MediaFiles other
+                     JOIN Libraries l ON l.Id=other.LibraryId
+                    WHERE other.MovieId=f.MovieId AND other.LibraryId<>$id)
+            """, ("$id", libraryId));
+        long shared = await ScalarLongAsync(connection, null, """
+            SELECT COUNT(DISTINCT f.MovieId)
+              FROM MediaFiles f
+              JOIN Movies m ON m.Id=f.MovieId
+             WHERE f.LibraryId=$id
+               AND EXISTS (
+                   SELECT 1 FROM MediaFiles other
+                     JOIN Libraries l ON l.Id=other.LibraryId
+                    WHERE other.MovieId=f.MovieId AND other.LibraryId<>$id)
+            """, ("$id", libraryId));
         string token = Grant("LibraryDelete", libraryId);
         return new(libraryId, name, folders, files, token, [
-            "只删除媒体库定义和来源文件夹，不删除影片记录或媒体文件。",
-            files > 0 ? $"{files} 个媒体文件将解除媒体库关联，影片仍保留在数据库中。" : "当前没有关联媒体文件。",
-            "确认后立即处理媒体库定义。"
-        ]);
+            "删除媒体库定义和来源文件夹；默认同时清理仅属于该库的影片记录，不删除任何磁盘文件。",
+            files > 0 ? $"{files} 个媒体文件将解除媒体库关联；仅属于该库的 {exclusive} 部影片可一并移除。" : "当前没有关联媒体文件。",
+            shared > 0 ? $"{shared} 部影片在其他媒体库仍有文件，将完整保留影片记录与文件关联。" : "没有跨媒体库共享的影片。",
+            "确认后立即处理；如选择保留影片，可使用 removeExclusiveMovies=false。"
+        ], exclusive, shared);
     }
 
-    public async Task<LibraryMutationResult> DeleteLibraryAsync(long libraryId, ConfirmCommand input)
+    public async Task<LibraryMutationResult> DeleteLibraryAsync(long libraryId, LibraryDeleteCommand input)
     {
         Consume(input.ConfirmationToken, "LibraryDelete", libraryId);
+        await CancelActiveLibraryTasksAsync(libraryId);
         await using var connection = await OpenAsync();
         object before = await ReadLibrarySnapshotAsync(connection, libraryId)
             ?? throw new KeyNotFoundException("媒体库不存在。");
+        List<long> exclusiveMovieIds = [];
+        if (input.ShouldRemoveExclusiveMovies) {
+            await using var query = connection.CreateCommand();
+            query.CommandText = """
+                SELECT DISTINCT f.MovieId
+                  FROM MediaFiles f
+                  JOIN Movies m ON m.Id=f.MovieId
+                 WHERE f.LibraryId=$id
+                   AND NOT EXISTS (
+                       SELECT 1 FROM MediaFiles other
+                         JOIN Libraries l ON l.Id=other.LibraryId
+                        WHERE other.MovieId=f.MovieId AND other.LibraryId<>$id)
+                 ORDER BY f.MovieId
+                """;
+            query.Parameters.AddWithValueSafe("$id", libraryId);
+            await using var reader = await query.ExecuteReaderAsync();
+            while (await reader.ReadAsync()) exclusiveMovieIds.Add(reader.GetInt64(0));
+        }
+        // Shared movies keep their Movie row, but every MediaFiles row owned by
+        // the deleted library must be unbound. Record affected movies first so
+        // their primary file can be re-elected after the unlink.
+        var sharedAffectedMovieIds = new List<long>();
+        await using (var affected = connection.CreateCommand()) {
+            affected.CommandText = """
+                SELECT DISTINCT f.MovieId
+                  FROM MediaFiles f
+                 WHERE f.LibraryId=$id AND f.MediaType='Video'
+                   AND EXISTS (SELECT 1 FROM MediaFiles other
+                                JOIN Libraries l ON l.Id=other.LibraryId
+                               WHERE other.MovieId=f.MovieId AND other.LibraryId<>$id)
+                """;
+            affected.Parameters.AddWithValueSafe("$id", libraryId);
+            await using var reader = await affected.ExecuteReaderAsync();
+            while (await reader.ReadAsync()) sharedAffectedMovieIds.Add(reader.GetInt64(0));
+        }
         await using var transaction = await connection.BeginTransactionAsync();
+        if (exclusiveMovieIds.Count > 0) {
+            await ExecuteAsync(connection, transaction,
+                "DELETE FROM Movies WHERE Id IN (SELECT value FROM json_each($ids))",
+                ("$ids", JsonSerializer.Serialize(exclusiveMovieIds)));
+        }
+        await ExecuteAsync(connection, transaction,
+            "DELETE FROM MediaFiles WHERE LibraryId=$id", ("$id", libraryId));
+        // Cloud scans historically left Movies rows behind after their last
+        // MediaFiles row was removed. Clean those cloud-only orphans now so
+        // deleting a cloud library does not leave a wall of empty records.
+        long orphanCloudMovies = await ScalarLongAsync(connection, transaction, """
+            SELECT COUNT(*) FROM Movies m
+             WHERE COALESCE(m.LegacySource,'')='LMM.CloudScan'
+               AND NOT EXISTS (SELECT 1 FROM MediaFiles f WHERE f.MovieId=m.Id)
+            """);
+        if (orphanCloudMovies > 0) {
+            await ExecuteAsync(connection, transaction, """
+                DELETE FROM Movies
+                 WHERE COALESCE(LegacySource,'')='LMM.CloudScan'
+                   AND NOT EXISTS (SELECT 1 FROM MediaFiles f WHERE f.MovieId=Movies.Id)
+                """);
+        }
+        foreach (long movieId in sharedAffectedMovieIds)
+            await PromoteSurvivingPrimaryMediaFileAsync(connection, transaction, movieId, CancellationToken.None);
         await ExecuteAsync(connection, transaction, "DELETE FROM Libraries WHERE Id=$id", ("$id", libraryId));
         await LibraryStorageLayoutStore.RemoveOverrideAsync(connection, transaction, libraryId);
-        long auditId = await AuditAsync(connection, transaction, "LibraryDelete", "Library", libraryId, before, new { });
+        long auditId = await AuditAsync(connection, transaction, "LibraryDelete", "Library", libraryId, before,
+            new { RemovedExclusiveMovies = exclusiveMovieIds.Count, RemovedOrphanCloudMovies = orphanCloudMovies,
+                RemoveExclusiveMovies = input.ShouldRemoveExclusiveMovies });
         await transaction.CommitAsync();
-        return new(libraryId, true, auditId, "媒体库定义已删除；影片记录和媒体文件未删除。");
+        LibraryCacheVersion.BumpMetadata(databasePath);
+        string message = exclusiveMovieIds.Count > 0
+            ? $"媒体库定义已删除；同时清理仅属于该库的 {exclusiveMovieIds.Count} 部影片记录"
+              + (orphanCloudMovies > 0 ? $"，并清理 {orphanCloudMovies} 条无文件的云端孤儿记录。" : "（未删除任何磁盘文件）。")
+            : orphanCloudMovies > 0
+                ? $"媒体库定义已删除；已清理 {orphanCloudMovies} 条无文件的云端孤儿记录（未删除任何磁盘文件）。"
+                : "媒体库定义已删除；未移除影片记录。";
+        return new(libraryId, true, auditId, message);
+    }
+
+    private async Task CancelActiveLibraryTasksAsync(long libraryId)
+    {
+        await using var connection = await OpenAsync();
+        var scanIds = new List<long>();
+        await using (var scanQuery = connection.CreateCommand()) {
+            scanQuery.CommandText = """
+                SELECT Id FROM Tasks
+                 WHERE TaskType='Scan'
+                   AND Status IN ('Pending','Preparing','Running','Retrying','Cancelling')
+                   AND json_valid(PayloadJson)
+                   AND json_extract(PayloadJson,'$.LibraryId')=$id
+                """;
+            scanQuery.Parameters.AddWithValueSafe("$id", libraryId);
+            await using var reader = await scanQuery.ExecuteReaderAsync();
+            while (await reader.ReadAsync()) scanIds.Add(reader.GetInt64(0));
+        }
+        foreach (long scanId in scanIds) {
+            try { await CancelTaskAsync(scanId); }
+            catch (KeyNotFoundException) { }
+            catch (InvalidOperationException) { }
+        }
+        var syncIds = new List<long>();
+        await using (var syncQuery = connection.CreateCommand()) {
+            syncQuery.CommandText = """
+                SELECT Id FROM Tasks
+                 WHERE TaskType='Sync'
+                   AND Status IN ('Pending','Preparing','Running','Retrying','Cancelling')
+                   AND CurrentMovieId IN (SELECT DISTINCT MovieId FROM MediaFiles WHERE LibraryId=$id)
+                """;
+            syncQuery.Parameters.AddWithValueSafe("$id", libraryId);
+            await using var reader = await syncQuery.ExecuteReaderAsync();
+            while (await reader.ReadAsync()) syncIds.Add(reader.GetInt64(0));
+        }
+        if (metadataSync is not null)
+            foreach (long syncId in syncIds) await metadataSync.SignalCancellation(syncId);
+        var deleteIds = new List<long>();
+        await using (var deleteQuery = connection.CreateCommand()) {
+            deleteQuery.CommandText = """
+                SELECT DISTINCT t.Id
+                  FROM Tasks t
+                 WHERE t.TaskType IN ('DeleteMedia','DeleteMetadata')
+                   AND t.Status IN ('Pending','Preparing','Running','Retrying','Cancelling')
+                   AND json_valid(t.PayloadJson)
+                   AND EXISTS (
+                       SELECT 1 FROM json_each(json_extract(t.PayloadJson,'$.MovieIds')) j
+                         JOIN MediaFiles f ON f.MovieId=j.value
+                        WHERE f.LibraryId=$id)
+                """;
+            deleteQuery.Parameters.AddWithValueSafe("$id", libraryId);
+            await using var reader = await deleteQuery.ExecuteReaderAsync();
+            while (await reader.ReadAsync()) deleteIds.Add(reader.GetInt64(0));
+        }
+        if (safeDelete is not null)
+            foreach (long deleteId in deleteIds) await safeDelete.SignalCancellation(deleteId);
+        string at = Now();
+        await ExecuteAsync(connection, null, """
+            UPDATE Tasks
+               SET Status='Cancelled',Stage='Cancelled',CancellationRequested=1,CompletedAt=$at,UpdatedAt=$at
+             WHERE Status IN ('Pending','Preparing','Running','Retrying','Cancelling')
+               AND (
+                    (TaskType IN ('Sync','DeleteResources','Screenshot','MetadataRepair')
+                     AND CurrentMovieId IN (
+                         SELECT DISTINCT MovieId FROM MediaFiles WHERE LibraryId=$id))
+                    OR (TaskType IN ('DeleteMedia','DeleteMetadata')
+                        AND json_valid(PayloadJson)
+                        AND EXISTS (
+                            SELECT 1 FROM json_each(json_extract(PayloadJson,'$.MovieIds')) j
+                              JOIN MediaFiles f ON f.MovieId=j.value
+                             WHERE f.LibraryId=$id))
+                    OR (TaskType='Scan'
+                        AND json_valid(PayloadJson)
+                        AND json_extract(PayloadJson,'$.LibraryId')=$id)
+               )
+            """, ("$at", at), ("$id", libraryId));
     }
 
     public async Task<LibraryMissingCleanupPreview> PreviewMissingCleanupAsync(long libraryId)
     {
         await using var connection = await OpenAsync();
+        await EnsureCloudCleanupSafeAsync(connection, libraryId);
         string? name = await ScalarTextAsync(connection, null, "SELECT Name FROM Libraries WHERE Id=$id", ("$id", libraryId));
         if (name is null) throw new KeyNotFoundException("媒体库不存在。");
         long missingFiles = await ScalarLongAsync(connection, null,
             "SELECT COUNT(*) FROM MediaFiles WHERE LibraryId=$id AND MediaType='Video' AND ExistsState='Missing'", ("$id", libraryId));
         long affectedMovies = await ScalarLongAsync(connection, null,
             "SELECT COUNT(DISTINCT MovieId) FROM MediaFiles WHERE LibraryId=$id AND MediaType='Video' AND ExistsState='Missing'", ("$id", libraryId));
+        long orphanMovies = await ScalarLongAsync(connection, null, """
+            SELECT COUNT(*) FROM Movies m
+             WHERE EXISTS(SELECT 1 FROM MediaFiles f WHERE f.MovieId=m.Id AND f.LibraryId=$id
+                           AND f.MediaType='Video' AND f.ExistsState='Missing')
+               AND NOT EXISTS(SELECT 1 FROM MediaFiles f WHERE f.MovieId=m.Id
+                               AND f.MediaType='Video' AND COALESCE(f.ExistsState,'')<>'Missing')
+            """, ("$id", libraryId));
         string token = Grant("LibraryMissingCleanup", libraryId);
-        return new(libraryId, name, missingFiles, affectedMovies, token, [
-            $"将从数据库移除 {missingFiles} 条已确认缺失的文件关联，涉及 {affectedMovies} 部影片。",
-            "不会删除磁盘上的任何文件，也不会删除影片元数据、评分、收藏或标签。",
-            "确认后立即清理关联；重新出现的文件可通过扫描再次关联。"
+        return new(libraryId, name, missingFiles, affectedMovies, orphanMovies, token, [
+            $"将从数据库移除 {missingFiles} 条已确认缺失的文件关联，涉及 {affectedMovies} 部影片；其中 {orphanMovies} 部已无任何可用副本，将一并移除影片记录。",
+            "仅清理数据库记录，不会删除磁盘或网盘上的任何源文件。",
+            $"影片仍有可用副本时，只删除失效关联并保留影片与全部元数据、评分、收藏和标签。"
         ]);
+    }
+
+    private static async Task EnsureCloudCleanupSafeAsync(SqliteConnection connection, long libraryId)
+    {
+        bool hasStorage = await HasColumnAsync(connection, "Libraries", "StorageType");
+        string storageRaw = hasStorage
+            ? await ScalarTextAsync(connection, null, "SELECT COALESCE(StorageType,'local') FROM Libraries WHERE Id=$id", ("$id", libraryId)) ?? "local"
+            : "local";
+        MediaLibraryStorageType storage = CloudLibraryPolicy.ParseStorageType(storageRaw);
+        if (!CloudLibraryPolicy.IsCloud(storage)) return;
+        if (storage == MediaLibraryStorageType.RemoteCloud) return; // remote provider health is checked by the remote scan/cleanup path.
+
+        var folders = new List<string>();
+        await using (var command = connection.CreateCommand()) {
+            command.CommandText = "SELECT FolderPath FROM LibraryFolders WHERE LibraryId=$id AND IsEnabled=1";
+            command.Parameters.AddWithValueSafe("$id", libraryId);
+            await using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync()) folders.Add(reader.GetString(0));
+        }
+        int existing = Convert.ToInt32(await ScalarLongAsync(connection, null,
+            "SELECT COUNT(*) FROM MediaFiles WHERE LibraryId=$id AND MediaType='Video' AND COALESCE(ExistsState,'')<>'Missing'", ("$id", libraryId)));
+        int missing = Convert.ToInt32(await ScalarLongAsync(connection, null,
+            "SELECT COUNT(*) FROM MediaFiles WHERE LibraryId=$id AND MediaType='Video' AND ExistsState='Missing'", ("$id", libraryId)));
+        bool accessible = folders.Count > 0 && folders.All(Directory.Exists);
+        bool empty = folders.Count == 0 || folders.All(folder => !Directory.Exists(folder) || !Directory.EnumerateFileSystemEntries(folder).Any());
+        CloudCleanupGuardResult guard = CloudLibraryPolicy.ValidateCleanup(accessible, empty, existing, missing);
+        if (!guard.Allowed) throw new InvalidOperationException(guard.Reason);
     }
 
     public async Task<LibraryMissingCleanupResult> CleanupMissingAsync(long libraryId, ConfirmCommand input)
     {
         Consume(input.ConfirmationToken, "LibraryMissingCleanup", libraryId);
         await using var connection = await OpenAsync();
+        await EnsureCloudCleanupSafeAsync(connection, libraryId);
         await using var transaction = await connection.BeginTransactionAsync();
-        var affectedPrimaryMovies = new List<long>();
+        var affectedMovieIds = new List<long>();
         await using (var primaryCmd = connection.CreateCommand()) {
             primaryCmd.Transaction = (SqliteTransaction)transaction;
-            primaryCmd.CommandText = "SELECT DISTINCT MovieId FROM MediaFiles WHERE LibraryId=$id AND IsPrimary=1 AND MediaType='Video' AND ExistsState='Missing' AND MovieId IS NOT NULL";
-            primaryCmd.Parameters.AddWithValue("$id", libraryId);
+            primaryCmd.CommandText = "SELECT DISTINCT MovieId FROM MediaFiles WHERE LibraryId=$id AND MovieId IS NOT NULL AND MediaType='Video' AND ExistsState='Missing'";
+            primaryCmd.Parameters.AddWithValueSafe("$id", libraryId);
             await using var reader = await primaryCmd.ExecuteReaderAsync();
-            while (await reader.ReadAsync()) affectedPrimaryMovies.Add(reader.GetInt64(0));
+            while (await reader.ReadAsync()) affectedMovieIds.Add(reader.GetInt64(0));
         }
         long affectedMovies = await ScalarLongAsync(connection, transaction,
             "SELECT COUNT(DISTINCT MovieId) FROM MediaFiles WHERE LibraryId=$id AND MediaType='Video' AND ExistsState='Missing'", ("$id", libraryId));
@@ -256,15 +686,30 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
             "SELECT COUNT(*) FROM MediaFiles WHERE LibraryId=$id AND MediaType='Video' AND ExistsState='Missing'", ("$id", libraryId));
         await ExecuteAsync(connection, transaction,
             "DELETE FROM MediaFiles WHERE LibraryId=$id AND MediaType='Video' AND ExistsState='Missing'", ("$id", libraryId));
-        foreach (long movieId in affectedPrimaryMovies) {
+        foreach (long movieId in affectedMovieIds) {
             await PromoteSurvivingPrimaryMediaFileAsync(connection, transaction, movieId, CancellationToken.None);
         }
+        long removedMovies = 0;
+        foreach (long movieId in affectedMovieIds) {
+            await using var remove = connection.CreateCommand();
+            remove.Transaction = (SqliteTransaction)transaction;
+            remove.CommandText = """
+                DELETE FROM Movies
+                 WHERE Id=$movie
+                   AND NOT EXISTS(SELECT 1 FROM MediaFiles f WHERE f.MovieId=$movie
+                                  AND f.MediaType='Video' AND COALESCE(f.ExistsState,'')<>'Missing')
+                """;
+            remove.Parameters.AddWithValueSafe("$movie", movieId);
+            removedMovies += await remove.ExecuteNonQueryAsync();
+        }
         long auditId = await AuditAsync(connection, transaction, "LibraryMissingCleanup", "Library", libraryId,
-            new { MissingFiles = missingFiles, AffectedMovies = affectedMovies }, new { RemovedFiles = missingFiles });
+            new { MissingFiles = missingFiles, AffectedMovies = affectedMovies, RemovedMovies = removedMovies },
+            new { RemovedFiles = missingFiles, RemovedMovies = removedMovies });
         await transaction.CommitAsync();
         LibraryCacheVersion.BumpMetadata(databasePath);
         SmartOrganizationReader.Invalidate(databasePath);
-        return new(libraryId, missingFiles, affectedMovies, auditId, $"已清理 {missingFiles} 条缺失文件记录，涉及 {affectedMovies} 部影片。");
+        return new(libraryId, missingFiles, affectedMovies, removedMovies, auditId,
+            $"已清理 {missingFiles} 条缺失文件记录，涉及 {affectedMovies} 部影片；其中 {removedMovies} 部无可用副本的影片记录已移除。");
     }
 
     public async Task<MissingMoviesPurgePreview> PreviewMissingMoviesPurgeAsync(
@@ -401,7 +846,7 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
                     await using var gm = connection.CreateCommand();
                     gm.Transaction = (SqliteTransaction)transaction;
                     gm.CommandText = "SELECT DISTINCT MovieId FROM MovieGroupMembers WHERE MovieId IN (SELECT value FROM json_each($ids))";
-                    gm.Parameters.AddWithValue("$ids", idsJson);
+                    gm.Parameters.AddWithValueSafe("$ids", idsJson);
                     await using var r = await gm.ExecuteReaderAsync(token);
                     while (await r.ReadAsync(token)) groupedIds.Add(r.GetInt64(0));
                 }
@@ -410,7 +855,7 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
                     await using var gg = connection.CreateCommand();
                     gg.Transaction = (SqliteTransaction)transaction;
                     gg.CommandText = "SELECT DISTINCT CanonicalMovieId FROM MovieGroups WHERE CanonicalMovieId IN (SELECT value FROM json_each($ids))";
-                    gg.Parameters.AddWithValue("$ids", idsJson);
+                    gg.Parameters.AddWithValueSafe("$ids", idsJson);
                     await using var r = await gg.ExecuteReaderAsync(token);
                     while (await r.ReadAsync(token)) groupedIds.Add(r.GetInt64(0));
                 }
@@ -423,7 +868,7 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
                 await using var aq = connection.CreateCommand();
                 aq.Transaction = (SqliteTransaction)transaction;
                 aq.CommandText = "SELECT DISTINCT ActorId FROM MovieActors WHERE MovieId IN (SELECT value FROM json_each($ids)) AND ActorId>0";
-                aq.Parameters.AddWithValue("$ids", idsJson);
+                aq.Parameters.AddWithValueSafe("$ids", idsJson);
                 await using var ar = await aq.ExecuteReaderAsync(token);
                 while (await ar.ReadAsync(token)) formerActorIds.Add(ar.GetInt64(0));
             }
@@ -436,7 +881,7 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
             {
                 del.Transaction = (SqliteTransaction)transaction;
                 del.CommandText = "DELETE FROM Movies WHERE Id IN (SELECT value FROM json_each($ids))";
-                del.Parameters.AddWithValue("$ids", idsJson);
+                del.Parameters.AddWithValueSafe("$ids", idsJson);
                 deleted += await del.ExecuteNonQueryAsync(token);
             }
             if (formerActorIds.Count > 0) {
@@ -463,7 +908,7 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
                 {
                     delFiles.Transaction = (SqliteTransaction)staleTx;
                     delFiles.CommandText = "DELETE FROM MediaFiles WHERE Id IN (SELECT value FROM json_each($ids)) AND MediaType='Video' AND ExistsState='Missing'";
-                    delFiles.Parameters.AddWithValue("$ids", staleIdsJson);
+                    delFiles.Parameters.AddWithValueSafe("$ids", staleIdsJson);
                     removedStaleLinks += await delFiles.ExecuteNonQueryAsync(token);
                 }
                 foreach (long affectedMovieId in staleBatch.Where(f => f.IsPrimary).Select(f => f.MovieId).Distinct())
@@ -547,7 +992,7 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
              ORDER BY m.Id
             """;
         foreach ((string paramName, object paramValue) in plan.Parameters)
-            cmd.Parameters.AddWithValue(paramName, paramValue);
+            cmd.Parameters.AddWithValueSafe(paramName, paramValue);
 
         await using var reader = await cmd.ExecuteReaderAsync(token);
         while (await reader.ReadAsync(token))
@@ -599,7 +1044,7 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
              ORDER BY mf.MovieId, mf.Id
             """;
         foreach ((string paramName, object paramValue) in parameters)
-            cmd.Parameters.AddWithValue(paramName, paramValue);
+            cmd.Parameters.AddWithValueSafe(paramName, paramValue);
 
         await using var reader = await cmd.ExecuteReaderAsync(token);
         while (await reader.ReadAsync(token)) {
@@ -626,9 +1071,23 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
             ("$movie", movieId));
         if (hasPresentPrimary > 0) return;
 
-        long winnerId = await ScalarLongAsync(connection, transaction,
-            "SELECT COALESCE((SELECT Id FROM MediaFiles WHERE MovieId=$movie AND MediaType='Video' AND COALESCE(ExistsState,'')<>'Missing' ORDER BY COALESCE(PartIndex, 999999), Id LIMIT 1), 0)",
-            ("$movie", movieId));
+        long winnerId;
+        try {
+            winnerId = await ScalarLongAsync(connection, transaction,
+                """
+                SELECT COALESCE((
+                    SELECT f.Id FROM MediaFiles f
+                      LEFT JOIN Libraries l ON l.Id=f.LibraryId
+                     WHERE f.MovieId=$movie AND f.MediaType='Video' AND COALESCE(f.ExistsState,'')<>'Missing'
+                     ORDER BY CASE COALESCE(l.StorageType,'local') WHEN 'local' THEN 0 WHEN 'cloud_mount' THEN 1 ELSE 2 END,
+                              COALESCE(f.PartIndex, 999999), f.Id LIMIT 1), 0)
+                """,
+                ("$movie", movieId));
+        } catch (SqliteException) {
+            winnerId = await ScalarLongAsync(connection, transaction,
+                "SELECT COALESCE((SELECT Id FROM MediaFiles WHERE MovieId=$movie AND MediaType='Video' AND COALESCE(ExistsState,'')<>'Missing' ORDER BY COALESCE(PartIndex, 999999), Id LIMIT 1), 0)",
+                ("$movie", movieId));
+        }
         if (winnerId <= 0) return;
 
         await ExecuteAsync(connection, transaction,
@@ -655,14 +1114,44 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
             ("$id", libraryId));
         if (activeScanId > 0) return new(activeScanId, "Running", "该媒体库已有正在进行的扫描任务，已复用当前任务。");
         string at = Now();
-        long taskId = await InsertIdAsync(connection, null, """
-            INSERT INTO Tasks(TaskType,Status,Stage,Progress,TotalItems,CompletedItems,PayloadJson,CreatedAt,UpdatedAt)
-            VALUES('Scan','Pending','Pending',0,0,0,$payload,$at,$at);
-            SELECT last_insert_rowid();
-            """, ("$payload", JsonSerializer.Serialize(new { LibraryId = libraryId, input.FullScan, input.AutoSync })), ("$at", at));
+        string storageRaw = await HasColumnAsync(connection, "Libraries", "StorageType")
+            ? await ScalarTextAsync(connection, null,
+                "SELECT COALESCE(StorageType,'local') FROM Libraries WHERE Id=$id", ("$id", libraryId)) ?? "local"
+            : "local";
+        string provider = ScanProviderForStorage(storageRaw);
+        string insertSql = await HasColumnAsync(connection, "Tasks", "Provider")
+            ? """
+              INSERT INTO Tasks(TaskType,Status,Stage,Provider,Progress,TotalItems,CompletedItems,PayloadJson,CreatedAt,UpdatedAt)
+              VALUES('Scan','Pending','Pending',$provider,0,0,0,$payload,$at,$at);
+              SELECT last_insert_rowid();
+              """
+            : """
+              INSERT INTO Tasks(TaskType,Status,Stage,Progress,TotalItems,CompletedItems,PayloadJson,CreatedAt,UpdatedAt)
+              VALUES('Scan','Pending','Pending',0,0,0,$payload,$at,$at);
+              SELECT last_insert_rowid();
+              """;
+        long taskId = await InsertIdAsync(connection, null, insertSql,
+            ("$provider", provider), ("$payload", JsonSerializer.Serialize(new { LibraryId = libraryId, input.FullScan, input.AutoSync, input.ForceRefresh })), ("$at", at));
         await LogAsync(connection, null, taskId, "Info", "扫描任务已进入队列。");
         TaskQueueWakeup.Signal(TaskQueueWakeup.LibraryScan);
         return new(taskId, "Pending", "扫描任务已创建，可在任务中心查看进度。");
+    }
+
+    private static string ScanProviderForStorage(string? raw) =>
+        CloudLibraryPolicy.ParseStorageType(raw) switch
+        {
+            MediaLibraryStorageType.RemoteCloud => "RemoteCloud",
+            MediaLibraryStorageType.CloudMount => "CloudMount",
+            _ => "Local",
+        };
+
+    private static string ScanProviderForLibraries(string? raw)
+    {
+        string[] values = (raw ?? "local")
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        return values.Length == 1 ? ScanProviderForStorage(values[0]) : "Mixed";
     }
 
     public async Task<ScanLaunchResult> StartScanAllAsync(ScanLibraryCommand input)
@@ -675,11 +1164,24 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
             "SELECT COALESCE(MAX(Id),0) FROM Tasks WHERE TaskType='Scan' AND Status IN ('Pending','Preparing','Running','Retrying') AND json_valid(PayloadJson) AND COALESCE(json_extract(PayloadJson,'$.AllLibraries'),0)=1");
         if (activeScanId > 0) return new(activeScanId, "Running", "全部媒体库已有正在进行的扫描任务，已复用当前任务。");
         string at = Now();
-        long taskId = await InsertIdAsync(connection, null, """
-            INSERT INTO Tasks(TaskType,Status,Stage,Progress,TotalItems,CompletedItems,PayloadJson,CreatedAt,UpdatedAt)
-            VALUES('Scan','Pending','Pending',0,0,0,$payload,$at,$at);
-            SELECT last_insert_rowid();
-            """, ("$payload", JsonSerializer.Serialize(new { AllLibraries = true, input.FullScan, input.AutoSync })), ("$at", at));
+        string storages = await HasColumnAsync(connection, "Libraries", "StorageType")
+            ? await ScalarTextAsync(connection, null,
+                "SELECT COALESCE(GROUP_CONCAT(DISTINCT COALESCE(StorageType,'local')),'local') FROM Libraries WHERE IsEnabled=1") ?? "local"
+            : "local";
+        string provider = ScanProviderForLibraries(storages);
+        string insertSql = await HasColumnAsync(connection, "Tasks", "Provider")
+            ? """
+              INSERT INTO Tasks(TaskType,Status,Stage,Provider,Progress,TotalItems,CompletedItems,PayloadJson,CreatedAt,UpdatedAt)
+              VALUES('Scan','Pending','Pending',$provider,0,0,0,$payload,$at,$at);
+              SELECT last_insert_rowid();
+              """
+            : """
+              INSERT INTO Tasks(TaskType,Status,Stage,Progress,TotalItems,CompletedItems,PayloadJson,CreatedAt,UpdatedAt)
+              VALUES('Scan','Pending','Pending',0,0,0,$payload,$at,$at);
+              SELECT last_insert_rowid();
+              """;
+        long taskId = await InsertIdAsync(connection, null, insertSql,
+            ("$provider", provider), ("$payload", JsonSerializer.Serialize(new { AllLibraries = true, input.FullScan, input.AutoSync, input.ForceRefresh })), ("$at", at));
         await LogAsync(connection, null, taskId, "Info", input.FullScan ? "全部媒体库全量扫描任务已进入队列。" : "全部媒体库增量扫描任务已进入队列。");
         TaskQueueWakeup.Signal(TaskQueueWakeup.LibraryScan);
         return new(taskId, "Pending", "全部媒体库扫描任务已创建，可在任务中心查看进度。");
@@ -737,7 +1239,7 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
         await using var connection = await OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT TaskType,Status,PayloadJson FROM Tasks WHERE Id=$id";
-        command.Parameters.AddWithValue("$id", taskId);
+        command.Parameters.AddWithValueSafe("$id", taskId);
         await using var reader = await command.ExecuteReaderAsync();
         if (!await reader.ReadAsync()) throw new KeyNotFoundException("任务不存在。");
         string type = reader.GetString(0);
@@ -775,9 +1277,9 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
             if (scanControls.TryGetValue(taskId, out ScanControl? control)) control.Cancellation.Cancel();
         });
         if (payload.AllLibraries)
-            await ExecuteScanAllAsync(taskId, new(payload.FullScan, payload.AutoSync));
+            await ExecuteScanAllAsync(taskId, new(payload.FullScan, payload.AutoSync, payload.ForceRefresh));
         else
-            await ExecuteScanAsync(taskId, payload.LibraryId!.Value, new(payload.FullScan, payload.AutoSync));
+            await ExecuteScanAsync(taskId, payload.LibraryId!.Value, new(payload.FullScan, payload.AutoSync, payload.ForceRefresh));
     }
 
     private async Task RecoverInterruptedScansAsync(CancellationToken token)
@@ -815,7 +1317,7 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
              )
              RETURNING Id
             """;
-        command.Parameters.AddWithValue("$at", Now());
+        command.Parameters.AddWithValueSafe("$at", Now());
         object? result = await command.ExecuteScalarAsync(token);
         return result is null or DBNull ? null : Convert.ToInt64(result);
     }
@@ -831,8 +1333,8 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
              WHERE Id=$id AND TaskType='Scan' AND Status IN ('Pending','Retrying')
              RETURNING Id
             """;
-        command.Parameters.AddWithValue("$at", Now());
-        command.Parameters.AddWithValue("$id", taskId);
+        command.Parameters.AddWithValueSafe("$at", Now());
+        command.Parameters.AddWithValueSafe("$id", taskId);
         object? result = await command.ExecuteScalarAsync(token);
         return result is not null and not DBNull;
     }
@@ -842,7 +1344,7 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
         await using var connection = await OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT PayloadJson FROM Tasks WHERE Id=$id AND TaskType='Scan'";
-        command.Parameters.AddWithValue("$id", taskId);
+        command.Parameters.AddWithValueSafe("$id", taskId);
         string payload = Convert.ToString(await command.ExecuteScalarAsync(token)) ?? "{}";
         using JsonDocument json = JsonDocument.Parse(payload);
         bool allLibraries = json.RootElement.TryGetProperty("AllLibraries", out JsonElement all) && all.GetBoolean();
@@ -851,7 +1353,8 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
             throw new InvalidOperationException("扫描任务缺少媒体库标识。");
         bool fullScan = json.RootElement.TryGetProperty("FullScan", out JsonElement full) && full.GetBoolean();
         bool autoSync = !json.RootElement.TryGetProperty("AutoSync", out JsonElement sync) || sync.GetBoolean();
-        return new(libraryId, allLibraries, fullScan, autoSync);
+        bool forceRefresh = json.RootElement.TryGetProperty("ForceRefresh", out JsonElement force) && force.GetBoolean();
+        return new(libraryId, allLibraries, fullScan, autoSync, forceRefresh);
     }
 
     private async Task<(Dictionary<string, long> Candidates, List<string> FolderErrors, bool SkippedOffline)> DiscoverLibraryCandidatesAsync(
@@ -949,7 +1452,8 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
         IReadOnlyList<ScanFolder> Folders,
         Dictionary<string, long> Candidates,
         List<string> FolderErrors,
-        bool AutoSync);
+        bool AutoSync,
+        MediaLibraryStorageType StorageType = MediaLibraryStorageType.Local);
 
     private async Task ExecuteScanAllAsync(long taskId, ScanLibraryCommand input)
     {
@@ -972,11 +1476,13 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
 
             bool hasIsFolder = await HasColumnAsync(connection, "Libraries", "IsFolder");
             bool hasIsReadOnlySidecar = await HasColumnAsync(connection, "Libraries", "IsReadOnlySidecar");
-            var rawLibraries = new List<(long Id, string Name, LibraryType LibraryType, LibrarySourceType SourceType)>();
+            bool hasStorageColumn = await HasColumnAsync(connection, "Libraries", "StorageType");
+            string storageExpr = hasStorageColumn ? "COALESCE(StorageType,'local')" : "'local'";
+            var rawLibraries = new List<(long Id, string Name, LibraryType LibraryType, LibrarySourceType SourceType, MediaLibraryStorageType StorageType)>();
             await using (var libCmd = connection.CreateCommand()) {
                 string folderExpr = hasIsFolder ? "COALESCE(IsFolder,0)" : "0";
                 string readOnlyExpr = hasIsReadOnlySidecar ? "COALESCE(IsReadOnlySidecar,0)" : "0";
-                libCmd.CommandText = $"SELECT Id,Name,LibraryType,{folderExpr},{readOnlyExpr},SourceType FROM Libraries WHERE IsEnabled=1 ORDER BY SortOrder,Id";
+                libCmd.CommandText = $"SELECT Id,Name,LibraryType,{folderExpr},{readOnlyExpr},SourceType,{storageExpr} FROM Libraries WHERE IsEnabled=1 ORDER BY SortOrder,Id";
                 await using var libReader = await libCmd.ExecuteReaderAsync(control.Cancellation.Token);
                 while (await libReader.ReadAsync(control.Cancellation.Token)) {
                     LibraryType libType = MediaLibraryType.ResolveEffectiveType(
@@ -984,7 +1490,8 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
                         libReader.GetInt64(3) == 1,
                         libReader.GetInt64(4) == 1);
                     LibrarySourceType srcType = MediaLibrarySourceType.Parse(libReader.GetString(5));
-                    rawLibraries.Add((libReader.GetInt64(0), libReader.GetString(1), libType, srcType));
+                    rawLibraries.Add((libReader.GetInt64(0), libReader.GetString(1), libType, srcType,
+                        CloudLibraryPolicy.ParseStorageType(libReader.GetString(6))));
                 }
             }
             if (rawLibraries.Count == 0) throw new InvalidOperationException("当前没有已启用的媒体库。");
@@ -1000,8 +1507,37 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
             var activeLibraries = new List<EnabledLibraryScanMeta>();
             var allFolderErrors = new List<string>();
             int offlineLibraries = 0;
-            foreach ((long libId, string libName, LibraryType libType, LibrarySourceType srcType) in rawLibraries) {
+            int cloudAdded = 0;
+            int rateLimitedLibraries = 0;
+            foreach ((long libId, string libName, LibraryType libType, LibrarySourceType srcType, MediaLibraryStorageType storageType) in rawLibraries) {
                 control.Cancellation.Token.ThrowIfCancellationRequested();
+                if (storageType == MediaLibraryStorageType.RemoteCloud && cloudScan is not null) {
+                    try {
+                        bool cloudAutoSync = libType == LibraryType.Standard && input.AutoSync && autoSyncEnabled;
+                        // Cloud scans always walk the remote tree; an
+                        // incremental trigger must still reconcile deletions,
+                        // otherwise a file removed on the cloud never disappears.
+                        CloudScanImportResult cloudResult = await cloudScan.ImportAsync(libId,
+                            input.ForceRefresh,
+                            control.Cancellation.Token, reconcileMissing: true, autoSync: cloudAutoSync);
+                        cloudAdded += cloudResult.Added;
+                        await LogAsync(connection, null, taskId, "Info",
+                            $"媒体库「{libName}」远程云扫描完成：{cloudResult.Message}");
+                        if (!string.IsNullOrWhiteSpace(cloudResult.MissingSkippedReason))
+                            await LogAsync(connection, null, taskId, "Warning",
+                                $"缺失对账已跳过：{cloudResult.MissingSkippedReason}");
+                    } catch (OperationCanceledException) when (control.Cancellation.IsCancellationRequested) {
+                        throw;
+                    } catch (RemoteRateLimitException error) {
+                        rateLimitedLibraries++;
+                        await LogAsync(connection, null, taskId, "Warning",
+                            $"媒体库「{libName}」远程网盘限流/拒绝访问，已暂停本次云扫描：{error.Message}");
+                    } catch (Exception error) {
+                        await LogAsync(connection, null, taskId, "Warning",
+                            $"媒体库「{libName}」远程云扫描失败：{error.Message}");
+                    }
+                    continue;
+                }
                 IReadOnlyList<ScanFolder> folders = await ReadScanFoldersAsync(connection, libId);
                 if (folders.Count == 0) {
                     string warn = $"媒体库「{libName}」没有启用的来源文件夹，已跳过。";
@@ -1018,12 +1554,14 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
                 }
                 allFolderErrors.AddRange(libErrors);
                 bool autoSync = libType == LibraryType.Standard && input.AutoSync && autoSyncEnabled;
-                activeLibraries.Add(new(libId, libName, libType, srcType, folders, libCandidates, libErrors, autoSync));
+                activeLibraries.Add(new(libId, libName, libType, srcType, folders, libCandidates, libErrors, autoSync, storageType));
                 totalCandidates += libCandidates.Count;
             }
 
-            await ExecuteAsync(connection, null, "UPDATE Tasks SET TotalItems=$total WHERE Id=$id",
-                ("$total", totalCandidates), ("$id", taskId));
+            totalCandidates += cloudAdded;
+            completed += cloudAdded;
+            await ExecuteAsync(connection, null, "UPDATE Tasks SET TotalItems=$total,CompletedItems=$completed WHERE Id=$id",
+                ("$total", totalCandidates), ("$completed", completed), ("$id", taskId));
 
             var allCandidatePaths = activeLibraries.SelectMany(lib => lib.Candidates.Keys).ToList();
             Dictionary<string, ExistingMediaFile[]> existingMediaFilesByPath;
@@ -1062,7 +1600,7 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
                             chunkNeedingFingerprint.Add((candidatePath, candidateLength));
                     }
                     var precomputedFingerprints = new ConcurrentDictionary<string, string>(PathComparer);
-                    if (chunkNeedingFingerprint.Count >= 2) {
+                    if (!CloudLibraryPolicy.IsCloud(lib.StorageType) && chunkNeedingFingerprint.Count >= 2) {
                         using (scanMetrics.Measure("MEDIA_PROBE")) {
                             await Parallel.ForEachAsync(chunkNeedingFingerprint,
                                 new ParallelOptions { MaxDegreeOfParallelism = maxFingerprintConcurrency, CancellationToken = control.Cancellation.Token },
@@ -1097,7 +1635,7 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
                             precomputedFingerprints.TryGetValue(path, out string? precomputedFingerprint);
                             ImportOutcome outcome;
                             using (scanMetrics.Measure("MOVIE_IDENTIFICATION"))
-                                outcome = await ImportFileAsync(connection, taskId, lib.Id, path, fileLength, precomputedFingerprint, folderRelativePath, lib.AutoSync, autoScreenshotEnabled, lib.LibraryType, lib.SourceType, scanMetrics, normalizedCodeIndex, existingMediaFilesByPath, discoveredNormalizedPaths, control.Cancellation.Token, skipExistingScreenshots);
+                                outcome = await ImportFileAsync(connection, taskId, lib.Id, path, fileLength, precomputedFingerprint, folderRelativePath, lib.AutoSync, autoScreenshotEnabled && !CloudLibraryPolicy.IsCloud(lib.StorageType), lib.LibraryType, lib.SourceType, scanMetrics, normalizedCodeIndex, existingMediaFilesByPath, discoveredNormalizedPaths, control.Cancellation.Token, skipExistingScreenshots, CloudLibraryPolicy.IsCloud(lib.StorageType));
                             imported += outcome.Imported ? 1 : 0;
                             skipped += outcome.Imported ? 0 : 1;
                             restored += outcome.RatingRestored ? 1 : 0;
@@ -1109,9 +1647,11 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
                                 && error.Message.Contains("MediaFiles.MovieId, MediaFiles.NormalizedPath", StringComparison.OrdinalIgnoreCase)
                                 ? "同目录存在仅大小写不同的同名文件，请删除多余副本或将其中一个改名后重新扫描。"
                                 : error.Message;
+                            string safePath = SafePathForLog(path);
+                            string errorDetail = $"{error.GetType().Name}: {displayError}";
                             if (failureSamples.Count < 3)
-                                failureSamples.Add($"{Path.GetFileName(path)}：{displayError}");
-                            await LogAsync(connection, null, taskId, "Error", $"导入失败：{Path.GetFileName(path)}；{displayError}");
+                                failureSamples.Add($"{safePath}：{errorDetail}");
+                            await LogAsync(connection, null, taskId, "Error", $"导入失败：{safePath}；{errorDetail}");
                         }
                         completed++;
                         double progress = totalCandidates == 0 ? 100 : completed * 100d / totalCandidates;
@@ -1181,6 +1721,7 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
                 RatingRestored = restored,
                 Missing = missing,
                 FolderErrors = allFolderErrors.Count,
+                RateLimitedLibraries = rateLimitedLibraries,
             });
             string status = failed > 0 || allFolderErrors.Count > 0 ? "Failed" : "Completed";
             string? errorMessage = status == "Failed"
@@ -1259,12 +1800,37 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
                 isReadOnlySidecar);
             LibrarySourceType sourceType = MediaLibrarySourceType.Parse(await ScalarTextAsync(connection, null,
                 "SELECT SourceType FROM Libraries WHERE Id=$id", ("$id", libraryId)));
+            bool hasStorageColumnForScan = await HasColumnAsync(connection, "Libraries", "StorageType");
+            MediaLibraryStorageType storageType = hasStorageColumnForScan
+                ? CloudLibraryPolicy.ParseStorageType(await ScalarTextAsync(connection, null, "SELECT COALESCE(StorageType,'local') FROM Libraries WHERE Id=$id", ("$id", libraryId)))
+                : MediaLibraryStorageType.Local;
+            bool cloudLibrary = CloudLibraryPolicy.IsCloud(storageType);
             bool autoSyncEnabled = metadataSettings is null || (await metadataSettings.ReadMetaTubeAsync()).AutoExecute;
             bool autoSync = libraryType == LibraryType.Standard && input.AutoSync && autoSyncEnabled;
+            if (storageType == MediaLibraryStorageType.RemoteCloud && cloudScan is not null) {
+                try {
+                    CloudScanImportResult cloudResult = await cloudScan.ImportAsync(libraryId,
+                        input.ForceRefresh,
+                        control.Cancellation.Token, reconcileMissing: true, autoSync: autoSync);
+                    await ExecuteAsync(connection, null,
+                        "UPDATE Tasks SET Status='Completed',Stage='Completed',Progress=100,CompletedItems=1,ResultSummary=$summary,CompletedAt=$at,UpdatedAt=$at WHERE Id=$id",
+                        ("$summary", cloudResult.Message), ("$at", Now()), ("$id", taskId));
+                    await LogAsync(connection, null, taskId, "Info", cloudResult.Message);
+                    if (!string.IsNullOrWhiteSpace(cloudResult.MissingSkippedReason))
+                        await LogAsync(connection, null, taskId, "Warning", $"缺失对账已跳过：{cloudResult.MissingSkippedReason}");
+                    return;
+                } catch (RemoteRateLimitException error) {
+                    await ExecuteAsync(connection, null,
+                        "UPDATE Tasks SET Status='Paused',Stage='Paused',ResultSummary=$reason,ErrorMessage=$reason,UpdatedAt=$at WHERE Id=$id",
+                        ("$reason", error.Message), ("$at", Now()), ("$id", taskId));
+                    await LogAsync(connection, null, taskId, "Warning", error.Message);
+                    return;
+                }
+            }
             FfmpegPluginSettingsDto? ffmpeg = ffmpegSettings is not null
                 ? await ffmpegSettings.ReadAsync(control.Cancellation.Token)
                 : null;
-            bool autoScreenshotAfterLocalImport = ffmpeg is { Enabled: true, AutoScreenshotAfterLocalImport: true };
+            bool autoScreenshotAfterLocalImport = !cloudLibrary && ffmpeg is { Enabled: true, AutoScreenshotAfterLocalImport: true };
             bool skipExistingScreenshots = ffmpeg?.SkipWhenScreenshotsExist ?? true;
             await LogAsync(connection, null, taskId, "Info", $"媒体库类型：{libraryType}；来源类型：{sourceType}；元数据自动同步：{autoSync}。");
 
@@ -1317,7 +1883,7 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
                         chunkNeedingFingerprint.Add((candidatePath, candidateLength));
                 }
                 var precomputedFingerprints = new ConcurrentDictionary<string, string>(PathComparer);
-                if (chunkNeedingFingerprint.Count >= 2) {
+                if (!cloudLibrary && chunkNeedingFingerprint.Count >= 2) {
                     using (scanMetrics.Measure("MEDIA_PROBE")) {
                         await Parallel.ForEachAsync(chunkNeedingFingerprint,
                             new ParallelOptions { MaxDegreeOfParallelism = maxFingerprintConcurrency, CancellationToken = control.Cancellation.Token },
@@ -1352,7 +1918,7 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
                                 : null;
                         precomputedFingerprints.TryGetValue(path, out string? precomputedFingerprint);
                         using (scanMetrics.Measure("MOVIE_IDENTIFICATION"))
-                            outcome = await ImportFileAsync(connection, taskId, libraryId, path, fileLength, precomputedFingerprint, folderRelativePath, autoSync, autoScreenshotAfterLocalImport, libraryType, sourceType, scanMetrics, normalizedCodeIndex, existingMediaFilesByPath, discoveredNormalizedPaths, control.Cancellation.Token, skipExistingScreenshots);
+                            outcome = await ImportFileAsync(connection, taskId, libraryId, path, fileLength, precomputedFingerprint, folderRelativePath, autoSync, autoScreenshotAfterLocalImport, libraryType, sourceType, scanMetrics, normalizedCodeIndex, existingMediaFilesByPath, discoveredNormalizedPaths, control.Cancellation.Token, skipExistingScreenshots, cloudLibrary);
                         imported += outcome.Imported ? 1 : 0;
                         skipped += outcome.Imported ? 0 : 1;
                         restored += outcome.RatingRestored ? 1 : 0;
@@ -1497,14 +2063,29 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
             && existing.FileSize == fileLength
             && string.Equals(Path.GetFileName(existing.RawFilePath), Path.GetFileName(rawPath), StringComparison.Ordinal)
             && !string.IsNullOrWhiteSpace(existing.FileHash)
-            && existing.FileHash.StartsWith("sample-v1:", StringComparison.OrdinalIgnoreCase);
+            && (existing.FileHash.StartsWith("sample-v1:", StringComparison.OrdinalIgnoreCase)
+                || existing.FileHash.StartsWith("cloud-v1:", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string SafePathForLog(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return "(空路径)";
+        string normalized = path.Replace('\\', '/').Trim();
+        int query = normalized.IndexOf('?', StringComparison.Ordinal);
+        if (query >= 0) normalized = normalized[..query];
+        if (Uri.TryCreate(normalized, UriKind.Absolute, out Uri? uri) && uri.UserInfo.Length > 0)
+            normalized = normalized.Replace(uri.UserInfo + "@", "", StringComparison.Ordinal);
+        string[] parts = normalized.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        string tail = parts.Length <= 4 ? normalized : "…/" + string.Join('/', parts[^4..]);
+        return tail.Length <= 240 ? tail : "…" + tail[^240..];
     }
 
     private async Task<ImportOutcome> ImportFileAsync(SqliteConnection connection, long scanTaskId, long libraryId, string path, long fileLength,
         string? precomputedFingerprint, string? folderRelativePath, bool autoSync,
         bool autoScreenshotAfterLocalImport, LibraryType libraryType, LibrarySourceType librarySourceType, PerformanceStageAggregation scanMetrics,
         Dictionary<string, List<long>> normalizedCodeIndex, IReadOnlyDictionary<string, ExistingMediaFile[]> existingMediaFilesByPath,
-        HashSet<string> discoveredNormalizedPaths, CancellationToken cancellationToken, bool skipExistingScreenshots = true)
+        HashSet<string> discoveredNormalizedPaths, CancellationToken cancellationToken, bool skipExistingScreenshots = true,
+        bool cloudLibrary = false)
     {
         string normalized = NormalizePath(path);
         // Unchanged registered files perform zero DB/disk mutations: skip before acquiring MediaMutationGuard
@@ -1525,7 +2106,9 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
         string? existingFingerprint = existing?.FileHash;
         long existingSize = existing?.FileSize ?? 0;
         string preparedFingerprint;
-        if (!string.IsNullOrWhiteSpace(precomputedFingerprint))
+        if (cloudLibrary)
+            preparedFingerprint = $"cloud-v1:{fileLength}";
+        else if (!string.IsNullOrWhiteSpace(precomputedFingerprint))
             preparedFingerprint = precomputedFingerprint;
         else
             using (scanMetrics.Measure("MEDIA_PROBE"))
@@ -1547,8 +2130,8 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
             await using SqliteCommand existingLookup = connection.CreateCommand();
             existingLookup.Transaction = (SqliteTransaction)transaction;
             existingLookup.CommandText = "SELECT Id,FilePath,NormalizedPath FROM MediaFiles WHERE NormalizedPath=$path OR FilePath=$rawPath ORDER BY Id";
-            existingLookup.Parameters.AddWithValue("$path", normalized);
-            existingLookup.Parameters.AddWithValue("$rawPath", path);
+            existingLookup.Parameters.AddWithValueSafe("$path", normalized);
+            existingLookup.Parameters.AddWithValueSafe("$rawPath", path);
             await using SqliteDataReader existingReader = await existingLookup.ExecuteReaderAsync(cancellationToken);
             while (await existingReader.ReadAsync(cancellationToken)) {
                 string dbFilePath = existingReader.IsDBNull(1) ? string.Empty : existingReader.GetString(1);
@@ -1712,8 +2295,8 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
                 await using SqliteCommand conflictCmd = connection.CreateCommand();
                 conflictCmd.Transaction = (SqliteTransaction)transaction;
                 conflictCmd.CommandText = "SELECT Id,FilePath FROM MediaFiles WHERE MovieId=$movie AND NormalizedPath=$normalized COLLATE NOCASE ORDER BY Id LIMIT 1";
-                conflictCmd.Parameters.AddWithValue("$movie", matchedMovieId);
-                conflictCmd.Parameters.AddWithValue("$normalized", normalized);
+                conflictCmd.Parameters.AddWithValueSafe("$movie", matchedMovieId);
+                conflictCmd.Parameters.AddWithValueSafe("$normalized", normalized);
                 await using SqliteDataReader conflictReader = await conflictCmd.ExecuteReaderAsync(cancellationToken);
                 if (await conflictReader.ReadAsync(cancellationToken)) {
                     conflictingFileId = conflictReader.GetInt64(0);
@@ -1823,7 +2406,7 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
         await using var command = connection.CreateCommand();
         command.Transaction = transaction as SqliteTransaction;
         command.CommandText = "SELECT Id,MovieId,FilePath,LibraryId FROM MediaFiles WHERE FileHash=$hash AND MediaType='Video'";
-        command.Parameters.AddWithValue("$hash", fingerprint);
+        command.Parameters.AddWithValueSafe("$hash", fingerprint);
         await using var reader = await command.ExecuteReaderAsync();
         while (await reader.ReadAsync()) result.Add(new(reader.GetInt64(0), reader.GetInt64(1), reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetInt64(3)));
         return result;
@@ -1836,7 +2419,7 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
         await using SqliteCommand command = connection.CreateCommand();
         command.Transaction = transaction as SqliteTransaction;
         command.CommandText = "SELECT Id,MovieId,FilePath,LibraryId FROM MediaFiles WHERE ManagedFileName=$name COLLATE NOCASE AND MediaType='Video'";
-        command.Parameters.AddWithValue("$name", fileName);
+        command.Parameters.AddWithValueSafe("$name", fileName);
         try
         {
             await using SqliteDataReader reader = await command.ExecuteReaderAsync();
@@ -1862,7 +2445,7 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
                AND FileSize=$size
                AND (FileHash IS NULL OR trim(FileHash)='' OR FileHash NOT LIKE 'sample-v1:%')
             """;
-        command.Parameters.AddWithValue("$size", fileSize);
+        command.Parameters.AddWithValueSafe("$size", fileSize);
         await using SqliteDataReader reader = await command.ExecuteReaderAsync();
         while (await reader.ReadAsync()) result.Add(new(reader.GetInt64(0), reader.GetInt64(1), reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetInt64(3)));
         return result;
@@ -1875,7 +2458,7 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
         await using SqliteCommand command = connection.CreateCommand();
         command.Transaction = transaction as SqliteTransaction;
         command.CommandText = "SELECT Id,FilePath,ExistsState FROM MediaFiles WHERE MovieId=$movie AND MediaType='Video' ORDER BY Id";
-        command.Parameters.AddWithValue("$movie", movieId);
+        command.Parameters.AddWithValueSafe("$movie", movieId);
         await using SqliteDataReader reader = await command.ExecuteReaderAsync();
         while (await reader.ReadAsync()) {
             long id = reader.GetInt64(0);
@@ -1911,7 +2494,7 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
             string[] parameterNames = Enumerable.Range(0, batch.Length).Select(index => "$path" + index).ToArray();
             command.CommandText = $"SELECT FilePath,NormalizedPath,MovieId,LibraryId,FileHash,COALESCE(FileSize,0),ExistsState FROM MediaFiles WHERE NormalizedPath IN ({string.Join(',', parameterNames)}) ORDER BY NormalizedPath,Id";
             for (int index = 0; index < batch.Length; index++)
-                command.Parameters.AddWithValue(parameterNames[index], batch[index]);
+                command.Parameters.AddWithValueSafe(parameterNames[index], batch[index]);
             await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
@@ -1958,13 +2541,30 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
     private static async Task<int> RefreshMissingStatesAsync(SqliteConnection connection, long libraryId,
         IEnumerable<string> discoveredPaths, PerformanceStageAggregation scanMetrics)
     {
+        bool hasStorageType = false;
+        await using (var columns = connection.CreateCommand()) {
+            columns.CommandText = "PRAGMA table_info(Libraries)";
+            await using var columnReader = await columns.ExecuteReaderAsync();
+            while (await columnReader.ReadAsync())
+                if (string.Equals(columnReader.GetString(1), "StorageType", StringComparison.OrdinalIgnoreCase)) hasStorageType = true;
+        }
+        if (hasStorageType) {
+            await using var storage = connection.CreateCommand();
+            storage.CommandText = "SELECT COALESCE(StorageType,'local') FROM Libraries WHERE Id=$library";
+            storage.Parameters.AddWithValueSafe("$library", libraryId);
+            string? type = (await storage.ExecuteScalarAsync())?.ToString();
+            // remote_cloud is reconciled by CloudLibraryScanService. cloud_mount
+            // is a real local mount: after a successful scan, vanished files
+            // must become Missing just like local-library files.
+            if (type is "remote_cloud") return 0;
+        }
         var discoveredNormalized = new HashSet<string>(
             discoveredPaths.Select(NormalizePath),
             PathComparer);
         var files = new List<(long Id, string Path, string? ExistsState)>();
         await using (var command = connection.CreateCommand()) {
             command.CommandText = "SELECT Id,FilePath,ExistsState FROM MediaFiles WHERE LibraryId=$library AND MediaType='Video'";
-            command.Parameters.AddWithValue("$library", libraryId);
+            command.Parameters.AddWithValueSafe("$library", libraryId);
             await using var reader = await command.ExecuteReaderAsync();
             while (await reader.ReadAsync()) files.Add((reader.GetInt64(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2)));
         }
@@ -2013,7 +2613,7 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
             SELECT Id,FolderPath,IncludeSubfolders,ExcludePatternsJson
               FROM LibraryFolders WHERE LibraryId=$library AND IsEnabled=1 ORDER BY Id
             """;
-        command.Parameters.AddWithValue("$library", libraryId);
+        command.Parameters.AddWithValueSafe("$library", libraryId);
         await using var reader = await command.ExecuteReaderAsync();
         while (await reader.ReadAsync()) {
             string json = reader.IsDBNull(3) ? "[]" : reader.GetString(3);
@@ -2103,31 +2703,78 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
     {
         string name = input.Name?.Trim() ?? string.Empty;
         if (name.Length is < 1 or > 100) throw new ArgumentException("媒体库名称长度必须为 1 到 100 个字符。");
-        if (input.Folders is null || input.Folders.Count is 0) throw new ArgumentException("媒体库至少需要一个来源文件夹。");
-        if (input.Folders.Count > 64) throw new ArgumentException("单个媒体库最多支持 64 个来源文件夹。");
+        MediaLibraryStorageType storageType = CloudLibraryPolicy.ParseStorageType(input.StorageType);
+        if (storageType != MediaLibraryStorageType.RemoteCloud && (input.Folders is null || input.Folders.Count is 0))
+            throw new ArgumentException("媒体库至少需要一个来源文件夹。");
+        if (storageType == MediaLibraryStorageType.RemoteCloud && input.RemoteConnectionId is not > 0)
+            throw new ArgumentException("远程网盘库必须选择远程连接。");
+        if (storageType != MediaLibraryStorageType.Local && input.RemoteConnectionId is > 0 && input.RemoteRootPath?.Length > 2048)
+            throw new ArgumentException("远程根目录过长。");
+        if (CloudLibraryPolicy.ParseNetworkPolicy(input.NetworkPolicy) == RemoteNetworkPolicy.Proxy
+            && string.IsNullOrWhiteSpace(input.NetworkPolicy)) throw new ArgumentException("网络策略无效。");
+        if (input.Folders is { Count: > 64 }) throw new ArgumentException("单个媒体库最多支持 64 个来源文件夹。");
         var normalized = new HashSet<string>(PathComparer);
         var folders = new List<LibraryFolderCommand>();
-        foreach (LibraryFolderCommand folder in input.Folders) {
-            string path = folder.Path?.Trim() ?? string.Empty;
-            if (path.Length == 0) continue;
-            if (!Path.IsPathFullyQualified(path)) throw new ArgumentException($"来源文件夹必须是绝对路径：{path}");
-            string full = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            string[] roots = (allowedLibraryRoot ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            if (roots.Length > 0 && !roots.Any(root => IsWithinRoot(full, root)))
-                throw new ArgumentException($"服务器媒体库目录必须位于已授权的媒体根目录下：{full}");
-            if (!normalized.Add(NormalizePath(full))) throw new ArgumentException($"来源文件夹重复：{full}");
-            if (folders.Any(other => IsOverlappingFolder(full, other.Path)))
-                throw new ArgumentException($"同一媒体库的来源文件夹存在父子包含重叠，请只保留外层或互不重叠的目录：{full}");
-            string scanMode = folder.ScanMode?.Trim().ToLowerInvariant() ?? "normal";
-            if (scanMode is not ("normal" or "watch" or "manual")) throw new ArgumentException("扫描模式只支持 normal、watch 或 manual。");
-            string[] exclusions = (folder.ExcludePatterns ?? []).Select(value => value.Trim()).Where(value => value.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Take(100).ToArray();
-            folders.Add(new(full, folder.IncludeSubfolders, folder.Enabled, scanMode, exclusions));
+        string primaryRemoteRoot = input.RemoteRootPath?.Trim() ?? "";
+        if (storageType == MediaLibraryStorageType.RemoteCloud) {
+            var incomingRemote = new List<LibraryFolderCommand>();
+            foreach (LibraryFolderCommand folder in input.Folders ?? []) {
+                string raw = folder.Path?.Trim() ?? string.Empty;
+                if (raw.Length == 0) continue;
+                incomingRemote.Add(folder);
+            }
+            if (incomingRemote.Count == 0 && !string.IsNullOrWhiteSpace(primaryRemoteRoot)) {
+                incomingRemote.Add(new(primaryRemoteRoot, true, true, "normal", []));
+            }
+            var seenRemote = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (LibraryFolderCommand folder in incomingRemote) {
+                string raw = folder.Path.Trim();
+                if (raw.Length > 2048) throw new ArgumentException("远程目录路径过长。");
+                string cloudPath = CloudLibraryScanService.NormalizeCloudRoot(raw);
+                if (!seenRemote.Add(cloudPath))
+                    throw new ArgumentException($"远程网盘目录重复：{cloudPath}");
+                if (folders.Any(other => CloudLibraryScanService.IsPathUnderRoot(other.Path, cloudPath)
+                    || CloudLibraryScanService.IsPathUnderRoot(cloudPath, other.Path)))
+                    throw new ArgumentException($"同一媒体库的网盘目录存在父子包含重叠，请只保留外层或互不重叠的目录：{cloudPath}");
+                folders.Add(new(cloudPath, true, true, "normal", []));
+            }
+            if (folders.Count > 0)
+                primaryRemoteRoot = folders[0].Path;
+        } else {
+            foreach (LibraryFolderCommand folder in input.Folders ?? []) {
+                string path = folder.Path?.Trim() ?? string.Empty;
+                if (path.Length == 0) continue;
+                if (!Path.IsPathFullyQualified(path)) throw new ArgumentException($"来源文件夹必须是绝对路径：{path}");
+                string full = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string[] roots = (allowedLibraryRoot ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                if (roots.Length > 0 && !roots.Any(root => IsWithinRoot(full, root)))
+                    throw new ArgumentException($"服务器媒体库目录必须位于已授权的媒体根目录下：{full}");
+                if (!normalized.Add(NormalizePath(full))) throw new ArgumentException($"来源文件夹重复：{full}");
+                if (folders.Any(other => IsOverlappingFolder(full, other.Path)))
+                    throw new ArgumentException($"同一媒体库的来源文件夹存在父子包含重叠，请只保留外层或互不重叠的目录：{full}");
+                string scanMode = folder.ScanMode?.Trim().ToLowerInvariant() ?? "normal";
+                if (scanMode is not ("normal" or "watch" or "manual")) throw new ArgumentException("扫描模式只支持 normal、watch 或 manual。");
+                string[] exclusions = (folder.ExcludePatterns ?? []).Select(value => value.Trim()).Where(value => value.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Take(100).ToArray();
+                folders.Add(new(full, folder.IncludeSubfolders, folder.Enabled, scanMode, exclusions));
+            }
         }
-        if (folders.Count == 0) throw new ArgumentException("媒体库至少需要一个来源文件夹。");
-        string libraryType = MediaLibraryType.Parse(input.LibraryType).ToString();
+        if (folders.Count == 0 && storageType != MediaLibraryStorageType.RemoteCloud)
+            throw new ArgumentException("媒体库至少需要一个来源文件夹。");
+        LibraryType parsedLibraryType = MediaLibraryType.Parse(input.LibraryType);
+        if (storageType != MediaLibraryStorageType.Local && parsedLibraryType == LibraryType.Imported)
+            throw new ArgumentException("网盘媒体库暂不支持只读资料库，请选择标准影片库、普通媒体库或文件夹媒体库。");
+        string libraryType = parsedLibraryType.ToString();
         string sourceType = MediaLibrarySourceType.Parse(input.SourceType).ToString();
+        if (storageType != MediaLibraryStorageType.Local) sourceType = nameof(LibrarySourceType.RemoteMount);
         string storageLayoutMode = LibraryStorageLayoutStore.NormalizeOverride(input.StorageLayoutMode);
-        return new(name, input.Description?.Trim(), input.Enabled, folders, libraryType, sourceType, storageLayoutMode);
+        string scanSchedule = (input.ScanSchedule ?? "manual").Trim().ToLowerInvariant();
+        if (scanSchedule is not ("manual" or "daily" or "weekly"))
+            throw new ArgumentException("定时增量扫只支持 manual、daily 或 weekly。");
+        if (storageType == MediaLibraryStorageType.Local) scanSchedule = "manual";
+        return new(name, input.Description?.Trim(), input.Enabled, folders, libraryType, sourceType, storageLayoutMode,
+            CloudLibraryPolicy.StorageValue(storageType), input.RiskControlEnabled, input.ReadRemoteNfo,
+            CloudLibraryPolicy.ParseNetworkPolicy(input.NetworkPolicy).ToString().ToLowerInvariant(),
+            input.RemoteConnectionId, primaryRemoteRoot, scanSchedule);
     }
 
     private static bool IsWithinRoot(string candidate, string root)
@@ -2151,12 +2798,92 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
         return IsWithinRoot(firstFull, secondFull) || IsWithinRoot(secondFull, firstFull);
     }
 
+    private static async Task<IReadOnlyList<string>> ReadEnabledFolderPathsAsync(SqliteConnection connection,
+        System.Data.Common.DbTransaction transaction, long libraryId)
+    {
+        var folders = new List<string>();
+        await using var command = connection.CreateCommand();
+        command.Transaction = (SqliteTransaction)transaction;
+        command.CommandText = "SELECT FolderPath FROM LibraryFolders WHERE LibraryId=$id AND IsEnabled=1 ORDER BY Id";
+        command.Parameters.AddWithValueSafe("$id", libraryId);
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync()) {
+            string path = reader.IsDBNull(0) ? "" : reader.GetString(0);
+            if (!string.IsNullOrWhiteSpace(path)) folders.Add(path);
+        }
+        return folders;
+    }
+
+    private static bool SameFolderSet(IEnumerable<string> previous, IEnumerable<string> current)
+    {
+        var before = new HashSet<string>(previous.Select(NormalizePath), PathComparer);
+        var after = new HashSet<string>(current.Select(NormalizePath), PathComparer);
+        return before.SetEquals(after);
+    }
+
+    private static bool SameRemoteFolderSet(IEnumerable<string> previous, IEnumerable<string> current)
+    {
+        var before = new HashSet<string>(previous.Select(CloudLibraryScanService.NormalizeCloudRoot), StringComparer.OrdinalIgnoreCase);
+        var after = new HashSet<string>(current.Select(CloudLibraryScanService.NormalizeCloudRoot), StringComparer.OrdinalIgnoreCase);
+        return before.SetEquals(after);
+    }
+
+    private static async Task<IReadOnlyList<string>> ReadEffectiveRemoteFoldersAsync(SqliteConnection connection,
+        System.Data.Common.DbTransaction transaction, long libraryId, string fallbackRoot)
+    {
+        IReadOnlyList<string> stored = await ReadEnabledFolderPathsAsync(connection, transaction, libraryId);
+        if (stored.Count > 0)
+            return stored.Select(CloudLibraryScanService.NormalizeCloudRoot).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        return !string.IsNullOrWhiteSpace(fallbackRoot)
+            ? [CloudLibraryScanService.NormalizeCloudRoot(fallbackRoot)]
+            : Array.Empty<string>();
+    }
+
+    /// <summary>
+    /// A manual cloud_mount folder edit is an authoritative source change. Rows
+    /// that no longer live under any saved folder are marked Missing (never
+    /// deleted); the user reviews them through 「清理缺失记录」.
+    /// </summary>
+    private static async Task<int> MarkCloudMountFilesOutsideFoldersMissingAsync(SqliteConnection connection,
+        System.Data.Common.DbTransaction transaction, long libraryId, IReadOnlyList<string> folders, string at)
+    {
+        var outOfFolderFileIds = new List<long>();
+        await using (var files = connection.CreateCommand()) {
+            files.Transaction = (SqliteTransaction)transaction;
+            files.CommandText = """
+                SELECT Id,FilePath FROM MediaFiles
+                 WHERE LibraryId=$id AND MediaType='Video' AND COALESCE(ExistsState,'')<>'Missing'
+                """;
+            files.Parameters.AddWithValueSafe("$id", libraryId);
+            await using var reader = await files.ExecuteReaderAsync();
+            while (await reader.ReadAsync()) {
+                string filePath = reader.IsDBNull(1) ? "" : reader.GetString(1);
+                if (string.IsNullOrWhiteSpace(filePath)) continue;
+                if (!folders.Any(folder => IsWithinRoot(filePath, folder)))
+                    outOfFolderFileIds.Add(reader.GetInt64(0));
+            }
+        }
+        if (outOfFolderFileIds.Count == 0) return 0;
+        bool hasSubtitleTable = await SqlitePriority.TableExistsAsync(connection, "CloudSubtitleFiles",
+            transaction: (SqliteTransaction)transaction);
+        foreach (long fileId in outOfFolderFileIds) {
+            await ExecuteAsync(connection, transaction,
+                "UPDATE MediaFiles SET ExistsState='Missing',UpdatedAt=$at WHERE Id=$id",
+                ("$at", at), ("$id", fileId));
+            if (hasSubtitleTable)
+                await ExecuteAsync(connection, transaction,
+                    "DELETE FROM CloudSubtitleFiles WHERE MediaFileId=$media", ("$media", fileId));
+        }
+        return outOfFolderFileIds.Count;
+    }
+
     private static async Task<long> InsertLibraryAsync(SqliteConnection connection, System.Data.Common.DbTransaction transaction, LibraryCommand input)
     {
         string at = Now();
         LibraryType parsedType = MediaLibraryType.Parse(input.LibraryType);
         bool hasFolderColumn = await HasColumnAsync(connection, "Libraries", "IsFolder");
         bool hasReadOnlySidecarColumn = await HasColumnAsync(connection, "Libraries", "IsReadOnlySidecar");
+        bool hasStorageColumns = await HasColumnAsync(connection, "Libraries", "StorageType");
         var columns = new List<string> { "Name", "Description", "IsEnabled", "SortOrder", "CreatedAt", "UpdatedAt", "LibraryType", "SourceType", "AvailabilityStatus" };
         var valueExprs = new List<string> { "$name", "$description", "$enabled", "COALESCE((SELECT MAX(SortOrder)+1 FROM Libraries),0)", "$at", "$at", "$type", "$source", "'Online'" };
         var parameters = new List<(string Name, object? Value)> {
@@ -2177,6 +2904,19 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
             valueExprs.Add("$readOnly");
             parameters.Add(("$readOnly", parsedType == LibraryType.Imported ? 1 : 0));
         }
+        if (hasStorageColumns) {
+            columns.AddRange(["StorageType", "RiskControlEnabled", "ReadRemoteNfo", "NetworkPolicy", "RemoteConnectionId", "RemoteRootPath", "ScanSchedule"]);
+            valueExprs.AddRange(["$storageType", "$riskControl", "$readNfo", "$networkPolicy", "$remoteConnection", "$remoteRoot", "$scanSchedule"]);
+            parameters.AddRange([
+                ("$storageType", input.StorageType),
+                ("$riskControl", input.RiskControlEnabled ? 1 : 0),
+                ("$readNfo", input.ReadRemoteNfo ? 1 : 0),
+                ("$networkPolicy", input.NetworkPolicy),
+                ("$remoteConnection", input.RemoteConnectionId),
+                ("$remoteRoot", input.RemoteRootPath),
+                ("$scanSchedule", input.ScanSchedule),
+            ]);
+        }
         string sql = $"""
             INSERT INTO Libraries({string.Join(",", columns)})
             VALUES({string.Join(",", valueExprs)});
@@ -2185,44 +2925,76 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
         return await InsertIdAsync(connection, transaction, sql, parameters.ToArray());
     }
 
+    private static string FolderNormalizedKey(string path, bool isRemoteCloud, long? remoteConnectionId) =>
+        isRemoteCloud
+            ? $"remote:{remoteConnectionId ?? 0}:{CloudLibraryScanService.NormalizeCloudRoot(path).ToLowerInvariant()}"
+            : NormalizePath(path);
+
     private static async Task ReplaceFoldersAsync(SqliteConnection connection, System.Data.Common.DbTransaction transaction,
-        long libraryId, IReadOnlyList<LibraryFolderCommand> folders)
+        long libraryId, IReadOnlyList<LibraryFolderCommand> folders, string storageType = "local", long? remoteConnectionId = null)
     {
-        var otherLibraryFolders = new List<(string EffectivePath, string LibraryName)>();
+        bool isRemoteCloud = string.Equals(storageType, "remote_cloud", StringComparison.OrdinalIgnoreCase);
+        var otherLibraryFolders = new List<(string EffectivePath, string LibraryName, string StorageType, long RemoteConnectionId)>();
         bool hasLibrariesTable = await SqlitePriority.TableExistsAsync(connection, "Libraries", transaction: (SqliteTransaction)transaction);
+        bool hasStorageColumns = hasLibrariesTable
+            && await SqlitePriority.ColumnExistsAsync(connection, "Libraries", "StorageType", transaction: (SqliteTransaction)transaction)
+            && await SqlitePriority.ColumnExistsAsync(connection, "Libraries", "RemoteConnectionId", transaction: (SqliteTransaction)transaction);
         await using (var otherCmd = connection.CreateCommand()) {
             otherCmd.Transaction = (SqliteTransaction)transaction;
             otherCmd.CommandText = hasLibrariesTable
-                ? """
-                  SELECT lf.FolderPath, lf.NormalizedPath, COALESCE(l.Name, '')
+                ? $"""
+                  SELECT lf.FolderPath, lf.NormalizedPath, COALESCE(l.Name, ''),
+                         {(hasStorageColumns ? "COALESCE(l.StorageType, 'local')" : "'local'")},
+                         {(hasStorageColumns ? "COALESCE(l.RemoteConnectionId, 0)" : "0")}
                     FROM LibraryFolders lf
                     LEFT JOIN Libraries l ON l.Id = lf.LibraryId
                    WHERE lf.LibraryId <> $library
                   """
                 : """
-                  SELECT lf.FolderPath, lf.NormalizedPath, ''
+                  SELECT lf.FolderPath, lf.NormalizedPath, '', 'local', 0
                     FROM LibraryFolders lf
                    WHERE lf.LibraryId <> $library
                   """;
-            otherCmd.Parameters.AddWithValue("$library", libraryId);
+            otherCmd.Parameters.AddWithValueSafe("$library", libraryId);
             await using var otherReader = await otherCmd.ExecuteReaderAsync();
             while (await otherReader.ReadAsync()) {
                 string fp = otherReader.IsDBNull(0) ? string.Empty : otherReader.GetString(0);
                 string norm = otherReader.IsDBNull(1) ? string.Empty : otherReader.GetString(1);
                 string libName = otherReader.IsDBNull(2) ? string.Empty : otherReader.GetString(2);
+                string otherStorage = otherReader.IsDBNull(3) ? "local" : otherReader.GetString(3);
+                long otherConnId = otherReader.IsDBNull(4) ? 0L : otherReader.GetInt64(4);
                 string effective = !string.IsNullOrWhiteSpace(fp) ? fp : norm;
                 if (!string.IsNullOrWhiteSpace(effective))
-                    otherLibraryFolders.Add((effective, libName));
+                    otherLibraryFolders.Add((effective, libName, otherStorage, otherConnId));
             }
         }
         foreach (LibraryFolderCommand folder in folders) {
-            string normalizedIncoming = NormalizePath(folder.Path);
-            foreach ((string otherPath, string otherName) in otherLibraryFolders) {
-                if (PathComparer.Equals(normalizedIncoming, NormalizePath(otherPath)))
-                    throw new InvalidOperationException($"来源文件夹已被其他媒体库使用：{folder.Path}");
-                if (IsOverlappingFolder(folder.Path, otherPath)) {
-                    string targetName = string.IsNullOrWhiteSpace(otherName) ? "其他媒体库" : $"媒体库「{otherName}」";
-                    throw new InvalidOperationException($"来源文件夹与{targetName}的目录存在父子包含重叠（{otherPath}），为避免重复入库请调整目录范围。");
+            if (isRemoteCloud) {
+                string incomingCloud = CloudLibraryScanService.NormalizeCloudRoot(folder.Path);
+                long connId = remoteConnectionId ?? 0L;
+                foreach ((string otherPath, string otherName, string otherStorage, long otherConnId) in otherLibraryFolders) {
+                    if (!string.Equals(otherStorage, "remote_cloud", StringComparison.OrdinalIgnoreCase) || otherConnId != connId)
+                        continue;
+                    string otherCloud = CloudLibraryScanService.NormalizeCloudRoot(otherPath);
+                    if (incomingCloud.Equals(otherCloud, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException($"远程网盘目录已被其他媒体库使用：{incomingCloud}");
+                    if (CloudLibraryScanService.IsPathUnderRoot(incomingCloud, otherCloud)
+                        || CloudLibraryScanService.IsPathUnderRoot(otherCloud, incomingCloud)) {
+                        string targetName = string.IsNullOrWhiteSpace(otherName) ? "其他媒体库" : $"媒体库「{otherName}」";
+                        throw new InvalidOperationException($"远程网盘目录与{targetName}的目录存在父子包含重叠（{otherCloud}），为避免重复入库请调整目录范围。");
+                    }
+                }
+            } else {
+                string normalizedIncoming = NormalizePath(folder.Path);
+                foreach ((string otherPath, string otherName, string otherStorage, _) in otherLibraryFolders) {
+                    if (string.Equals(otherStorage, "remote_cloud", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (PathComparer.Equals(normalizedIncoming, NormalizePath(otherPath)))
+                        throw new InvalidOperationException($"来源文件夹已被其他媒体库使用：{folder.Path}");
+                    if (IsOverlappingFolder(folder.Path, otherPath)) {
+                        string targetName = string.IsNullOrWhiteSpace(otherName) ? "其他媒体库" : $"媒体库「{otherName}」";
+                        throw new InvalidOperationException($"来源文件夹与{targetName}的目录存在父子包含重叠（{otherPath}），为避免重复入库请调整目录范围。");
+                    }
                 }
             }
         }
@@ -2231,18 +3003,20 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
         await using (var read = connection.CreateCommand()) {
             read.Transaction = (SqliteTransaction)transaction;
             read.CommandText = "SELECT Id,FolderPath,NormalizedPath FROM LibraryFolders WHERE LibraryId=$library";
-            read.Parameters.AddWithValue("$library", libraryId);
+            read.Parameters.AddWithValueSafe("$library", libraryId);
             await using var reader = await read.ExecuteReaderAsync();
             while (await reader.ReadAsync()) {
                 string fp = reader.IsDBNull(1) ? string.Empty : reader.GetString(1);
                 string norm = reader.IsDBNull(2) ? string.Empty : reader.GetString(2);
-                string key = !string.IsNullOrWhiteSpace(fp) ? NormalizePath(fp) : norm;
+                string key = isRemoteCloud
+                    ? (!string.IsNullOrWhiteSpace(norm) ? norm : FolderNormalizedKey(fp, true, remoteConnectionId))
+                    : (!string.IsNullOrWhiteSpace(fp) ? NormalizePath(fp) : norm);
                 if (!string.IsNullOrWhiteSpace(key)) existing[key] = reader.GetInt64(0);
             }
         }
         foreach (LibraryFolderCommand folder in folders) {
             string at = Now();
-            string normalized = NormalizePath(folder.Path);
+            string normalized = FolderNormalizedKey(folder.Path, isRemoteCloud, remoteConnectionId);
             try {
                 if (existing.Remove(normalized, out long folderId))
                     await ExecuteAsync(connection, transaction, """
@@ -2270,11 +3044,51 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
     {
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT Name,Description,IsEnabled,LibraryType,SourceType,AvailabilityStatus FROM Libraries WHERE Id=$id";
-        command.Parameters.AddWithValue("$id", libraryId);
+        command.Parameters.AddWithValueSafe("$id", libraryId);
         await using var reader = await command.ExecuteReaderAsync();
         if (!await reader.ReadAsync()) return null;
         return new { Name = reader.GetString(0), Description = reader.IsDBNull(1) ? null : reader.GetString(1), Enabled = reader.GetInt64(2) == 1,
             LibraryType = reader.GetString(3), SourceType = reader.GetString(4), AvailabilityStatus = reader.GetString(5) };
+    }
+
+    private static async Task<(string StorageType, long RemoteConnectionId, string RemoteRootPath, LibraryType LibraryType)?>
+        ReadCloudBindingAsync(SqliteConnection connection, long libraryId)
+    {
+        bool hasStorage = await HasColumnAsync(connection, "Libraries", "StorageType");
+        bool hasConnection = await HasColumnAsync(connection, "Libraries", "RemoteConnectionId");
+        bool hasRoot = await HasColumnAsync(connection, "Libraries", "RemoteRootPath");
+        bool hasFolder = await HasColumnAsync(connection, "Libraries", "IsFolder");
+        string storageExpr = hasStorage ? "COALESCE(StorageType,'local')" : "'local'";
+        string connectionExpr = hasConnection ? "COALESCE(RemoteConnectionId,0)" : "0";
+        string rootExpr = hasRoot ? "COALESCE(RemoteRootPath,'')" : "''";
+        string folderExpr = hasFolder ? "COALESCE(IsFolder,0)" : "0";
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            SELECT {storageExpr},{connectionExpr},{rootExpr},COALESCE(LibraryType,'Standard'),{folderExpr}
+              FROM Libraries WHERE Id=$id
+            """;
+        command.Parameters.AddWithValueSafe("$id", libraryId);
+        await using var reader = await command.ExecuteReaderAsync();
+        if (!await reader.ReadAsync()) return null;
+        LibraryType libraryType = MediaLibraryType.ResolveEffectiveType(reader.GetString(3), reader.GetInt64(4) == 1, isReadOnlySidecar: false);
+        return (reader.GetString(0), reader.GetInt64(1), reader.GetString(2), libraryType);
+    }
+
+    private static string NormalizeCloudPath(string? path)
+    {
+        string normalized = (path ?? "").Replace('\\', '/').Trim();
+        if (normalized.Length == 0) return "/";
+        if (!normalized.StartsWith('/')) normalized = "/" + normalized;
+        normalized = normalized.TrimEnd('/');
+        return normalized.Length == 0 ? "/" : normalized;
+    }
+
+    private static async Task<bool> TableExistsAsync(SqliteConnection connection, string table)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=$table";
+        command.Parameters.AddWithValueSafe("$table", table);
+        return Convert.ToInt64(await command.ExecuteScalarAsync() ?? 0L) > 0;
     }
 
     private async Task<string> BackupDatabaseAsync(string operation)
@@ -2305,8 +3119,8 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
     {
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT COUNT(*) FROM pragma_table_info($table) WHERE name=$column";
-        command.Parameters.AddWithValue("$table", table);
-        command.Parameters.AddWithValue("$column", column);
+        command.Parameters.AddWithValueSafe("$table", table);
+        command.Parameters.AddWithValueSafe("$column", column);
         return Convert.ToInt64(await command.ExecuteScalarAsync() ?? 0L) > 0;
     }
 
@@ -2361,7 +3175,7 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
         await using var command = connection.CreateCommand();
         command.Transaction = transaction as SqliteTransaction;
         command.CommandText = sql;
-        foreach ((string name, object? value) in values) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        foreach ((string name, object? value) in values) command.Parameters.AddWithValueSafe(name, value ?? DBNull.Value);
         try { await command.ExecuteNonQueryAsync(cancellationToken); commandDiagnostics?.Complete("success"); }
         catch (Exception error) { SqliteLockDiagnostics.ObserveException(error, "library command"); throw; }
     }
@@ -2371,7 +3185,7 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
         await using var command = connection.CreateCommand();
         command.Transaction = transaction as SqliteTransaction;
         command.CommandText = sql;
-        foreach ((string name, object? value) in values) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        foreach ((string name, object? value) in values) command.Parameters.AddWithValueSafe(name, value ?? DBNull.Value);
         try { return Convert.ToInt64(await command.ExecuteScalarAsync()); }
         catch (Exception error) { SqliteLockDiagnostics.ObserveException(error, "library scalar"); throw; }
     }
@@ -2381,7 +3195,7 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
         await using var command = connection.CreateCommand();
         command.Transaction = transaction as SqliteTransaction;
         command.CommandText = sql;
-        foreach ((string name, object? value) in values) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        foreach ((string name, object? value) in values) command.Parameters.AddWithValueSafe(name, value ?? DBNull.Value);
         try { return Convert.ToInt64(await command.ExecuteScalarAsync() ?? 0L); }
         catch (Exception error) { SqliteLockDiagnostics.ObserveException(error, "library scalar"); throw; }
     }
@@ -2390,7 +3204,7 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
         await using var command = connection.CreateCommand();
         command.Transaction = transaction as SqliteTransaction;
         command.CommandText = sql;
-        foreach ((string name, object? value) in values) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        foreach ((string name, object? value) in values) command.Parameters.AddWithValueSafe(name, value ?? DBNull.Value);
         return (await command.ExecuteScalarAsync())?.ToString();
     }
 
@@ -2431,7 +3245,7 @@ public sealed class LibraryWorkflowService(string databasePath, IMovieNumberExtr
     private sealed record MissingMovieCandidate(long MovieId, long? LibraryId, string LibraryName, string SampleLabel, bool ProtectedByState);
     private sealed record StaleMissingFileCandidate(long MediaFileId, long MovieId, long? LibraryId, string LibraryName, string FilePath, bool IsPrimary);
     private sealed record ScanFolder(long Id, string Path, bool IncludeSubfolders, IReadOnlyList<string> ExcludePatterns);
-    private sealed record ScanTaskPayload(long? LibraryId, bool AllLibraries, bool FullScan, bool AutoSync);
+    private sealed record ScanTaskPayload(long? LibraryId, bool AllLibraries, bool FullScan, bool AutoSync, bool ForceRefresh = false);
     private sealed record ImportOutcome(bool Imported, bool RatingRestored);
     private sealed record MediaIdentityCandidate(long Id, long MovieId, string Path, long? LibraryId);
     private sealed class ScanControl

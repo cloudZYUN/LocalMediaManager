@@ -108,9 +108,9 @@ internal sealed class MediaStorageMigrationService
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = $"UPDATE {row.Table} SET {row.Column}=$path WHERE {row.KeyColumn}=$id AND {row.Column}=$old";
-        command.Parameters.AddWithValue("$path", destination);
-        command.Parameters.AddWithValue("$old", row.Path);
-        command.Parameters.AddWithValue("$id", row.Id);
+        command.Parameters.AddWithValueSafe("$path", destination);
+        command.Parameters.AddWithValueSafe("$old", row.Path);
+        command.Parameters.AddWithValueSafe("$id", row.Id);
         await command.ExecuteNonQueryAsync(token);
     }
 

@@ -130,30 +130,34 @@ internal static class SqlitePriority
         // Execute persistent per-connection PRAGMAs once per physical pooled handle
         // using SQLitePCL.raw with busy_timeout=0 so Microsoft.Data.Sqlite's
         // managed retry loop never stalls if another connection holds BEGIN EXCLUSIVE.
-        SQLitePCL.sqlite3? handle = connection.Handle;
-        if (handle is null) return false;
-        int modeTag = mode == SqliteOpenMode.ReadOnly ? 1 : 2;
-        HandleState state = ConfiguredHandles.GetOrCreateValue(handle);
-        if (Volatile.Read(ref state.ConfiguredMode) != modeTag) {
-            _ = SQLitePCL.raw.sqlite3_busy_timeout(handle, 0);
-            string coreSql = mode == SqliteOpenMode.ReadOnly
-                ? "PRAGMA cache_size=-8192; PRAGMA temp_store=MEMORY;"
-                : "PRAGMA cache_size=-16384; PRAGMA temp_store=MEMORY; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;";
-            int rc = SQLitePCL.raw.sqlite3_exec(handle, coreSql);
-            if (rc != SQLitePCL.raw.SQLITE_OK) {
-                _ = SQLitePCL.raw.sqlite3_busy_timeout(handle, busyTimeoutMs);
-                return false;
+        try {
+            SQLitePCL.sqlite3? handle = connection.Handle;
+            if (handle is null || handle.IsInvalid || handle.IsClosed) return false;
+            int modeTag = mode == SqliteOpenMode.ReadOnly ? 1 : 2;
+            HandleState state = ConfiguredHandles.GetOrCreateValue(handle);
+            if (Volatile.Read(ref state.ConfiguredMode) != modeTag) {
+                _ = SQLitePCL.raw.sqlite3_busy_timeout(handle, 0);
+                string coreSql = mode == SqliteOpenMode.ReadOnly
+                    ? "PRAGMA cache_size=-8192; PRAGMA temp_store=MEMORY;"
+                    : "PRAGMA cache_size=-16384; PRAGMA temp_store=MEMORY; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;";
+                int rc = SQLitePCL.raw.sqlite3_exec(handle, coreSql);
+                if (rc != SQLitePCL.raw.SQLITE_OK) {
+                    _ = SQLitePCL.raw.sqlite3_busy_timeout(handle, busyTimeoutMs);
+                    return false;
+                }
+                if (mode != SqliteOpenMode.ReadOnly)
+                    _ = SQLitePCL.raw.sqlite3_exec(handle, $"PRAGMA journal_size_limit={JournalSizeLimitBytes};");
+                if (MmapSizeBytes > 0)
+                    _ = SQLitePCL.raw.sqlite3_exec(handle, $"PRAGMA mmap_size={MmapSizeBytes};");
+                Volatile.Write(ref state.ConfiguredMode, modeTag);
             }
-            if (mode != SqliteOpenMode.ReadOnly)
-                _ = SQLitePCL.raw.sqlite3_exec(handle, $"PRAGMA journal_size_limit={JournalSizeLimitBytes};");
-            if (MmapSizeBytes > 0)
-                _ = SQLitePCL.raw.sqlite3_exec(handle, $"PRAGMA mmap_size={MmapSizeBytes};");
-            Volatile.Write(ref state.ConfiguredMode, modeTag);
+            // Always set busy_timeout (nanosecond in-memory C setter) because pooling
+            // or previous checkout modes may differ in timeout value.
+            _ = SQLitePCL.raw.sqlite3_busy_timeout(handle, busyTimeoutMs);
+            return true;
+        } catch (ObjectDisposedException) {
+            return false;
         }
-        // Always set busy_timeout (nanosecond in-memory C setter) because pooling
-        // or previous checkout modes may differ in timeout value.
-        _ = SQLitePCL.raw.sqlite3_busy_timeout(handle, busyTimeoutMs);
-        return true;
     }
 
     internal static async Task<SqliteConnection> OpenAsync(
@@ -194,7 +198,7 @@ internal static class SqlitePriority
         await using SqliteCommand command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = "SELECT 1 FROM sqlite_master WHERE type='table' AND name=$name LIMIT 1";
-        command.Parameters.AddWithValue("$name", tableName);
+        command.Parameters.AddWithValueSafe("$name", tableName);
         return await command.ExecuteScalarAsync(token) is not null;
     }
 
@@ -210,8 +214,8 @@ internal static class SqlitePriority
         await using SqliteCommand command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = "SELECT 1 FROM pragma_table_info($table) WHERE lower(name)=lower($column) LIMIT 1";
-        command.Parameters.AddWithValue("$table", tableName);
-        command.Parameters.AddWithValue("$column", columnName);
+        command.Parameters.AddWithValueSafe("$table", tableName);
+        command.Parameters.AddWithValueSafe("$column", columnName);
         return await command.ExecuteScalarAsync(token) is not null;
     }
 

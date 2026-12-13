@@ -64,10 +64,10 @@ public sealed class AiActorDuplicateTaskService(
                 VALUES($type,'Pending','Pending',0,$total,0,$payload,$at,$at);
                 SELECT last_insert_rowid();
                 """;
-            create.Parameters.AddWithValue("$type", TaskType);
-            create.Parameters.AddWithValue("$total", total);
-            create.Parameters.AddWithValue("$payload", payload);
-            create.Parameters.AddWithValue("$at", Now());
+            create.Parameters.AddWithValueSafe("$type", TaskType);
+            create.Parameters.AddWithValueSafe("$total", total);
+            create.Parameters.AddWithValueSafe("$payload", payload);
+            create.Parameters.AddWithValueSafe("$at", Now());
             long id = Convert.ToInt64(await create.ExecuteScalarAsync(ct));
             string summary = total == 0 ? "AI 演员查重任务已创建，正在读取演员列表。" : $"AI 演员查重任务已创建，将检视 {total} 位演员。";
             await logs.WriteAsync(id, "Info", summary, ct);
@@ -106,7 +106,7 @@ public sealed class AiActorDuplicateTaskService(
                  ORDER BY COALESCE(CompletedAt,UpdatedAt) DESC, Id DESC
                  LIMIT 1
                 """;
-            finished.Parameters.AddWithValue("$type", TaskType);
+            finished.Parameters.AddWithValueSafe("$type", TaskType);
             await using SqliteDataReader reader = await finished.ExecuteReaderAsync(ct);
             if (await reader.ReadAsync(ct))
             {
@@ -157,6 +157,7 @@ public sealed class AiActorDuplicateTaskService(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var errorBackoff = new WorkerErrorBackoff("AI actor duplicate worker");
         try { await SqliteBusyRetry.ExecuteAsync(RecoverInterruptedAsync, stoppingToken); }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
         catch (Exception error) { Console.Error.WriteLine($"AI actor duplicate recovery skipped: {error}"); }
@@ -168,6 +169,7 @@ public sealed class AiActorDuplicateTaskService(
                 await SqlitePriority.WaitForBackgroundTurnAsync(stoppingToken);
                 long wakeVersion = TaskQueueWakeup.Capture(TaskQueueWakeup.AiActorDuplicate);
                 long? id = await SqliteBusyRetry.ExecuteAsync(ClaimAsync, stoppingToken);
+                errorBackoff.Reset();
                 if (id is null)
                 {
                     await TaskQueueWakeup.WaitAsync(TaskQueueWakeup.AiActorDuplicate, wakeVersion, TimeSpan.FromSeconds(3), stoppingToken);
@@ -184,8 +186,7 @@ public sealed class AiActorDuplicateTaskService(
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception error)
             {
-                Console.Error.WriteLine($"AI actor duplicate worker: {error}");
-                await Task.Delay(1000, stoppingToken);
+                await errorBackoff.DelayAfterFailureAsync(error, stoppingToken);
             }
         }
     }
@@ -268,7 +269,7 @@ public sealed class AiActorDuplicateTaskService(
             : " AND (a.Name LIKE $like OR COALESCE(a.Alias,'') LIKE $like)";
         command.CommandText = $"SELECT COUNT(*) FROM Actors a WHERE a.Id>0{filter}";
         if (!string.IsNullOrWhiteSpace(query))
-            command.Parameters.AddWithValue("$like", $"%{query.Trim()}%");
+            command.Parameters.AddWithValueSafe("$like", $"%{query.Trim()}%");
         return Convert.ToInt32(await command.ExecuteScalarAsync(token) ?? 0);
     }
 
@@ -280,8 +281,8 @@ public sealed class AiActorDuplicateTaskService(
         await using SqliteConnection connection = await OpenAsync(SqliteOpenMode.ReadOnly, token);
         await using SqliteCommand command = connection.CreateCommand();
         command.CommandText = "SELECT Status, COALESCE(CancellationRequested,0) FROM Tasks WHERE Id=$id AND TaskType=$type";
-        command.Parameters.AddWithValue("$id", id);
-        command.Parameters.AddWithValue("$type", TaskType);
+        command.Parameters.AddWithValueSafe("$id", id);
+        command.Parameters.AddWithValueSafe("$type", TaskType);
         await using SqliteDataReader reader = await command.ExecuteReaderAsync(token);
         if (!await reader.ReadAsync(token))
             throw new InvalidOperationException("AI 演员查重任务已不存在。");
@@ -398,7 +399,7 @@ public sealed class AiActorDuplicateTaskService(
         var existing = new HashSet<long>();
         await using SqliteCommand command = connection.CreateCommand();
         command.CommandText = "SELECT Id FROM Actors WHERE Id IN (SELECT value FROM json_each($ids))";
-        command.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(actorIds));
+        command.Parameters.AddWithValueSafe("$ids", JsonSerializer.Serialize(actorIds));
         await using SqliteDataReader reader = await command.ExecuteReaderAsync(token);
         while (await reader.ReadAsync(token))
             existing.Add(reader.GetInt64(0));
@@ -419,7 +420,7 @@ public sealed class AiActorDuplicateTaskService(
              ORDER BY Id DESC
              LIMIT 1
             """;
-        command.Parameters.AddWithValue("$type", TaskType);
+        command.Parameters.AddWithValueSafe("$type", TaskType);
         await using SqliteDataReader reader = await command.ExecuteReaderAsync(token);
         if (!await reader.ReadAsync(token)) return null;
         return new(
@@ -453,7 +454,7 @@ public sealed class AiActorDuplicateTaskService(
         await using SqliteCommand command = connection.CreateCommand();
         command.CommandText = sql;
         foreach ((string name, object? value) in parameters)
-            command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+            command.Parameters.AddWithValueSafe(name, value ?? DBNull.Value);
         await command.ExecuteNonQueryAsync(token);
     }
 
@@ -463,7 +464,7 @@ public sealed class AiActorDuplicateTaskService(
         await using SqliteCommand command = connection.CreateCommand();
         command.CommandText = sql;
         foreach ((string name, object? value) in parameters)
-            command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+            command.Parameters.AddWithValueSafe(name, value ?? DBNull.Value);
         return Convert.ToInt64(await command.ExecuteScalarAsync() ?? 0L);
     }
 
@@ -473,7 +474,7 @@ public sealed class AiActorDuplicateTaskService(
         await using SqliteCommand command = connection.CreateCommand();
         command.CommandText = sql;
         foreach ((string name, object? value) in parameters)
-            command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+            command.Parameters.AddWithValueSafe(name, value ?? DBNull.Value);
         return (await command.ExecuteScalarAsync())?.ToString();
     }
 

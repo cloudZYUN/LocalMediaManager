@@ -119,11 +119,10 @@ export default function AiProvidersPage() {
   const testConnection = async () => {
     if (!configured || !aiSettings) {
       showToast({
-        message: '请先在「AI 智能助手 → 配置 AI 服务」完整填写并开启 AI 服务。',
+        message: '请先在下方弹窗中填写并开启 AI 服务密钥，再测试连接。',
         severity: 'warning',
-        actionLabel: '配置 AI',
-        onAction: openConfig,
       })
+      openConfig()
       return
     }
     setTesting(true)

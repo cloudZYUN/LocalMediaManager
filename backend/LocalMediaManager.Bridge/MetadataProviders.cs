@@ -25,7 +25,10 @@ public sealed record ProviderMetadata(
     string? Country = null, IReadOnlyList<ActorImageMetadata>? ActorImages = null,
     double Confidence = 0, IReadOnlyDictionary<string, string>? FieldSources = null,
     string? RawResponseHash = null, string? ErrorCode = null, string? ErrorMessage = null,
-    IReadOnlyList<MetadataImage>? FallbackImages = null);
+    IReadOnlyList<MetadataImage>? FallbackImages = null)
+{
+    public bool CacheHit { get; init; }
+}
 
 internal static class MetadataRatingNormalizer
 {
@@ -136,7 +139,80 @@ public sealed class MetadataNoResultException(string message, bool stableResourc
 {
     public bool StableResourceFailure { get; } = stableResourceFailure;
 }
+
+public sealed class MetadataFieldUnsupportedException(string message) : InvalidOperationException(message);
 public sealed class MetadataProviderBlockedException(string message) : InvalidOperationException(message);
+
+public static class MetadataTitlePolicy
+{
+    public static bool IsPlaceholderTitle(string? title, string? code, string? moviePath = null)
+    {
+        if (string.IsNullOrWhiteSpace(title)) return true;
+        string clean = title.Trim();
+        if (clean is "未知" or "未知标题" or "无标题" or "未命名" or "-" or "N/A" or "n/a") return true;
+        string normalizedTitle = Normalize(clean);
+        if (normalizedTitle.Length == 0) return true;
+        if (clean.Contains('/') || clean.Contains('\\')
+            || Regex.IsMatch(clean, @"\.(mp4|mkv|avi|wmv|mov|ts|m2ts|flv|webm)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            return true;
+        string normalizedCode = Normalize(code);
+        if (normalizedCode.Length > 0 && normalizedTitle == normalizedCode) return true;
+        if (!string.IsNullOrWhiteSpace(moviePath)) {
+            try {
+                string fileName = Path.GetFileName(moviePath);
+                string stem = Path.GetFileNameWithoutExtension(fileName);
+                if (normalizedTitle == Normalize(fileName) || normalizedTitle == Normalize(stem)) return true;
+                // A raw filename plus extension is never a meaningful metadata title.
+                if (clean.EndsWith(Path.GetExtension(moviePath), StringComparison.OrdinalIgnoreCase)
+                    && normalizedTitle.StartsWith(Normalize(stem), StringComparison.Ordinal)) return true;
+            } catch { }
+        }
+        return false;
+    }
+
+    private static string Normalize(string? value) => new((value ?? string.Empty)
+        .Where(char.IsLetterOrDigit)
+        .Select(char.ToLowerInvariant)
+        .ToArray());
+}
+
+/// <summary>
+/// One source of truth for "this movie still needs provider data". Kept independent
+/// from health-defect rules (which intentionally do not treat rating as a defect).
+/// </summary>
+public static class MetadataCompletenessPolicy
+{
+    public static IReadOnlyList<string> MissingFields(ProviderMetadata? metadata, string? moviePath = null,
+        bool includeWeakGenres = false)
+    {
+        var missing = new List<string>();
+        if (metadata is null) {
+            missing.AddRange(["Title", "Rating", "Preview", "Description", "Series", "Director", "Duration", "Genres", "Actors", "Poster", "Fanart", "ReleaseDate", "Studio"]);
+            return missing;
+        }
+        if (MetadataTitlePolicy.IsPlaceholderTitle(metadata.Title, metadata.Code, moviePath)) missing.Add("Title");
+        if (metadata.Rating is not > 0) missing.Add("Rating");
+        if (!HasImage(metadata.Images, "Preview")) missing.Add("Preview");
+        if (string.IsNullOrWhiteSpace(metadata.Description)) missing.Add("Description");
+        if (string.IsNullOrWhiteSpace(metadata.Series)) missing.Add("Series");
+        if (string.IsNullOrWhiteSpace(metadata.Director)) missing.Add("Director");
+        if (metadata.DurationSeconds is not > 0) missing.Add("Duration");
+        if (metadata.Genres.Count == 0 || (includeWeakGenres && metadata.Genres.Count < 2)) missing.Add("Genres");
+        if (metadata.Actors.Count == 0) missing.Add("Actors");
+        if (!HasImage(metadata.Images, "Poster")) missing.Add("Poster");
+        if (!HasImage(metadata.Images, "Fanart")) missing.Add("Fanart");
+        if (string.IsNullOrWhiteSpace(metadata.ReleaseDate)) missing.Add("ReleaseDate");
+        if (string.IsNullOrWhiteSpace(metadata.Studio) && string.IsNullOrWhiteSpace(metadata.Publisher)) missing.Add("Studio");
+        return missing;
+    }
+
+    public static bool HasCompletableGap(ProviderMetadata? metadata, string? moviePath = null) =>
+        MissingFields(metadata, moviePath, includeWeakGenres: true).Count > 0;
+
+    public static bool HasImage(IReadOnlyList<MetadataImage>? images, string type) =>
+        images is not null && images.Any(image => !string.IsNullOrWhiteSpace(image.Url)
+            && MediaStoragePathResolver.NormalizeResourceType(image.Type).Equals(type, StringComparison.OrdinalIgnoreCase));
+}
 
 public static class MetadataProviderCapabilities
 {
@@ -154,7 +230,7 @@ public static class MetadataProviderCapabilities
         if (requested is null || requested.Count == 0) return false;
         foreach (string field in Normalize(requested)) {
             bool present = field switch {
-                "Title" => !string.IsNullOrWhiteSpace(metadata.Title),
+                "Title" => !MetadataTitlePolicy.IsPlaceholderTitle(metadata.Title, metadata.Code),
                 "OriginalTitle" => !string.IsNullOrWhiteSpace(metadata.OriginalTitle),
                 "Actors" => metadata.Actors.Count > 0,
                 "Genres" => metadata.Genres.Count > 0,
@@ -166,7 +242,9 @@ public static class MetadataProviderCapabilities
                 "Duration" => metadata.DurationSeconds is > 0,
                 "Rating" => metadata.Rating is > 0,
                 "Description" => !string.IsNullOrWhiteSpace(metadata.Description),
-                "Poster" or "Fanart" or "Preview" or "Screenshot" => metadata.Images.Any(image => MediaStoragePathResolver.NormalizeResourceType(image.Type).Equals(field, StringComparison.OrdinalIgnoreCase)),
+                "Poster" or "Fanart" or "Preview" or "Screenshot" => metadata.Images.Any(image =>
+                    !string.IsNullOrWhiteSpace(image.Url)
+                    && MediaStoragePathResolver.NormalizeResourceType(image.Type).Equals(field, StringComparison.OrdinalIgnoreCase)),
                 _ => true,
             };
             if (!present) return false;
@@ -180,7 +258,7 @@ public static class MetadataProviderCapabilities
         .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
 }
-public sealed class MetaTubeProvider(IHttpClientFactory clients) : IMetadataProvider
+public sealed class MetaTubeProvider(IHttpClientFactory? clients = null) : IMetadataProvider
 {
     private static readonly string[] ProviderPreference = ["FANZA", "MGS", "JavBus", "JAV321", "AVBASE"];
     public string Name => "MetaTube";
@@ -316,7 +394,7 @@ public sealed class MetaTubeProvider(IHttpClientFactory clients) : IMetadataProv
             // route, which still proves that DNS, TCP and the MetaTube HTTP server are
             // alive; transport failures and 5xx responses remain unavailable.
             Uri uri = HealthEndpoint(settings.BaseUrl);
-            string networkTrace = await ProviderNetworkDiagnostics.ProbeHttpAsync(Name, uri, Math.Min(settings.TimeoutSeconds, 10),
+            string networkTrace = await ProviderNetworkDiagnostics.ProbeHttpAsync(Name, uri, Math.Clamp(settings.TimeoutSeconds, 5, 180),
                 ProviderNetworkDiagnostics.JsonHeaders, cancellationToken, ProviderHttpClients.ForEndpoint(uri.AbsoluteUri, context.NetworkSettings));
             string trace = $"Health Endpoint: {uri.AbsolutePath} -> {networkTrace}";
             watch.Stop();
@@ -339,7 +417,7 @@ public sealed class MetaTubeProvider(IHttpClientFactory clients) : IMetadataProv
             ? Math.Clamp(settings.TimeoutSeconds, 10, 30)
             : Math.Clamp(settings.TimeoutSeconds, 8, 25);
         ProviderNetworkSettingsDto effectiveNetwork = ProviderHttpClients.ForEndpoint(settings.BaseUrl, network);
-        HttpClient client = network.ProxyMode.Equals("System", StringComparison.OrdinalIgnoreCase)
+        HttpClient client = clients is not null && network.ProxyMode.Equals("System", StringComparison.OrdinalIgnoreCase)
             ? clients.CreateClient("MetaTube")
             : ProviderHttpClients.Create(effectiveTimeout, effectiveNetwork);
         client.Timeout = TimeSpan.FromSeconds(effectiveTimeout);
@@ -537,7 +615,7 @@ public sealed class CompositeMetadataProvider(AmaneProvider amane, MetaTubeProvi
         ProviderMetadata? primary = null;
         Exception? primaryError = null;
         try {
-            primary = await GetDetailSourceAsync(metaTube, result, settings, cancellationToken);
+            primary = await GetDetailSourceAsync(provider, result, settings, cancellationToken);
         } catch (Exception error) when (error is not OperationCanceledException) {
             primaryError = error;
         }
@@ -779,7 +857,15 @@ public sealed class CompositeMetadataProvider(AmaneProvider amane, MetaTubeProvi
         bool deep = settings.DeepRetry;
         Stopwatch compositeWatch = Stopwatch.StartNew();
         TimeSpan deepSoftDeadline = TimeSpan.FromSeconds(75);
-        bool previewRequired = settings.EnabledHealthFields?.Contains("preview", StringComparer.OrdinalIgnoreCase) == true;
+        IProviderSdk[] orderedSources = Ordered(settings).ToArray();
+        var queriedSources = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var failedSources = new List<string>();
+        var failureDetails = new List<string>();
+        var sourceStatuses = orderedSources.ToDictionary(source => source.Descriptor.Name,
+            _ => "未查询", StringComparer.OrdinalIgnoreCase);
+        bool stoppedBeforeExhausting = false;
+        bool skippedUnsupportedSource = false;
+        string? stopReason = null;
         var initialTracked = new HashSet<string>(
             settings.RequestedFields is { Count: > 0 }
                 ? settings.RequestedFields
@@ -790,21 +876,28 @@ public sealed class CompositeMetadataProvider(AmaneProvider amane, MetaTubeProvi
         var remaining = new HashSet<string>(initialTracked, StringComparer.OrdinalIgnoreCase);
         var providerContributions = new List<string>();
 
-        foreach (IProviderSdk source in Ordered(settings)) {
+        foreach (IProviderSdk source in orderedSources) {
             string sourceName = source.Descriptor.Name;
             IReadOnlySet<string>? activeTargets = deep ? remaining : settings.RequestedFields;
             if (deep && remaining.Count == 0) {
                 await LogAsync(settings, "元数据路由", "深度补齐目标字段已全部满足，停止调用后续数据源", cancellationToken);
+                stopReason = "目标字段已全部补齐";
                 break;
             }
             if (deep && merged is not null && compositeWatch.Elapsed >= deepSoftDeadline) {
                 await LogAsync(settings, "元数据路由", $"深度同步已耗时 {compositeWatch.Elapsed.TotalSeconds:0.0}s，保留已汇总字段提前结束后续来源查询", cancellationToken);
+                stoppedBeforeExhausting = true;
+                stopReason = "深度同步达到时间上限";
                 break;
             }
             if (!MetadataProviderCapabilities.SupportsAny(sourceName, activeTargets)) {
+                skippedUnsupportedSource = true;
+                sourceStatuses[sourceName] = "不负责目标字段";
                 await LogAsync(settings, sourceName, "跳过：该 Provider 不负责本次目标字段", cancellationToken);
                 continue;
             }
+            queriedSources.Add(sourceName);
+            sourceStatuses[sourceName] = "查询中";
             await LogAsync(settings, sourceName,
                 deep && remaining.Count > 0 ? $"开始（当前待补：{string.Join("、", remaining.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))}）" : "开始",
                 cancellationToken);
@@ -816,6 +909,10 @@ public sealed class CompositeMetadataProvider(AmaneProvider amane, MetaTubeProvi
             }
             catch (Exception error) when (error is not OperationCanceledException || !cancellationToken.IsCancellationRequested) {
                 providerFailures++;
+                if (failedSources.Count == 0 || !failedSources.Contains(sourceName, StringComparer.OrdinalIgnoreCase))
+                    failedSources.Add(sourceName);
+                failureDetails.Add($"{sourceName}: {ProviderSecretRedactor.Redact(error.Message)}");
+                sourceStatuses[sourceName] = $"请求失败：{MetadataSyncFailureCatalog.SummarizeForCandidateWarning(error)}";
                 await (settings.ProviderFailure?.Invoke(sourceName, error, cancellationToken) ?? Task.CompletedTask);
                 await LogAsync(settings, sourceName, $"失败：{error.Message}", cancellationToken);
                 continue;
@@ -853,6 +950,9 @@ public sealed class CompositeMetadataProvider(AmaneProvider amane, MetaTubeProvi
                     string subProviderKey = string.IsNullOrWhiteSpace(distinctCandidates[i].Provider) ? sourceName : distinctCandidates[i].Provider;
                     if (fetched[i].Error is { } detailError) {
                         providerFailures++;
+                        if (!failedSources.Contains(sourceName, StringComparer.OrdinalIgnoreCase)) failedSources.Add(sourceName);
+                        failureDetails.Add($"{sourceName}: {ProviderSecretRedactor.Redact(detailError.Message)}");
+                        sourceStatuses[sourceName] = $"详情失败：{MetadataSyncFailureCatalog.SummarizeForCandidateWarning(detailError)}";
                         await (settings.ProviderFailure?.Invoke(sourceName, detailError, cancellationToken) ?? Task.CompletedTask);
                         await LogAsync(settings, sourceName, $"详情失败：{detailError.Message}", cancellationToken);
                         continue;
@@ -925,47 +1025,62 @@ public sealed class CompositeMetadataProvider(AmaneProvider amane, MetaTubeProvi
                     }
                     catch (Exception error) when (error is not OperationCanceledException || !cancellationToken.IsCancellationRequested) {
                         providerFailures++;
+                        if (!failedSources.Contains(sourceName, StringComparer.OrdinalIgnoreCase)) failedSources.Add(sourceName);
+                        failureDetails.Add($"{sourceName}: {ProviderSecretRedactor.Redact(error.Message)}");
+                        sourceStatuses[sourceName] = $"详情失败：{MetadataSyncFailureCatalog.SummarizeForCandidateWarning(error)}";
                         await (settings.ProviderFailure?.Invoke(sourceName, error, cancellationToken) ?? Task.CompletedTask);
                         await LogAsync(settings, sourceName, $"详情失败：{error.Message}", cancellationToken);
                     }
                 }
             }
+            if (sourceStatuses.TryGetValue(sourceName, out string? currentStatus) && currentStatus == "查询中")
+                sourceStatuses[sourceName] = accepted ? "成功" : results.Count == 0 ? "无结果" : "无匹配详情";
             await LogAsync(settings, sourceName, accepted ? "结束：已参与合并" : "结束：无可合并结果", cancellationToken);
-            if (!deep && merged is not null && MetadataProviderCapabilities.Satisfies(merged, settings.RequestedFields)) {
-                await LogAsync(settings, "元数据路由", "目标字段已满足，停止调用后续数据源", cancellationToken);
-                break;
-            }
-            if (deep && merged is not null && remaining.Count == 0) {
-                await LogAsync(settings, "元数据路由", "目标字段已全部补齐，停止调用后续数据源", cancellationToken);
-                break;
-            }
-            if (merged is not null
-                && !deep
-                && (settings.RequestedFields is null || settings.RequestedFields.Count == 0)
-                && sourceName.Equals("Amane", StringComparison.OrdinalIgnoreCase)
-                && HasSufficientAmaneCoreMetadata(merged, previewRequired, settings.EnabledHealthFields)) {
-                await LogAsync(settings, "元数据路由", "Amane 已补齐核心资料与封面，跳过后续次级数据源重复同步", cancellationToken);
-                break;
-            }
-            if (merged is not null
-                && !deep
-                && (settings.RequestedFields is null || settings.RequestedFields.Count == 0)
-                && sourceName.Equals("MetaTube", StringComparison.OrdinalIgnoreCase)
-                && !NeedsJavBusSupplement(merged, previewRequired, settings.EnabledHealthFields)) {
-                await LogAsync(settings, "元数据路由", "MetaTube 已覆盖 JavBus 可补字段，停止调用 JavBus", cancellationToken);
-                break;
+            if (merged is not null) {
+                bool complete = deep
+                    ? remaining.Count == 0
+                    : settings.RequestedFields is { Count: > 0 }
+                        ? MetadataProviderCapabilities.Satisfies(merged, settings.RequestedFields)
+                        : !MetadataCompletenessPolicy.HasCompletableGap(merged, settings.CurrentMoviePath);
+                if (complete) {
+                    await LogAsync(settings, "元数据路由", "目标字段已满足，停止调用后续数据源", cancellationToken);
+                    stopReason = "目标字段已满足";
+                    break;
+                }
             }
         }
-        if (merged is null && providerFailures > 0)
-            throw new HttpRequestException("部分已启用 Provider 查询或详情失败，尚不能认定全部来源均无结果；详见任务日志。");
+        IReadOnlyList<string> missingFields = MetadataCompletenessPolicy.MissingFields(merged, settings.CurrentMoviePath);
+        IReadOnlyList<string> remainingProviders = orderedSources.Select(source => source.Descriptor.Name)
+            .Where(name => !queriedSources.Contains(name)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        bool allQueried = remainingProviders.Count == 0;
+        bool exhausted = !stoppedBeforeExhausting && (allQueried || !string.IsNullOrWhiteSpace(stopReason));
+        if (merged is null && providerFailures == 0 && queriedSources.Count == 0 && skippedUnsupportedSource) {
+            settings.Completion?.Invoke(new(true, missingFields, remainingProviders, failedSources, "已启用来源不支持所请求字段"));
+            throw new MetadataFieldUnsupportedException("当前已启用来源不支持所请求字段；请启用支持该字段的来源后重试。");
+        }
+        if (merged is null && providerFailures > 0) {
+            settings.Completion?.Invoke(new(false, missingFields, remainingProviders, failedSources, "全部候选来源均查询失败"));
+            string statuses = string.Join("；", sourceStatuses.Select(item => $"{item.Key}: {item.Value}"));
+            string[] extraDetails = failureDetails
+                .Distinct(StringComparer.Ordinal)
+                .Where(detail => !statuses.Contains(detail, StringComparison.Ordinal))
+                .ToArray();
+            string suffix = extraDetails.Length > 0 ? $"；{string.Join(" | ", extraDetails)}" : "";
+            throw new HttpRequestException($"部分已启用 Provider 查询或详情失败，尚不能认定全部来源均无结果；各来源状态：{statuses}{suffix}");
+        }
         if (merged is not null) {
             await LogAsync(settings, "元数据合并", $"最终字段：{Describe(merged)}", cancellationToken);
+            string remainText = missingFields.Count == 0 ? "无" : string.Join("、", missingFields.Select(MetadataHealthRules.UserLabelFor));
             if (deep) {
                 string contribText = providerContributions.Count > 0 ? string.Join("，", providerContributions) : "无新增缺失字段";
-                string remainText = remaining.Count == 0 ? "无" : string.Join("、", remaining.OrderBy(x => x, StringComparer.OrdinalIgnoreCase));
                 await LogAsync(settings, "深度同步汇总", $"已查完所有启用来源；来源贡献：{contribText}；仍缺字段：{remainText}", cancellationToken);
             }
+            if (exhausted)
+                await LogAsync(settings, "元数据路由", $"已穷尽当前已启用来源，缺失字段为来源本身无数据：{remainText}", cancellationToken);
+            else
+                await LogAsync(settings, "元数据路由", $"尚未查完全部启用来源（原因：{stopReason ?? "部分来源失败或跳过"}），缺失字段：{remainText}", cancellationToken);
         }
+        settings.Completion?.Invoke(new(exhausted, missingFields, remainingProviders, failedSources, stopReason));
         return merged;
     }
 
@@ -981,57 +1096,15 @@ public sealed class CompositeMetadataProvider(AmaneProvider amane, MetaTubeProvi
         }
     }
 
-    private static bool HasSufficientAmaneCoreMetadata(ProviderMetadata metadata, bool previewRequired = false,
-        IReadOnlySet<string>? enabledHealthFields = null)
-    {
-        if (string.IsNullOrWhiteSpace(metadata.Title)
-            || string.IsNullOrWhiteSpace(metadata.ReleaseDate)
-            || !HasImageType(metadata.Images, "Poster")
-            || !HasImageType(metadata.Images, "Fanart")
-            || (previewRequired && !HasImageType(metadata.Images, "Preview"))
-            || metadata.Actors.Count == 0
-            || metadata.Genres.Count == 0
-            || (string.IsNullOrWhiteSpace(metadata.Studio) && string.IsNullOrWhiteSpace(metadata.Publisher)))
-            return false;
-        if (enabledHealthFields is { Count: > 0 }) {
-            if (enabledHealthFields.Contains("preview") && !HasImageType(metadata.Images, "Preview")) return false;
-            if (enabledHealthFields.Contains("director") && string.IsNullOrWhiteSpace(metadata.Director)) return false;
-            if (enabledHealthFields.Contains("series") && string.IsNullOrWhiteSpace(metadata.Series)) return false;
-            if (enabledHealthFields.Contains("description") && string.IsNullOrWhiteSpace(metadata.Description)) return false;
-            if (enabledHealthFields.Contains("duration") && metadata.DurationSeconds is not > 0) return false;
-            if (enabledHealthFields.Contains("rating") && metadata.Rating is not > 0) return false;
-        }
-        return true;
-    }
+    // Standard sync keeps querying while any completable field is still open.
+    // Health rules deliberately stay out of this decision.
+    private static bool NeedsJavBusSupplement(ProviderMetadata metadata) =>
+        MetadataCompletenessPolicy.HasCompletableGap(metadata);
 
-    // Only hit JavBus during standard sync when core metadata or Poster/Fanart is missing
-    // (or enabled optional fields JavBus can provide are missing); otherwise avoid unnecessary traffic.
-    private static bool NeedsJavBusSupplement(ProviderMetadata metadata, bool previewRequired = false,
-        IReadOnlySet<string>? enabledHealthFields = null)
-    {
-        bool seriesRequired = enabledHealthFields is null
-            || enabledHealthFields.Count == 0
-            || enabledHealthFields.Contains("series");
-        if (string.IsNullOrWhiteSpace(metadata.Title)
-            || (string.IsNullOrWhiteSpace(metadata.Studio) && string.IsNullOrWhiteSpace(metadata.Publisher))
-            || (seriesRequired && string.IsNullOrWhiteSpace(metadata.Series))
-            || string.IsNullOrWhiteSpace(metadata.ReleaseDate)
-            || metadata.Actors.Count == 0
-            || metadata.Genres.Count == 0
-            || !HasImageType(metadata.Images, "Poster")
-            || !HasImageType(metadata.Images, "Fanart")
-            || (previewRequired && !HasImageType(metadata.Images, "Preview")))
-            return true;
-        if (enabledHealthFields is { Count: > 0 }) {
-            if (enabledHealthFields.Contains("preview") && !HasImageType(metadata.Images, "Preview")) return true;
-            if (enabledHealthFields.Contains("director") && string.IsNullOrWhiteSpace(metadata.Director)) return true;
-            if (enabledHealthFields.Contains("duration") && metadata.DurationSeconds is not > 0) return true;
-        }
-        return false;
-    }
-
-    internal static ProviderMetadata Merge(ProviderMetadata primary, ProviderMetadata fallback) => primary with {
-        Title = FirstText(primary.Title, fallback.Title),
+    public static ProviderMetadata Merge(ProviderMetadata primary, ProviderMetadata fallback) => primary with {
+        Title = MetadataTitlePolicy.IsPlaceholderTitle(primary.Title, primary.Code)
+            ? FirstText(fallback.Title, primary.Title)
+            : FirstText(primary.Title, fallback.Title),
         OriginalTitle = FirstText(primary.OriginalTitle, fallback.OriginalTitle),
         Description = FirstText(primary.Description, fallback.Description),
         Director = FirstText(primary.Director, fallback.Director),
@@ -1043,8 +1116,8 @@ public sealed class CompositeMetadataProvider(AmaneProvider amane, MetaTubeProvi
         WebUrl = MetadataRatingNormalizer.FirstPublicUrl(primary.WebUrl, fallback.WebUrl) ?? FirstText(primary.WebUrl, fallback.WebUrl),
         Country = FirstText(primary.Country, fallback.Country),
         Rating = primary.Rating is > 0 ? primary.Rating : fallback.Rating,
-        Genres = FillMissingValues(primary.Genres, fallback.Genres),
-        Actors = FillMissingValues(primary.Actors, fallback.Actors),
+        Genres = UnionValues(primary.Genres, fallback.Genres),
+        Actors = UnionValues(primary.Actors, fallback.Actors),
         Images = MergeImages(primary.Images, fallback.Images),
         FallbackImages = (primary.FallbackImages ?? [])
             .Concat(CollectUnusedFallbackImages(primary.Images, fallback.Images))
@@ -1082,14 +1155,14 @@ public sealed class CompositeMetadataProvider(AmaneProvider amane, MetaTubeProvi
         var result = primary.Where(image => !string.IsNullOrWhiteSpace(image.Url)).ToList();
         foreach (IGrouping<string, MetadataImage> group in fallback.Where(image => !string.IsNullOrWhiteSpace(image.Url))
                      .GroupBy(image => image.Type, StringComparer.OrdinalIgnoreCase)) {
-            if (!HasImageType(result, group.Key))
+            if (group.Key.Equals("Preview", StringComparison.OrdinalIgnoreCase) || !HasImageType(result, group.Key))
                 result.AddRange(group.DistinctBy(candidate => candidate.Url, StringComparer.OrdinalIgnoreCase));
         }
         return result.DistinctBy(image => $"{image.Type}\u0000{image.Url}", StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
-    private static IReadOnlyList<string> FillMissingValues(IReadOnlyList<string> primary, IReadOnlyList<string> fallback) =>
-        (primary.Count > 0 ? primary : fallback).Where(value => !string.IsNullOrWhiteSpace(value))
+    private static IReadOnlyList<string> UnionValues(IReadOnlyList<string> primary, IReadOnlyList<string> fallback) =>
+        primary.Concat(fallback).Where(value => !string.IsNullOrWhiteSpace(value))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
     private static IReadOnlyList<ActorImageMetadata> FillMissingActorImages(IReadOnlyList<ActorImageMetadata> primary,
@@ -1187,7 +1260,7 @@ public sealed class CompositeMetadataProvider(AmaneProvider amane, MetaTubeProvi
 
 }
 
-public sealed class JavBusProvider(IHttpClientFactory clients) : IMetadataProvider
+public sealed class JavBusProvider(IHttpClientFactory? clients = null) : IMetadataProvider
 {
     private const int MaximumPageCacheEntries = 64;
     private static readonly TimeSpan PageCacheTtl = TimeSpan.FromMinutes(2);
@@ -1374,11 +1447,14 @@ public sealed class JavBusProvider(IHttpClientFactory clients) : IMetadataProvid
                 return;
             }
             try {
-                int probeTimeout = Math.Clamp(candidate.TimeoutSeconds, 4, 8);
+                int probeTimeout = Math.Clamp(candidate.TimeoutSeconds, 5, 180);
                 ProviderConnectionResult attempt = await ProbeSingleUrlAsync(
                     candidate.BaseUrl, candidate.Cookie, probeTimeout, context.NetworkSettings, winnerCts.Token);
                 if (attempt.Success) {
-                    domainHealth.RecordSuccess(candidate.BaseUrl, attempt.ElapsedMilliseconds);
+                    if (!context.DiagnosticDryRun) {
+                        domainHealth.Clear();
+                        domainHealth.RecordSuccess(candidate.BaseUrl, attempt.ElapsedMilliseconds);
+                    }
                     bool won = false;
                     lock (resultLock) {
                         if (winningResult is null) {
@@ -1389,7 +1465,8 @@ public sealed class JavBusProvider(IHttpClientFactory clients) : IMetadataProvid
                     if (won) await winnerCts.CancelAsync();
                 } else {
                     if (!winnerCts.IsCancellationRequested) {
-                        domainHealth.RecordFailure(candidate.BaseUrl, ClassifyProbeFailureKind(attempt.Message), attempt.Message);
+                        if (!context.DiagnosticDryRun)
+                            domainHealth.RecordFailure(candidate.BaseUrl, ClassifyProbeFailureKind(attempt.Message), attempt.Message);
                         lock (resultLock) {
                             lastTrace ??= attempt.Message;
                         }
@@ -1432,12 +1509,10 @@ public sealed class JavBusProvider(IHttpClientFactory clients) : IMetadataProvid
                 string status;
                 string label;
                 if (probe.Success) {
-                    domainHealth.RecordSuccess(url, probe.ElapsedMilliseconds);
                     status = "Available";
                     label = "测通可用";
                 } else {
                     string kind = ClassifyProbeFailureKind(probe.Message);
-                    domainHealth.RecordFailure(url, kind, probe.Message);
                     (status, label) = kind switch {
                         "Verification" => ("VerificationBlocked", "需要验证/Cookie"),
                         "Cloudflare" => ("CloudflareBlocked", "拦截盾/403"),
@@ -1458,6 +1533,8 @@ public sealed class JavBusProvider(IHttpClientFactory clients) : IMetadataProvid
             .FirstOrDefault();
         return new(results, recommended);
     }
+
+    public void ClearDomainHealth() => domainHealth.Clear();
 
     public IReadOnlyList<MirrorHealthItemDto> GetDomainHealthSnapshot(JavBusSettingsDto settings) =>
         domainHealth.Snapshot(Candidates(settings).Select(candidate => candidate.BaseUrl).ToArray());
@@ -1500,7 +1577,7 @@ public sealed class JavBusProvider(IHttpClientFactory clients) : IMetadataProvid
             ? Math.Clamp(settings.TimeoutSeconds, 10, 22)
             : Math.Clamp(settings.TimeoutSeconds, 8, 18);
         ProviderNetworkSettingsDto effectiveNetwork = EffectiveNetwork(network);
-        HttpClient client = effectiveNetwork.ProxyMode.Equals("System", StringComparison.OrdinalIgnoreCase)
+        HttpClient client = clients is not null && network.ProxyMode.Equals("System", StringComparison.OrdinalIgnoreCase)
             ? clients.CreateClient("JavBus")
             : ProviderHttpClients.Create(effectiveTimeout, effectiveNetwork, settings.Cookie);
         client.Timeout = TimeSpan.FromSeconds(effectiveTimeout);

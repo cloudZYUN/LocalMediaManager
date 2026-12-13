@@ -1,4 +1,4 @@
-﻿param(
+param(
   [string]$Version = "",
   [string]$OutputDirectory = "artifacts\fnos-release",
   [string]$ComposeFile = "fnos\app\docker\docker-compose.yaml",
@@ -9,7 +9,7 @@
 
 $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($Version)) { $Version = (Get-Content -Raw 'VERSION').Trim() }
-if ($Version -notmatch '^[0-9]\.[0-9]\.[0-9]$') { throw "Invalid release version (must be x.y.z with single digits): $Version" }
+if ($Version -notmatch '^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(?:\.[0-9]{1,3})?$') { throw "Invalid release version (must be x.y.z with single digits): $Version" }
 if ([string]::IsNullOrWhiteSpace($ServerImage)) { $ServerImage = "ghcr.io/xiaoxuan19911030-commits/localmediamanager-server:$Version" }
 if ([string]::IsNullOrWhiteSpace($EdgeImage)) { $EdgeImage = "ghcr.io/xiaoxuan19911030-commits/localmediamanager-remote-edge:$Version" }
 $GatewayImage = "ghcr.io/xiaoxuan19911030-commits/localmediamanager-gateway:$Version"
