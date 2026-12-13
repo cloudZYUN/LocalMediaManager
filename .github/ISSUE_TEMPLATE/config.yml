@@ -1,6 +1,5 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Security vulnerability
+  - name: 安全漏洞私密反馈
     url: https://github.com/xiaoxuan19911030-commits/LocalMediaManager/security/advisories/new
-    about: Report security issues privately.
-
+    about: 如发现安全漏洞，请勿在公开 Issue 披露，通过私密通道反馈。

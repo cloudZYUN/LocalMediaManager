@@ -1,0 +1,42 @@
+name: 安装与部署问题
+description: 飞牛 fnOS FPK、Docker Compose、Windows 安装包或独立刮削服务部署问题（需附带日志）
+title: "[部署]: "
+labels: ["安装部署", "待排查"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请移除密码、Token、Cookie、公网域名等敏感信息。
+  - type: input
+    id: version
+    attributes:
+      label: 安装版本号
+      placeholder: 例如：3.6.2
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 部署方式
+      options:
+        - 飞牛 fnOS（FPK + 镜像 tar）
+        - 通用 Docker Compose（群晖 / 威联通 / 极空间 / Linux）
+        - Windows 桌面端安装包（NSIS）
+        - 独立刮削服务（Amane / MetaTube / Javinizer）
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: 遇到的问题与操作步骤
+      description: 请描述是首次安装还是升级、执行到哪一步报错，以及已尝试的排查方式。
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 安装 / 容器日志或报错截图（必填）
+      description: 请粘贴 `docker logs` 输出、脱敏日志包（.zip）或飞牛应用中心 / 安装器报错截图。
+      placeholder: 在此粘贴容器日志、拖入日志包或直接粘贴报错截图……
+    validations:
+      required: true
