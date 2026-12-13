@@ -9,6 +9,7 @@ import DnsRoundedIcon from '@mui/icons-material/DnsRounded'
 import DriveFileRenameOutlineRoundedIcon from '@mui/icons-material/DriveFileRenameOutlineRounded'
 import ExtensionRoundedIcon from '@mui/icons-material/ExtensionRounded'
 import FactCheckRoundedIcon from '@mui/icons-material/FactCheckRounded'
+import FeedbackOutlinedIcon from '@mui/icons-material/FeedbackOutlined'
 import FolderRoundedIcon from '@mui/icons-material/FolderRounded'
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined'
 import KeyboardRoundedIcon from '@mui/icons-material/KeyboardRounded'
@@ -35,6 +36,7 @@ import { useBlocker, useNavigate, useSearchParams } from 'react-router'
 import { appConfirm } from '@/components/AppConfirmDialog'
 import { AuthorizedDirectoryDialog } from '@/components/AuthorizedDirectoryDialog'
 import { BrandMark } from '@/components/BrandMark'
+import { DesktopOneClickUpdateButton, DesktopUpdateProgressPanel, useDesktopOneClickUpdate } from '@/components/DesktopUpdateAction'
 import { HelpTip } from '@/components/HelpTip'
 import { AccessLockSettingsSection } from '@/components/AccessLockSettingsSection'
 import { HealthMeter, SurfaceSection } from '@/components/ProductComponents'
@@ -42,6 +44,8 @@ import { normalizeMetadataHealthFields } from '@/components/workspace/MetadataHe
 import { DangerConfirmDialog } from '@/components/workspace/DangerConfirmDialog'
 import { StatusBadge } from '@/components/workspace/StatusBadges'
 import { WorkspacePage } from '@/components/workspace/Workspace'
+
+const UNIFIED_CONTAINER_PROXY_RELAY_URL = 'http://host.docker.internal:47839'
 
 const settingsSwitchSx: SwitchProps['sx'] = {
   width: 45,
@@ -91,7 +95,7 @@ import {
 } from '@/utils/renameTemplate'
 import { shouldShowRemoteRecovery } from '@/services/remoteRecovery'
 import { serialPoll } from '@/services/serialPoll'
-import { getCachedUpdateCheckResult, LMM_UPDATE_CHECK_EVENT, openExternalUrl, publishUpdateCheckResult } from '@/services/updateCheck'
+import { getCachedUpdateCheckResult, LMM_UPDATE_CHECK_EVENT, openExternalUrl, openFeedbackPage, publishUpdateCheckResult } from '@/services/updateCheck'
 import { buildScraperComposeYaml } from '@/utils/scraperComposeTemplate'
 import type { BridgeHealth } from '@/types/media'
 import { type AmaneCookieTestStatus, type AmaneRemoteCookieStatus, type AmaneSettings, type AmaneSiteCookies, type AmaneSiteCookieTestItem, type AmaneToolStatus, type AutomationPlanRun, type BackupValidation, type DataBackupSettings, type DataSafetyOverview, type DiagnosticCheck, type FfmpegPluginSettings, type FfmpegToolStatus, type FnosScraperDeployAction, type FnosScraperDeployStatus, type JavBusMirrorBatchTestResult, type JavBusSettings, type JavinizerSettings, type LocalDockerScraperLogs, type LocalDockerScrapersStatus, type ScraperPortCheckResult, type MediaStorageSettings, type MetaTubeSettings, type PersonDetectionStatus, type PlaybackSettings, type ProviderDiagnosticResult, type ProviderNetworkSettings, type RenameSettings, type RuntimeLogStatus, type RuntimeStorageInfo, type ScanSettings, type ScraperServiceVersion, type ScraperVersionsOverview, type SystemDiagnostic, type SystemSettings, type UnifiedSettings, type UpdateCheckResult } from '@/types/settings'
@@ -993,9 +997,9 @@ export default function SettingsPage() {
     {category === 'automation' && <AutomationSection/>}
     {category === 'diagnostics' && <Stack spacing={2}>
       <LogsSection diagnostics={diagnostics} runDiagnostics={() => { void bridge.settingsDiagnostics().then(setDiagnostics).catch((reason: Error) => setError(reason.message)) }}/>
-      <RuntimeLogsSection/>
+      <RuntimeLogsSection fnosManaged={runtimeStorage?.fnosManaged}/>
     </Stack>}
-    {category === 'about' && <AboutSection overview={overview ?? emptyDataSafetyOverview} health={health} system={draft.system} setSystem={(value) => updateDraft('system', value)} updateResult={updateResult} checkUpdates={checkUpdates}/>}
+    {category === 'about' && <AboutSection overview={overview ?? emptyDataSafetyOverview} health={health} system={draft.system} setSystem={(value) => updateDraft('system', value)} updateResult={updateResult} checkUpdates={checkUpdates} fnosManaged={runtimeStorage?.fnosManaged}/>}
   </>
 
   const sharedDialogs = <>
@@ -1289,7 +1293,6 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
   const [dockerStatus, setDockerStatus] = useState<LocalDockerScrapersStatus>()
   const [dockerBusy, setDockerBusy] = useState(false)
   const [dockerError, setDockerError] = useState('')
-  const [dockerProxyUrl, setDockerProxyUrl] = useState('')
   const [dockerAmanePort, setDockerAmanePort] = useState('18086')
   const [dockerMetaTubePort, setDockerMetaTubePort] = useState('8080')
   const [dockerJavinizerPort, setDockerJavinizerPort] = useState('8765')
@@ -1299,22 +1302,19 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
   const [dockerLogs, setDockerLogs] = useState<LocalDockerScraperLogs>()
   const [dockerLogsBusy, setDockerLogsBusy] = useState(false)
   const [dockerWaitingStart, setDockerWaitingStart] = useState(false)
-  const dockerProxyInitializedRef = useRef(false)
+  const dockerInitializedRef = useRef(false)
   const [ffmpegInstallBusy, setFfmpegInstallBusy] = useState(false)
   const [composeAmanePort, setComposeAmanePort] = useState('18086')
   const [composeMetaTubePort, setComposeMetaTubePort] = useState('8080')
   const [composeJavinizerPort, setComposeJavinizerPort] = useState('8765')
-  const [composeProxyUrl, setComposeProxyUrl] = useState('')
   const [composeDataDir, setComposeDataDir] = useState('./scraper-data')
   const [composePreviewOpen, setComposePreviewOpen] = useState(false)
-  const composeProxyInitializedRef = useRef(false)
   const [fnosScraper, setFnosScraper] = useState<FnosScraperDeployStatus>()
   const [fnosScraperBusy, setFnosScraperBusy] = useState(false)
   const [fnosScraperError, setFnosScraperError] = useState('')
   const [fnosAmanePort, setFnosAmanePort] = useState('18086')
   const [fnosMetaTubePort, setFnosMetaTubePort] = useState('8080')
   const [fnosJavinizerPort, setFnosJavinizerPort] = useState('8765')
-  const [fnosProxyUrl, setFnosProxyUrl] = useState('')
   const fnosInitializedRef = useRef(false)
   const fnosAppliedRequestRef = useRef('')
   const metaTubeRef = useRef(metaTube)
@@ -1554,19 +1554,16 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
       .then(status => {
         setDockerStatus(status)
         if (status.dockerRunning) setDockerWaitingStart(false)
-        if (!dockerProxyInitializedRef.current) {
-          dockerProxyInitializedRef.current = true
+        if (!dockerInitializedRef.current) {
+          dockerInitializedRef.current = true
           if (status.amanePort >= 1024) setDockerAmanePort(String(status.amanePort))
           if (status.metaTubePort >= 1024) setDockerMetaTubePort(String(status.metaTubePort))
           if (status.javinizerPort >= 1024) setDockerJavinizerPort(String(status.javinizerPort))
-          const initialProxy = status.configuredProxy
-            || (network.proxyMode === 'Manual' ? network.proxyUrl.trim() : '')
-          if (initialProxy) setDockerProxyUrl(initialProxy)
         }
       })
       .catch((reason: Error) => setDockerError(reason.message))
       .finally(() => setDockerBusy(false))
-  }, [capabilities.canManageLocalDockerScrapers, network.proxyMode, network.proxyUrl])
+  }, [capabilities.canManageLocalDockerScrapers])
   useEffect(() => {
     if (!capabilities.canManageLocalDockerScrapers) return
     const a = Number.parseInt(dockerAmanePort, 10)
@@ -1643,8 +1640,6 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
       if (status.amanePort >= 1024) setFnosAmanePort(String(status.amanePort))
       if (status.metaTubePort >= 1024) setFnosMetaTubePort(String(status.metaTubePort))
       if (status.javinizerPort && status.javinizerPort >= 1024) setFnosJavinizerPort(String(status.javinizerPort))
-      const initialProxy = status.configuredProxy || (network.proxyMode === 'Manual' ? network.proxyUrl.trim() : '')
-      if (initialProxy) setFnosProxyUrl(initialProxy)
     }
     if (status.state === 'failed' && status.error) {
       setFnosScraperError(status.error)
@@ -1661,7 +1656,7 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
       fnosAppliedRequestRef.current = status.requestId
       void applyFnosScraperPreset(status)
     }
-  }, [applyFnosScraperPreset, network.proxyMode, network.proxyUrl])
+  }, [applyFnosScraperPreset])
   const refreshFnosScrapers = useCallback((forceHostRefresh = false) => {
     if (capabilities.canManageLocalDockerScrapers) return
     setFnosScraperBusy(true)
@@ -1689,7 +1684,7 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
         amanePort: Number.parseInt(fnosAmanePort, 10) || 18086,
         metaTubePort: Number.parseInt(fnosMetaTubePort, 10) || 8080,
         javinizerPort: Number.parseInt(fnosJavinizerPort, 10) || 8765,
-        proxyUrl: fnosProxyUrl.trim(),
+        proxyUrl: UNIFIED_CONTAINER_PROXY_RELAY_URL,
       })
       handleFnosStatusUpdate(status)
       setNotice(status.message || '已提交 NAS 同步服务操作。')
@@ -1706,12 +1701,6 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
     if (capabilities.canManageLocalDockerScrapers) refreshDockerScrapers()
     if (!capabilities.canManageLocalDockerScrapers) {
       void bridge.fnosScraperStatus(true).then(handleFnosStatusUpdate).catch(() => undefined)
-      if (!composeProxyInitializedRef.current) {
-        composeProxyInitializedRef.current = true
-        if (network.proxyMode === 'Manual' && network.proxyUrl.trim()) {
-          setComposeProxyUrl(network.proxyUrl.trim())
-        }
-      }
     }
   }, [])
   useEffect(() => {
@@ -1725,9 +1714,9 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
     amanePort: Number.parseInt(composeAmanePort, 10) || 18086,
     metaTubePort: Number.parseInt(composeMetaTubePort, 10) || 8080,
     javinizerPort: Number.parseInt(composeJavinizerPort, 10) || 8765,
-    proxyUrl: composeProxyUrl,
+    proxyUrl: UNIFIED_CONTAINER_PROXY_RELAY_URL,
     dataDir: composeDataDir,
-  }), [composeAmanePort, composeDataDir, composeJavinizerPort, composeMetaTubePort, composeProxyUrl])
+  }), [composeAmanePort, composeDataDir, composeJavinizerPort, composeMetaTubePort])
   const normalizedComposeDataDir = (composeDataDir.trim().replace(/[\\/]+$/, '') || './scraper-data').replace(/^\.[\\/]/, '')
   const copyScraperCompose = async () => {
     if (await copyTextToClipboard(composeYamlText)) {
@@ -1787,7 +1776,7 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
     setDockerError('')
     try {
       const status = await desktopPlatform.deployLocalDockerScrapers(
-        dockerProxyUrl.trim(),
+        UNIFIED_CONTAINER_PROXY_RELAY_URL,
         pullLatest,
         {
           amanePort: Number.parseInt(dockerAmanePort, 10) || 18086,
@@ -1799,7 +1788,6 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
       if (status.amanePort >= 1024) setDockerAmanePort(String(status.amanePort))
       if (status.metaTubePort >= 1024) setDockerMetaTubePort(String(status.metaTubePort))
       if (status.javinizerPort >= 1024) setDockerJavinizerPort(String(status.javinizerPort))
-      if (status.configuredProxy) setDockerProxyUrl(status.configuredProxy)
       if (status.amaneRunning || status.metaTubeRunning || status.javinizerRunning) {
         const nextAmane: AmaneSettings = status.amaneRunning && status.amaneTokenReady
           ? { ...amane, enabled: true, baseUrl: status.amaneUrl, apiToken: status.amaneToken }
@@ -2280,16 +2268,9 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
                   : null}
             </Paper>}
           </Stack>
-          <TextField
-            size="small"
-            fullWidth
-            label="容器代理地址（可选，仅支持 http:// 或 https://）"
-            placeholder="http://127.0.0.1:7890"
-            value={dockerProxyUrl}
-            disabled={dockerBusy}
-            onChange={event => setDockerProxyUrl(event.target.value)}
-            helperText="留空则直连；填 127.0.0.1 会自动映射为 host.docker.internal（请确认代理软件已开「允许局域网连接」）。"
-          />
+          <Alert severity="info">
+            容器网络已自动接入 LMM 统一代理中继（<code>{UNIFIED_CONTAINER_PROXY_RELAY_URL}</code>），自动跟随下方「外网刮削与更新代理」设置并实时热生效，无需单独填容器代理或开启代理软件的「允许局域网」。
+          </Alert>
           {(() => {
             const dockerDeployed = Boolean(dockerStatus?.composeExists)
             const dockerAnyRunning = Boolean(dockerStatus?.amaneRunning || dockerStatus?.metaTubeRunning || dockerStatus?.javinizerRunning)
@@ -2301,7 +2282,7 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
               (dockerStatus!.amanePort >= 1024 && dockerPortAmane !== dockerStatus!.amanePort)
               || (dockerStatus!.metaTubePort >= 1024 && dockerPortMeta !== dockerStatus!.metaTubePort)
               || (dockerStatus!.javinizerPort >= 1024 && dockerPortJavinizer !== dockerStatus!.javinizerPort)
-              || dockerProxyUrl.trim() !== (dockerStatus!.configuredProxy || '').trim()
+              || (dockerStatus!.configuredProxy || '').trim() !== UNIFIED_CONTAINER_PROXY_RELAY_URL
             )
             return (
               <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
@@ -2499,41 +2480,14 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
               onChange={event => setFnosJavinizerPort(event.target.value)}
             />
           </Box>
-          <TextField
-            size="small"
-            fullWidth
-            label="容器代理地址（可选，仅支持 http:// 或 https://）"
-            placeholder="http://192.168.1.50:7890"
-            value={fnosProxyUrl}
-            disabled={fnosScraperBusy || fnosScraper.state === 'running' || fnosScraper.state === 'queued'}
-            onChange={event => setFnosProxyUrl(event.target.value)}
-            helperText="留空则直连；如 NAS 需要代理访问外网，请填局域网 HTTP 代理地址（不支持 socks5://），并确认代理工具已开「允许局域网连接」。"
-          />
-          {(() => {
-            const manualNetworkProxy = network.proxyMode === 'Manual' ? network.proxyUrl.trim() : ''
-            const deployedProxy = (fnosScraper.configuredProxy || '').trim()
-            if (!fnosScraper.composeExists || !manualNetworkProxy || deployedProxy === manualNetworkProxy) {
-              return null
-            }
-            return (
-              <Alert
-                severity="warning"
-                action={(
-                  <Button
-                    size="small"
-                    color="inherit"
-                    disabled={fnosScraperBusy || fnosScraper.state === 'running' || fnosScraper.state === 'queued'}
-                    onClick={() => setFnosProxyUrl(manualNetworkProxy)}
-                    sx={{ whiteSpace: 'nowrap' }}
-                  >
-                    填入来源网络代理
-                  </Button>
-                )}
-              >
-                当前容器代理（{deployedProxy || '未配置/直连'}）与下方「来源网络」手动代理（{manualNetworkProxy}）不一致，可能导致同步容器无法联网；填入后请点击「应用配置并重新部署」。
-              </Alert>
-            )
-          })()}
+          <Alert severity="info">
+            NAS 同步容器自动通过 LMM 统一代理中继（<code>{UNIFIED_CONTAINER_PROXY_RELAY_URL}</code>）联网，保存下方「外网刮削与更新代理」后立即热生效，无需重复填写容器代理。
+          </Alert>
+          {fnosScraper.composeExists && (fnosScraper.configuredProxy || '').trim() !== UNIFIED_CONTAINER_PROXY_RELAY_URL && (
+            <Alert severity="warning">
+              检测到当前已部署的同步容器仍使用旧版独立代理配置（{fnosScraper.configuredProxy || '未配置/直连'}）；建议点击下方「应用配置并重新部署」切换为 LMM 统一代理中继，后续改代理无需再重建容器。
+            </Alert>
+          )}
           {(fnosScraperBusy || fnosScraper.state === 'queued' || fnosScraper.state === 'running') && (
             <Stack spacing={0.5}>
               <LinearProgress/>
@@ -2558,7 +2512,7 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
               (fnosScraper.amanePort >= 1024 && fnosPortAmane !== fnosScraper.amanePort)
               || (fnosScraper.metaTubePort >= 1024 && fnosPortMeta !== fnosScraper.metaTubePort)
               || (Boolean(fnosScraper.javinizerPort) && fnosScraper.javinizerPort! >= 1024 && fnosPortJavinizer !== fnosScraper.javinizerPort)
-              || fnosProxyUrl.trim() !== (fnosScraper.configuredProxy || '').trim()
+              || (fnosScraper.configuredProxy || '').trim() !== UNIFIED_CONTAINER_PROXY_RELAY_URL
             )
             const missingImagesCount = fnosScraper.missingImages?.length ?? 0
             const missingContainers = fnosDeployed && fnosScraper.dockerAvailable && (!fnosScraper.amaneExists || !fnosScraper.metaTubeExists || !fnosScraper.javinizerExists)
@@ -2654,15 +2608,9 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
               onChange={event => setComposeDataDir(event.target.value)}
             />
           </Box>
-          <TextField
-            size="small"
-            fullWidth
-            label="容器代理地址（可选，仅支持 http:// 或 https://）"
-            placeholder="http://192.168.1.50:7890"
-            value={composeProxyUrl}
-            onChange={event => setComposeProxyUrl(event.target.value)}
-            helperText="留空则直连；NAS 端填局域网 HTTP 代理地址，默认自动带入上方手动代理配置。"
-          />
+          <Typography variant="caption" color="text.secondary">
+            模板已自动配置 <code>HTTP_PROXY / HTTPS_PROXY = {UNIFIED_CONTAINER_PROXY_RELAY_URL}</code>，直接跟随下方「外网刮削与更新代理」并实时热生效（请确保 LMM 主容器已映射端口 47839）。
+          </Typography>
           <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
             <Button size="small" variant="outlined" onClick={() => void copyScraperCompose()}>
               一键复制 Compose 模板
@@ -3034,8 +2982,8 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
     </Dialog>
     <SurfaceSection
       title="外网刮削与更新代理"
-      titleExtra={<HelpTip heading="代理接入说明" title={'• 本机、局域网及国内主流网盘默认直连，不受此处代理影响。\n• 此代理仅用于外网刮削、图片下载与软件更新；支持 http:// 或 https://（不支持 socks5://）。\n• Windows 本机可填 http://127.0.0.1:7890；NAS 请填局域网 HTTP 代理地址。\n• 「直连排除域名」用于补充必须直连的外网域名，逗号或换行分隔。'} />}
-      description="仅用于外网刮削、图片下载与更新；本机、局域网和网盘默认直连。"
+      titleExtra={<HelpTip heading="统一代理说明" title={'• 这是全软件唯一的代理配置入口，同时作用于本机刮削、图片下载、软件更新，以及通过 LMM 内置中继（47839 端口）联网的 Amane / MetaTube / Javinizer 容器。\n• 保存后实时热生效，无需重建容器，也无需在 Clash / v2rayN 中开启「允许局域网」。\n• 本机、局域网及国内主流网盘默认直连，不受此处代理影响；仅支持 http:// 或 https://（不支持 socks5://）。\n• 「直连排除域名」用于补充必须直连的外网域名，逗号或换行分隔。'} />}
+      description="统一控制外网刮削、图片下载、更新与同步容器（经内置中继实时热生效）；本机、局域网和网盘默认直连。"
     >
       <Stack spacing={1.5}>
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '180px minmax(0,1fr)' }, gap: 1.5 }}>
@@ -3418,7 +3366,7 @@ function MediaStorageSection({ metaTube, setMetaTube, scan, setScan, mediaStorag
     {capabilities.canOpenLocalFolder && mediaStorage.usingFallbackDefault && <Typography variant="caption" color="text.secondary">检测到默认数据目录不可写，当前默认使用“我的文档\Local Media Manager\MediaStorage”。</Typography>}
     <SurfaceSection
       title={remoteServerMode ? '媒体资源存储目录' : '媒体资源根目录'}
-      titleExtra={<HelpTip heading={remoteServerMode ? 'NAS 存储挂载说明' : 'Windows 存储目录说明'} title={remoteServerMode ? '由 Docker 持久卷提供，保存同步生成的海报、缩略图、背景图、预览图、截图、GIF、NFO 与托管外挂字幕；fnOS 会把所选 NAS 目录挂载到 /media-storage。' : '仅用于保存软件同步生成的图片、NFO 与托管外挂字幕；更换目录保存时会自动复制迁移已有资源。'} />}
+      titleExtra={<HelpTip heading={remoteServerMode ? 'NAS 存储挂载说明' : 'Windows 存储目录说明'} title={remoteServerMode ? '由 Docker 持久卷提供，保存同步生成的海报、缩略图、背景图、预览图、截图、GIF、NFO 与托管外挂字幕；fnOS 更换目录保存时会自动复制迁移已有资源，并把所选 NAS 目录挂载到 /media-storage。' : '仅用于保存软件同步生成的图片、NFO 与托管外挂字幕；更换目录保存时会自动复制迁移已有资源。'} />}
       description="仅用于存储同步图片与 NFO，不会移动或修改你的电影原文件。"
       action={
         <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
@@ -3865,7 +3813,7 @@ function DataSection({ overview, dataBackup, setDataBackup, backupPath, setBacku
     </SurfaceSection>
   </Stack>
 }
-function RuntimeLogsSection() {
+function RuntimeLogsSection({ fnosManaged }: { fnosManaged?: boolean }) {
   const [status, setStatus] = useState<RuntimeLogStatus>()
   const [hideMediaFileNames, setHideMediaFileNames] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -4016,6 +3964,9 @@ function RuntimeLogsSection() {
         <Button color="warning" variant="outlined" disabled={busy || exporting} onClick={() => void cleanupLogs()}>
           清理日志
         </Button>
+        <Button variant="outlined" startIcon={<FeedbackOutlinedIcon/>} onClick={() => openFeedbackPage({ template: 'bug_report.yml', version: buildInfo.version, fnosManaged })}>
+          去 GitHub 反馈问题
+        </Button>
         <Button variant="contained" startIcon={exporting ? <CircularProgress size={16} color="inherit"/> : <CloudDownloadRoundedIcon/>} disabled={exporting} onClick={() => void exportBundle()}>
           {exporting ? '正在打包日志…' : '一键导出日志包'}
         </Button>
@@ -4046,17 +3997,33 @@ function LogsSection({ diagnostics, runDiagnostics }: {
 function DiagnosticRow({ check }: { check: DiagnosticCheck }) {
   return <Card variant="outlined"><CardContent sx={{ py: 1, '&:last-child': { pb: 1 } }}><Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}><StatusBadge tone={check.status === 'success' ? 'success' : check.status === 'error' ? 'error' : 'warning'} label={check.label}/><Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{check.detail}</Typography></Stack></CardContent></Card>
 }
-function AboutSection({ overview, health, system, setSystem, updateResult, checkUpdates }: {
+function AboutSection({ overview, health, system, setSystem, updateResult, checkUpdates, fnosManaged }: {
   overview: DataSafetyOverview
   health?: BridgeHealth
   system: SystemSettings
   setSystem: (value: SystemSettings) => void
   updateResult?: UpdateCheckResult
   checkUpdates: () => void
+  fnosManaged?: boolean
 }) {
   const showGatewayStatus = !clientCapabilities().canConfigureRuntime
+  const desktopUpdate = useDesktopOneClickUpdate(updateResult)
   return <Stack spacing={2}>
-    <SurfaceSection title="关于" description="本地优先、可维护的现代媒体管理工具。">
+    <SurfaceSection
+      title="关于"
+      description="本地优先、可维护的现代媒体管理工具。"
+      action={
+        <Button
+          size="small"
+          variant="outlined"
+          startIcon={<FeedbackOutlinedIcon/>}
+          endIcon={<OpenInNewRoundedIcon fontSize="small"/>}
+          onClick={() => openFeedbackPage({ template: 'choose', version: buildInfo.version, fnosManaged })}
+        >
+          问题反馈与建议
+        </Button>
+      }
+    >
       <Stack spacing={1}>
         <BrandMark/>
         <Typography>软件版本：{buildInfo.version}</Typography>
@@ -4072,12 +4039,15 @@ function AboutSection({ overview, health, system, setSystem, updateResult, check
     </SurfaceSection>
     <SurfaceSection
       title="检查更新"
-      titleExtra={<HelpTip heading="更新机制说明" title="当前仅检查 GitHub Release 并打开官方下载页面，不执行后台静默下载或强制安装；网络不可达时不会影响应用启动。" />}
-      description="检查 GitHub Release 新版本并跳转官方下载页。"
+      titleExtra={<HelpTip heading="更新机制说明" title={desktopUpdate.supported ? 'Windows 桌面端支持在核对官方 SHA-256 后自动拉起安装程序并退出覆盖升级；NAS / Docker 环境请手动更新镜像或安装包。网络不可达时不会影响应用启动。' : '当前仅检查 GitHub Release 并打开官方下载页面，不执行后台静默下载或强制安装；网络不可达时不会影响应用启动。'} />}
+      description={desktopUpdate.supported ? '检查 GitHub Release 新版本，支持桌面端校验后一键更新或打开官方发布页。' : '检查 GitHub Release 新版本并跳转官方下载页。'}
       action={
         <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
-          <Button size="small" variant="outlined" onClick={checkUpdates}>检查更新</Button>
+          <Button size="small" variant="outlined" disabled={desktopUpdate.busy} onClick={checkUpdates}>检查更新</Button>
           <Button size="small" variant="outlined" onClick={() => openExternalUrl(updateResult?.releaseUrl || 'https://github.com/xiaoxuan19911030-commits/LocalMediaManager/releases')}>打开发布页面</Button>
+          {desktopUpdate.supported && (
+            <DesktopOneClickUpdateButton busy={desktopUpdate.busy} launching={desktopUpdate.launching} onClick={() => void desktopUpdate.start()}/>
+          )}
         </Stack>
       }
     >
@@ -4087,6 +4057,12 @@ function AboutSection({ overview, health, system, setSystem, updateResult, check
         {updateResult && <Alert severity={updateResult.status === 'update-available' ? 'warning' : updateResult.status === 'network-error' ? 'info' : 'success'}>
           {updateResult.message}{updateResult.latestVersion ? ` 最新版本：${updateResult.latestVersion}` : ''}
         </Alert>}
+        <DesktopUpdateProgressPanel
+          status={desktopUpdate.status}
+          launching={desktopUpdate.launching}
+          error={desktopUpdate.error}
+          onCancel={() => void desktopUpdate.cancel()}
+        />
         {updateResult?.releaseNotes && <TextField multiline minRows={4} label="更新说明" value={updateResult.releaseNotes} slotProps={{ input: { readOnly: true } }}/>}
       </Stack>
     </SurfaceSection>

@@ -37,7 +37,7 @@ import type { MediaDirectoryListing, RuntimeStorageInfo } from '@/types/settings
 import { remoteProtocolLabel, type RemoteConnection } from '@/types/remoteStorage'
 
 const blankFolder = (path = ''): LibraryFolderInput => ({ path, includeSubfolders: true, enabled: true, scanMode: 'normal', excludePatterns: [] })
-const blankLibrary = (): LibraryInput => ({ name: '', description: '', enabled: true, folders: [blankFolder()], libraryType: 'Standard', sourceType: 'LocalStorage', storageType: 'local', riskControlEnabled: true, readRemoteNfo: false, networkPolicy: 'direct', scanSchedule: 'manual', storageLayoutMode: 'centralized' })
+const blankLibrary = (): LibraryInput => ({ name: '', description: '', enabled: true, folders: [blankFolder()], libraryType: 'Standard', sourceType: 'LocalStorage', storageType: 'local', riskControlEnabled: true, readRemoteNfo: false, networkPolicy: 'direct', scanSchedule: 'manual', storageLayoutMode: 'centralized', autoImportLocalSidecar: false })
 const maxSourceFolders = 5
 const isCloudLibrary = (library: Pick<MediaLibrary, 'storageType'>) => {
   const storage = (library.storageType ?? 'local').trim().toLowerCase()
@@ -163,6 +163,9 @@ export default function LibrariesPage() {
     storageLayoutMode: library.storageType === 'cloud_mount' || library.storageType === 'remote_cloud'
       ? 'centralized'
       : library.effectiveStorageLayoutMode === 'per_movie_folder' ? 'per_movie_folder' : 'centralized',
+    autoImportLocalSidecar: library.storageType === 'cloud_mount' || library.storageType === 'remote_cloud'
+      ? false
+      : library.autoImportLocalSidecar === true,
     folders: (() => {
       const mapped = library.folders.slice(0, maxSourceFolders).map(folder => ({ path: folder.path, enabled: true, includeSubfolders: folder.includeSubfolders, scanMode: 'normal' as const, excludePatterns: folder.excludePatterns || [] }))
       if (library.storageType === 'remote_cloud' && mapped.length === 0 && library.remoteRootPath?.trim()) {
@@ -583,6 +586,7 @@ function normalizeLibraryInput(input: LibraryInput): LibraryInput {
       folders: normalizedRemoteFolders,
       remoteRootPath: normalizedRemoteFolders[0].path,
       storageLayoutMode: 'centralized',
+      autoImportLocalSidecar: false,
     }
   }
   if (folders.length === 0) throw new Error('媒体库至少需要一个来源文件夹。')
@@ -605,6 +609,7 @@ function normalizeLibraryInput(input: LibraryInput): LibraryInput {
       : libraryType === 'Standard'
         ? (input.storageLayoutMode === 'per_movie_folder' ? 'per_movie_folder' : 'centralized')
         : 'inherit',
+    autoImportLocalSidecar: !networkStorage && libraryType === 'Standard' && input.autoImportLocalSidecar === true,
   }
 }
 
@@ -760,6 +765,7 @@ function LibraryEditor({ editor, editorError, busy, fnosManaged, existingMovieCo
             sourceType: storageType === 'local' ? 'LocalStorage' : 'RemoteMount',
             libraryType: toNetwork && editor.value.libraryType === 'Imported' ? 'Standard' : editor.value.libraryType,
             storageLayoutMode: toNetwork ? 'centralized' : editor.value.storageLayoutMode,
+            autoImportLocalSidecar: toNetwork ? false : editor.value.autoImportLocalSidecar,
             folders: storageType === 'remote_cloud'
               ? (editor.value.remoteRootPath?.trim() ? [{ ...blankFolder(), path: editor.value.remoteRootPath.trim() }] : [])
               : (editor.value.folders.length ? editor.value.folders : [blankFolder()]),
@@ -966,6 +972,20 @@ function LibraryEditor({ editor, editorError, busy, fnosManaged, existingMovieCo
                   : '保存后将预览并可创建后台任务把图片与 NFO 搬回软件集中目录（原视频和同目录字幕保持不动）。'}
               </Alert>
             )}
+            <Divider sx={{ my: 1.25 }}/>
+            <FormControlLabel
+              sx={{ m: 0 }}
+              control={
+                <Switch
+                  checked={editor.value.autoImportLocalSidecar === true}
+                  onChange={(_, checked) => updateEditor({ autoImportLocalSidecar: checked })}
+                />
+              }
+              label={<Typography variant="body2" sx={{ fontWeight: 700 }}>扫描时自动导入本地 NFO / 图片</Typography>}
+            />
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5, lineHeight: 1.5 }}>
+              开启后，每次扫描新增影片或全量扫描完成时，会自动将同目录已有的 .nfo 与海报/背景图/剧照导入到数据库（非覆盖模式，保留已有与手工锁定资料，不改动源视频文件）。
+            </Typography>
           </Box>
         )}
       </Stack>

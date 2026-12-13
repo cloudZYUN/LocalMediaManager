@@ -19,15 +19,18 @@ public sealed class SmartOrganizationHttpTests
         app.MapGet("/api/smart-organization", (CancellationToken token) =>
             SmartOrganizationHttp.RespondAsync(() => shared.Task, token));
         await app.StartAsync();
-        using HttpClient client = new() { BaseAddress = new Uri(app.Urls.Single()), Timeout = TimeSpan.FromSeconds(5) };
+        using HttpClient client = new() { BaseAddress = new Uri(app.Urls.Single()), Timeout = TimeSpan.FromSeconds(15) };
         try {
             Stopwatch total = Stopwatch.StartNew();
             for (int request = 0; request < 3; request++) {
-                if (request > 0) await Task.Delay(TimeSpan.FromSeconds(10) - (total.Elapsed - TimeSpan.FromSeconds(10 * (request - 1))));
+                if (request > 0) {
+                    TimeSpan wait = TimeSpan.FromSeconds(10 * request) - total.Elapsed;
+                    if (wait > TimeSpan.Zero) await Task.Delay(wait);
+                }
                 Stopwatch timer = Stopwatch.StartNew();
                 using HttpResponseMessage response = await client.GetAsync("/api/smart-organization");
                 Assert.Equal(StatusCodes.Status202Accepted, (int)response.StatusCode);
-                Assert.True(timer.Elapsed < TimeSpan.FromSeconds(2), $"request {request} took {timer.Elapsed.TotalMilliseconds:F0}ms");
+                Assert.True(timer.Elapsed < TimeSpan.FromSeconds(5), $"request {request} took {timer.Elapsed.TotalMilliseconds:F0}ms");
             }
             TimeSpan remaining = TimeSpan.FromSeconds(30) - total.Elapsed;
             if (remaining > TimeSpan.Zero) await Task.Delay(remaining);

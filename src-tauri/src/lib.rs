@@ -1656,6 +1656,75 @@ async fn open_url_local(url: String) -> Result<String, String> {
     }
 }
 
+#[tauri::command]
+async fn launch_downloaded_installer(app: AppHandle, path: String) -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        let trimmed = path.trim().to_string();
+        if trimmed.is_empty() {
+            return Err("安装包路径不能为空。".into());
+        }
+        let target_path = std::path::PathBuf::from(&trimmed);
+        let canonical_target = std::fs::canonicalize(&target_path)
+            .map_err(|_| "未找到已下载的安装包文件。".to_string())?;
+        if !canonical_target.is_file() {
+            return Err("目标安装包不是有效文件。".into());
+        }
+        let allowed_root = std::env::temp_dir().join("LocalMediaManager").join("updates");
+        let canonical_root = std::fs::canonicalize(&allowed_root)
+            .map_err(|_| "更新临时目录不存在，请重新下载安装包。".to_string())?;
+        if !canonical_target.starts_with(&canonical_root) {
+            return Err("安全校验拒绝：只能启动受控更新目录中的官方安装包。".into());
+        }
+        let file_name = canonical_target
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if !file_name.ends_with("_x64-setup.exe") {
+            return Err("安全校验拒绝：仅允许启动官方 x64 安装程序。".into());
+        }
+        let launch_str = target_path.to_string_lossy().to_string();
+        tauri::async_runtime::spawn_blocking(move || {
+            use windows_sys::Win32::UI::Shell::ShellExecuteW;
+            use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+            let verb = win_dialogs::to_wide_nul("open");
+            let target = win_dialogs::to_wide_nul(&launch_str);
+            let result = unsafe {
+                ShellExecuteW(
+                    std::ptr::null_mut(),
+                    verb.as_ptr(),
+                    target.as_ptr(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    SW_SHOWNORMAL,
+                )
+            };
+            if (result as isize) <= 32 {
+                return Err("无法启动安装程序，请前往临时目录手动运行或前往发布页下载。".to_string());
+            }
+            Ok::<(), String>(())
+        })
+        .await
+        .map_err(|error| format!("启动安装程序异常：{error}"))??;
+
+        append_desktop_log(&app, "update_installer_launched_exiting");
+        let exit_handle = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(350));
+            cancel_watchdog_state(&exit_handle);
+            flush_main_window_state(&exit_handle);
+            exit_handle.exit(0);
+        });
+        Ok("已启动安装程序，正在退出当前软件以完成覆盖升级。".into())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, path);
+        Err("仅 Windows 桌面端支持自动启动安装程序。".into())
+    }
+}
+
 fn validate_http_url(raw: &str) -> Result<tauri::Url, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty()
@@ -4092,7 +4161,8 @@ async fn deploy_local_docker_scrapers(
         tauri::async_runtime::spawn_blocking(move || {
             let (a_port, m_port, j_port) =
                 validate_local_scraper_ports(amane_port, meta_tube_port, javinizer_port)?;
-            let container_proxy = normalize_container_proxy_url(proxy_url.as_deref().unwrap_or(""))?;
+            let container_proxy = normalize_container_proxy_url(proxy_url.as_deref().unwrap_or(""))?
+                .or_else(|| Some("http://host.docker.internal:47839".to_string()));
             let version_ok = matches!(run_docker_command_short(None, &["--version"]), Ok(ref o) if o.status.success());
             if !version_ok {
                 return Err("未检测到 Docker Desktop，请先安装 Docker Desktop 后重试。".into());
@@ -4635,6 +4705,7 @@ pub fn run() {
             open_directory_local,
             reveal_file_local,
             open_url_local,
+            launch_downloaded_installer,
             open_amane_web_window,
             get_local_docker_scrapers_status,
             check_local_scraper_ports,

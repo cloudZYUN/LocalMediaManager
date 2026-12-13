@@ -20,10 +20,10 @@ test('Release 3.4.5 QA fixes cover Settings single-line rows, proxy mismatch war
   assert.match(tasks, /function formatTaskResultSummary/)
   assert.match(tasks, /formatTaskResultSummary\(task\.resultSummary\)/)
 
-  // #8 & #10: lowercase no_proxy in controller & template + Settings proxy mismatch warning
+  // #8 & #10: lowercase no_proxy in controller & template + unified proxy relay wiring
   assert.match(controller, /no_proxy:\s*localhost,127\.0\.0\.1/)
   assert.match(controller, /'no_proxy:' in text/)
   assert.match(template, /no_proxy:\s*"localhost,127\.0\.0\.1/)
-  assert.match(settings, /填入来源网络代理/)
-  assert.match(settings, /与下方「来源网络」手动代理/)
+  assert.match(settings, /UNIFIED_CONTAINER_PROXY_RELAY_URL/)
+  assert.match(settings, /LMM 统一代理中继/)
 })

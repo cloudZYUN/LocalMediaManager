@@ -157,6 +157,7 @@ public static class MetadataTitlePolicy
             return true;
         string normalizedCode = Normalize(code);
         if (normalizedCode.Length > 0 && normalizedTitle == normalizedCode) return true;
+        if (normalizedCode.Length > 0 && IsSuffixedCodePlaceholder(clean, code)) return true;
         if (!string.IsNullOrWhiteSpace(moviePath)) {
             try {
                 string fileName = Path.GetFileName(moviePath);
@@ -168,6 +169,31 @@ public static class MetadataTitlePolicy
             } catch { }
         }
         return false;
+    }
+
+    private static readonly HashSet<string> PlaceholderSuffixTokens = new(StringComparer.OrdinalIgnoreCase) {
+        "c", "uc", "u", "unc", "uncensored", "ch", "chs", "cht", "sub", "subtitle",
+        "hd", "fhd", "4k", "uhd", "1080p", "2160p", "720p", "vr",
+        "leak", "leaked", "hack", "hacked", "crack", "cracked", "ai", "decensored",
+        "cd1", "cd2", "cd3", "cd4", "cd5", "cd6", "part1", "part2", "part3", "part4",
+        "a", "b", "d", "1", "2", "3", "4",
+    };
+
+    private static bool IsSuffixedCodePlaceholder(string cleanTitle, string? code)
+    {
+        if (string.IsNullOrWhiteSpace(code)) return false;
+        string cleanCode = code.Trim();
+        if (cleanCode.Length == 0 || cleanTitle.Length <= cleanCode.Length) return false;
+        if (!cleanTitle.StartsWith(cleanCode, StringComparison.OrdinalIgnoreCase)) return false;
+        string tail = cleanTitle[cleanCode.Length..].Trim();
+        if (tail.Length == 0) return true;
+        // Require a separator or bracket right after the code so real titles
+        // starting with the code as prose aren't misclassified.
+        char first = cleanTitle[cleanCode.Length];
+        if (first is not ('-' or '_' or '.' or ' ' or '[' or '(' or '【' or '（')) return false;
+        string[] tokens = tail.Split(['-', '_', '.', ' ', '[', ']', '(', ')', '【', '】', '（', '）', '+'],
+            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return tokens.Length > 0 && tokens.All(PlaceholderSuffixTokens.Contains);
     }
 
     private static string Normalize(string? value) => new((value ?? string.Empty)
@@ -261,7 +287,12 @@ public static class MetadataProviderCapabilities
 public sealed class MetaTubeProvider(IHttpClientFactory? clients = null) : IMetadataProvider
 {
     private static readonly string[] ProviderPreference = ["FANZA", "MGS", "JavBus", "JAV321", "AVBASE"];
+    private int consecutiveEmptySearches;
+    private long lastProxyHintLoggedTicks;
     public string Name => "MetaTube";
+    public int ConsecutiveEmptySearches => Volatile.Read(ref consecutiveEmptySearches);
+    public const string ConsecutiveEmptyProxyHint =
+        "MetaTube 连续多次搜索返回空结果/404，可能是容器未能通过代理访问外网数据源；请检查「设置 → 刮削与插件 → 外网刮削与更新代理」，如为旧容器请重新应用同步服务配置。";
 
     public async Task<IReadOnlyList<MetadataSearchResult>> SearchAsync(string code, MetadataProviderContext context, CancellationToken cancellationToken)
     {
@@ -287,6 +318,22 @@ public sealed class MetaTubeProvider(IHttpClientFactory? clients = null) : IMeta
                 || Comparable(item.Code) == comparableQuery);
             if (hasDirectOrFallbackMatch)
                 break;
+        }
+
+        if (results.Count > 0) {
+            Interlocked.Exchange(ref consecutiveEmptySearches, 0);
+        } else {
+            int streak = Interlocked.Increment(ref consecutiveEmptySearches);
+            if (streak >= 3) {
+                long nowTicks = DateTimeOffset.UtcNow.UtcTicks;
+                long prevTicks = Volatile.Read(ref lastProxyHintLoggedTicks);
+                if (nowTicks - prevTicks >= TimeSpan.FromMinutes(5).Ticks
+                    && Interlocked.CompareExchange(ref lastProxyHintLoggedTicks, nowTicks, prevTicks) == prevTicks) {
+                    RuntimeLogHub.WriteApp("WARN", "metatube.proxy_hint", $"{ConsecutiveEmptyProxyHint}（连续空结果 {streak} 次）");
+                }
+                if (context.ProviderLog is not null)
+                    await context.ProviderLog(Name, $"{ConsecutiveEmptyProxyHint}（连续 {streak} 次）", cancellationToken);
+            }
         }
 
         string primaryTarget = Comparable(code);
@@ -856,7 +903,16 @@ public sealed class CompositeMetadataProvider(AmaneProvider amane, MetaTubeProvi
         int providerFailures = 0;
         bool deep = settings.DeepRetry;
         Stopwatch compositeWatch = Stopwatch.StartNew();
-        TimeSpan deepSoftDeadline = TimeSpan.FromSeconds(75);
+        long queueWaitTicks = 0;
+        Action<TimeSpan>? upstreamQueueWait = settings.RecordQueueWait;
+        settings = settings with {
+            RecordQueueWait = wait => {
+                if (wait > TimeSpan.Zero) Interlocked.Add(ref queueWaitTicks, wait.Ticks);
+                upstreamQueueWait?.Invoke(wait);
+            },
+        };
+        int amaneTimeout = Math.Clamp(settings.Amane.TimeoutSeconds, 1, AmaneProvider.MaximumSyncWaitSeconds);
+        TimeSpan deepSoftDeadline = TimeSpan.FromSeconds(Math.Max(180, amaneTimeout + 60));
         IProviderSdk[] orderedSources = Ordered(settings).ToArray();
         var queriedSources = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var failedSources = new List<string>();
@@ -884,8 +940,10 @@ public sealed class CompositeMetadataProvider(AmaneProvider amane, MetaTubeProvi
                 stopReason = "目标字段已全部补齐";
                 break;
             }
-            if (deep && merged is not null && compositeWatch.Elapsed >= deepSoftDeadline) {
-                await LogAsync(settings, "元数据路由", $"深度同步已耗时 {compositeWatch.Elapsed.TotalSeconds:0.0}s，保留已汇总字段提前结束后续来源查询", cancellationToken);
+            TimeSpan effectiveElapsed = compositeWatch.Elapsed - TimeSpan.FromTicks(Interlocked.Read(ref queueWaitTicks));
+            if (effectiveElapsed < TimeSpan.Zero) effectiveElapsed = TimeSpan.Zero;
+            if (deep && merged is not null && effectiveElapsed >= deepSoftDeadline) {
+                await LogAsync(settings, "元数据路由", $"深度同步有效执行已耗时 {effectiveElapsed.TotalSeconds:0.0}s（不含排队等待），保留已汇总字段提前结束后续来源查询", cancellationToken);
                 stoppedBeforeExhausting = true;
                 stopReason = "深度同步达到时间上限";
                 break;

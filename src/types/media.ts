@@ -236,6 +236,7 @@ export interface MediaLibrary {
   uniqueMovieCount?: number
   storageLayoutMode?: 'inherit' | 'centralized' | 'per_movie_folder'
   effectiveStorageLayoutMode?: 'centralized' | 'per_movie_folder'
+  autoImportLocalSidecar?: boolean
 }
 
 export type LibraryType = 'Standard' | 'Local' | 'Folder' | 'Imported'
@@ -349,6 +350,7 @@ export interface LibraryInput {
   remoteRootPath?: string
   scanSchedule?: 'manual' | 'daily' | 'weekly'
   storageLayoutMode?: 'inherit' | 'centralized' | 'per_movie_folder'
+  autoImportLocalSidecar?: boolean
 }
 
 export interface LibraryMutationResult extends MutationResult { id: number }

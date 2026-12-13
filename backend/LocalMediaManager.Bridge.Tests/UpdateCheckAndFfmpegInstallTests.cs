@@ -124,6 +124,100 @@ public sealed class UpdateCheckAndFfmpegInstallTests
         }
     }
 
+    [Fact]
+    public void UpdateCheckExtractsWindowsInstallerAssetAndSha256FromDigestOrReleaseBody()
+    {
+        const string expectedHash = "ce2cf5c825486341104a8cb459f80de8c4d2eae68ca8c32e229c92e9050337ef";
+        var releaseWithBody = new UpdateCheckService.GitHubRelease(
+            "v3.6.3",
+            "https://github.com/xiaoxuan19911030-commits/LocalMediaManager/releases/tag/v3.6.3",
+            $"| `Local Media Manager_3.6.3_x64-setup.exe` | 51,202,225 bytes | `{expectedHash.ToUpperInvariant()}` |",
+            [new("Local Media Manager_3.6.3_x64-setup.exe", "https://github.com/xiaoxuan19911030-commits/LocalMediaManager/releases/download/v3.6.3/Local.Media.Manager_3.6.3_x64-setup.exe", 51202225, null)]);
+        var fromBody = UpdateCheckService.ExtractWindowsInstallerInfo(releaseWithBody);
+        Assert.Equal("Local Media Manager_3.6.3_x64-setup.exe", fromBody.FileName);
+        Assert.Equal(expectedHash, fromBody.Sha256);
+
+        var releaseWithDigest = new UpdateCheckService.GitHubRelease(
+            "v3.6.3",
+            "https://github.com/xiaoxuan19911030-commits/LocalMediaManager/releases/tag/v3.6.3",
+            "no checksum table",
+            [new("Local Media Manager_3.6.3_x64-setup.exe", "https://objects.githubusercontent.com/assets/setup.exe", 1234, "sha256:" + expectedHash)]);
+        var fromDigest = UpdateCheckService.ExtractWindowsInstallerInfo(releaseWithDigest);
+        Assert.Equal(expectedHash, fromDigest.Sha256);
+    }
+
+    [Fact]
+    public async Task DesktopUpdateInstallerVerifiesSha256AndDeletesTamperedDownload()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "lmm-update-dl-tests", Guid.NewGuid().ToString("N"));
+        try {
+            byte[] payload = Encoding.UTF8.GetBytes("FAKE-NSIS-INSTALLER-PAYLOAD-v3.6.3");
+            string validSha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload)).ToLowerInvariant();
+            string wrongSha = new string('a', 64);
+
+            var okService = new DesktopUpdateInstallerService(
+                clientFactory: _ => new HttpClient(new StubMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) {
+                    Content = new ByteArrayContent(payload),
+                })),
+                downloadRoot: tempDir,
+                windowsOverride: true);
+
+            okService.StartDownload(new(
+                "https://github.com/xiaoxuan19911030-commits/LocalMediaManager/releases/download/v3.6.3/LocalMediaManager_3.6.3_x64-setup.exe",
+                "LocalMediaManager_3.6.3_x64-setup.exe",
+                validSha,
+                "3.6.3",
+                payload.Length));
+            await okService.WaitForActiveDownloadForTestsAsync();
+            DesktopUpdateDownloadStatus ready = okService.GetStatus();
+            Assert.Equal("ready", ready.State);
+            Assert.Equal(validSha, ready.ActualSha256);
+            Assert.NotNull(ready.FilePath);
+            Assert.True(File.Exists(ready.FilePath!));
+
+            // Tampered / mismatched SHA must fail-closed and delete partial file
+            var badService = new DesktopUpdateInstallerService(
+                clientFactory: _ => new HttpClient(new StubMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) {
+                    Content = new ByteArrayContent(payload),
+                })),
+                downloadRoot: Path.Combine(tempDir, "bad"),
+                windowsOverride: true);
+            badService.StartDownload(new(
+                "https://github.com/xiaoxuan19911030-commits/LocalMediaManager/releases/download/v3.6.3/LocalMediaManager_3.6.3_x64-setup.exe",
+                "LocalMediaManager_3.6.3_x64-setup.exe",
+                wrongSha,
+                "3.6.3",
+                payload.Length));
+            await badService.WaitForActiveDownloadForTestsAsync();
+            DesktopUpdateDownloadStatus failed = badService.GetStatus();
+            Assert.Equal("failed", failed.State);
+            Assert.Contains("SHA-256", failed.Error ?? "");
+            Assert.Empty(Directory.GetFiles(Path.Combine(tempDir, "bad")));
+        } finally {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void DesktopUpdateInstallerRejectsUntrustedHostInvalidShaOrNonWindows()
+    {
+        string validSha = new string('b', 64);
+        var linuxService = new DesktopUpdateInstallerService(windowsOverride: false);
+        Assert.Throws<ArgumentException>(() => linuxService.StartDownload(new(
+            "https://github.com/xiaoxuan19911030-commits/LocalMediaManager/releases/download/v3.6.3/a_x64-setup.exe",
+            "a_x64-setup.exe", validSha)));
+
+        var winService = new DesktopUpdateInstallerService(windowsOverride: true);
+        Assert.Throws<ArgumentException>(() => winService.StartDownload(new(
+            "https://evil.example.com/a_x64-setup.exe", "a_x64-setup.exe", validSha)));
+        Assert.Throws<ArgumentException>(() => winService.StartDownload(new(
+            "https://github.com/xiaoxuan19911030-commits/LocalMediaManager/releases/download/v3.6.3/a_x64-setup.exe",
+            "../evil_x64-setup.exe", validSha)));
+        Assert.Throws<ArgumentException>(() => winService.StartDownload(new(
+            "https://github.com/xiaoxuan19911030-commits/LocalMediaManager/releases/download/v3.6.3/a_x64-setup.exe",
+            "a_x64-setup.exe", "not-a-sha")));
+    }
+
     private static byte[] BuildZipArchive(params (string EntryName, byte[] Content)[] files)
     {
         using var ms = new MemoryStream();

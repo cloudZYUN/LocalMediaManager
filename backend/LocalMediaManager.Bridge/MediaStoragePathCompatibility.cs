@@ -7,7 +7,7 @@ namespace LocalMediaManager.Bridge;
 /// </summary>
 public static class MediaStoragePathCompatibility
 {
-    private const string LegacyDirectory = "/MediaStorage/";
+    private static readonly string[] LegacyDirectories = ["/MediaStorage/", "/media-storage/"];
     private static readonly System.Text.RegularExpressions.Regex PerMovieFile = new(
         @"^(?<code>.+?)-(?:poster|fanart|thumb|wallcrop|preview-\d+|screenshot-\d+)$",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
@@ -25,11 +25,8 @@ public static class MediaStoragePathCompatibility
         if (exists && IsUnderRoot(path, fullRoot)) return path;
 
         string normalized = path.Replace('\\', '/');
-        int marker = normalized.IndexOf(LegacyDirectory, StringComparison.OrdinalIgnoreCase);
-        // Existing external paths that are not legacy MediaStorage rows stay
-        // readable (older installations can point at another mounted root).
-        if (marker < 0) return exists ? path : null;
-        string relative = normalized[(marker + LegacyDirectory.Length)..];
+        if (!TryExtractLegacyRelative(normalized, out string relative))
+            return exists ? path : null;
         if (string.IsNullOrWhiteSpace(relative) || relative.Split('/', StringSplitOptions.RemoveEmptyEntries)
             .Any(segment => segment is "." or "..")) return null;
         try
@@ -68,10 +65,8 @@ public static class MediaStoragePathCompatibility
         }
 
         string normalized = path.Replace('\\', '/');
-        int marker = normalized.IndexOf(LegacyDirectory, StringComparison.OrdinalIgnoreCase);
-        if (marker >= 0 && !string.IsNullOrWhiteSpace(fullRoot))
+        if (TryExtractLegacyRelative(normalized, out string relative) && !string.IsNullOrWhiteSpace(fullRoot))
         {
-            string relative = normalized[(marker + LegacyDirectory.Length)..];
             string[] segments = relative.Split('/', StringSplitOptions.RemoveEmptyEntries);
             if (segments.Length == 0 || segments.Any(segment => segment is "." or ".."))
                 return (false, false);
@@ -86,6 +81,21 @@ public static class MediaStoragePathCompatibility
         }
 
         return (false, !IsForeignWindowsPathOnUnix(path));
+    }
+
+    private static bool TryExtractLegacyRelative(string normalizedPath, out string relative)
+    {
+        foreach (string markerDir in LegacyDirectories)
+        {
+            int marker = normalizedPath.IndexOf(markerDir, StringComparison.OrdinalIgnoreCase);
+            if (marker >= 0)
+            {
+                relative = normalizedPath[(marker + markerDir.Length)..];
+                return true;
+            }
+        }
+        relative = string.Empty;
+        return false;
     }
 
     private static bool ResolvePerMovieLayoutInInventory(
@@ -165,10 +175,8 @@ public static class MediaStoragePathCompatibility
     private static string? ResolvePerMovieLayout(string root, string legacyPath,
         Func<string, IReadOnlyList<string>?>? perMovieDirectoryFiles = null)
     {
-        int marker = legacyPath.IndexOf(LegacyDirectory, StringComparison.OrdinalIgnoreCase);
-        if (marker < 0) return null;
-        string[] segments = legacyPath[(marker + LegacyDirectory.Length)..]
-            .Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (!TryExtractLegacyRelative(legacyPath, out string relative)) return null;
+        string[] segments = relative.Split('/', StringSplitOptions.RemoveEmptyEntries);
         if (segments.Length == 0) return null;
         string file = segments[^1];
         if (string.IsNullOrWhiteSpace(file) || file is "." or "..") return null;
@@ -283,9 +291,9 @@ public static class MediaStoragePathCompatibility
         bool pathIsNetwork = MetadataHealthDefinition.RequiresNetworkAccess(path);
         if (pathIsNetwork)
         {
-            // If the path is a legacy /MediaStorage/ row and currentRoot is local, allow resolving under currentRoot only.
+            // If the path is a legacy /MediaStorage/ or /media-storage/ row and currentRoot is local, allow resolving under currentRoot only.
             if (string.IsNullOrWhiteSpace(root) || MetadataHealthDefinition.RequiresNetworkAccess(root)
-                || path.Replace('\\', '/').IndexOf(LegacyDirectory, StringComparison.OrdinalIgnoreCase) < 0)
+                || !TryExtractLegacyRelative(path.Replace('\\', '/'), out _))
                 return false;
         }
         string? resolved = ResolveExistingPath(path, currentRoot, skipOriginalPathCheck: pathIsNetwork, perMovieDirectoryFiles: perMovieDirectoryFiles);

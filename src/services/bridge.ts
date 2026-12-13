@@ -33,7 +33,7 @@ import type {
   StorageLayoutMigrationPreview,
   StorageLayoutOnboardingStatus,
 } from '@/types/settings'
-import type { AmaneCookieSyncResult, AmaneCookieTestCommand, AmaneCookieTestResult, AmaneRemoteCookieStatus, AmaneSettings, AmaneToolStatus, AmaneWebSessionResult, AutomationCleanupItem, AutomationPlan, AutomationPlanRun, AutomationScheduleUpdate, BackupCreateCommand, BackupResult, BackupValidation, ClientPlaybackSettings, CustomAutomationPlan, CustomAutomationPlanRequest, DataSafetyOverview, DiagnosticsOverview, FfmpegPluginSettings, FfmpegToolStatus, FnosMediaPathSelection, FnosPathDisplayMappings, FnosScraperDeployCommand, FnosScraperDeployStatus, FnosScraperLogs, FnosScraperSettingsSyncResult, HealthCheckSnapshot, JavBusMirrorBatchTestResult, LogCleanupPreview, LogCleanupResult, MetaTubeSettings, MediaDirectoryListing, MirrorHealthItem, PerformanceDiagnosticsStart, PerformanceDiagnosticsStatus, PersonDetectionStatus, ProviderConnectionResult, ProviderDiagnosticResult, RenameSettings, RestorePlan, RuntimeStorageInfo, ScraperVersionsOverview, SystemDiagnostic, UnifiedSettings, UnifiedSettingsSaveResult, UpdateCheckResult } from '@/types/settings'
+import type { AmaneCookieSyncResult, AmaneCookieTestCommand, AmaneCookieTestResult, AmaneRemoteCookieStatus, AmaneSettings, AmaneToolStatus, AmaneWebSessionResult, AutomationCleanupItem, AutomationPlan, AutomationPlanRun, AutomationScheduleUpdate, BackupCreateCommand, BackupResult, BackupValidation, ClientPlaybackSettings, CustomAutomationPlan, CustomAutomationPlanRequest, DataSafetyOverview, DesktopUpdateDownloadCommand, DesktopUpdateDownloadStatus, DiagnosticsOverview, FfmpegPluginSettings, FfmpegToolStatus, FnosMediaPathSelection, FnosPathDisplayMappings, FnosScraperDeployCommand, FnosScraperDeployStatus, FnosScraperLogs, FnosScraperSettingsSyncResult, HealthCheckSnapshot, JavBusMirrorBatchTestResult, LogCleanupPreview, LogCleanupResult, MetaTubeSettings, MediaDirectoryListing, MirrorHealthItem, PerformanceDiagnosticsStart, PerformanceDiagnosticsStatus, PersonDetectionStatus, ProviderConnectionResult, ProviderDiagnosticResult, RenameSettings, RestorePlan, RuntimeStorageInfo, ScraperVersionsOverview, SystemDiagnostic, UnifiedSettings, UnifiedSettingsSaveResult, UpdateCheckResult } from '@/types/settings'
 import type { ProviderDashboardItem, ProviderPlaygroundResult } from '@/types/providerEngine'
 import type { RemoteConnection, RemoteConnectionCommand, RemoteConnectionTestResult, RemoteDirectoryPage } from '@/types/remoteStorage'
 import type { AccessLockResult, AccessLockStatus } from '@/types/accessLock'
@@ -448,6 +448,12 @@ export const bridge = {
   cleanupRuntimeLogs: () => request<import('@/types/settings').RuntimeLogCleanupResult>('/api/runtime-logs/cleanup', { method: 'POST' }),
   openRuntimeLogDirectory: () => request<PlatformOpenResult>('/api/runtime-logs/open-directory', { method: 'POST' }),
   checkUpdates: () => request<UpdateCheckResult>('/api/system/update/check', { method: 'POST' }),
+  startDesktopUpdateDownload: (command: DesktopUpdateDownloadCommand) =>
+    request<DesktopUpdateDownloadStatus>('/api/system/update/download', { method: 'POST', body: JSON.stringify(command) }),
+  getDesktopUpdateDownloadStatus: () =>
+    request<DesktopUpdateDownloadStatus>('/api/system/update/download/status', undefined, true, 10_000, undefined, false),
+  cancelDesktopUpdateDownload: () =>
+    request<DesktopUpdateDownloadStatus>('/api/system/update/download/cancel', { method: 'POST' }),
   scraperVersions: (force = false) => request<ScraperVersionsOverview>(`/api/settings/providers/versions${force ? '?force=true' : ''}`, undefined, true, 30_000, undefined, false),
   prepareAmaneWebSession: (baseUrl: string, apiToken: string) => request<AmaneWebSessionResult>('/api/settings/providers/amane/web-session', { method: 'POST', body: JSON.stringify({ baseUrl, apiToken }) }, true, bridgeRequestTimeoutMs, undefined, false),
   amaneCookieStatus: () => request<AmaneRemoteCookieStatus>('/api/settings/providers/amane/cookie-status', undefined, true, 15_000, undefined, false),

@@ -55,7 +55,7 @@ public sealed record LibraryDto(long Id, string Name, string? Description, bool 
     string StorageLayoutMode = "inherit", string EffectiveStorageLayoutMode = "centralized",
     string StorageType = "local", bool RiskControlEnabled = true, bool ReadRemoteNfo = false,
     string NetworkPolicy = "direct", long? RemoteConnectionId = null, string RemoteRootPath = "",
-    string ScanSchedule = "manual");
+    string ScanSchedule = "manual", bool AutoImportLocalSidecar = false);
 public sealed record TaskStatusCountDto(string Type, string Status, long Count);
 public sealed record TaskPageDto(IReadOnlyList<TaskDto> Items, long Total, int Limit, int Offset, IReadOnlyList<TaskStatusCountDto> Counts);
 public sealed record TaskDto(long Id, string Type, string Status, string Name, double Progress, long TotalItems,
@@ -809,9 +809,11 @@ public static class ProductReader
         var foldersByLibrary = new Dictionary<long, List<LibraryFolderDto>>();
         string globalLayoutMode = "centralized";
         Dictionary<long, string> layoutOverrides = new();
+        HashSet<long> autoSidecarIds = new();
         await using (var connection = await OpenAsync(databasePath)) {
             globalLayoutMode = await LibraryStorageLayoutStore.ReadGlobalLayoutModeAsync(connection);
             layoutOverrides = await LibraryStorageLayoutStore.ReadOverridesAsync(connection);
+            autoSidecarIds = await LibraryAutoSidecarStore.ReadEnabledIdsAsync(connection);
             bool hasFolderColumn = await HasColumnCachedAsync(connection, databasePath, "Libraries", "IsFolder");
             bool hasReadOnlyColumn = await HasColumnCachedAsync(connection, databasePath, "Libraries", "IsReadOnlySidecar");
             bool hasStorageType = await HasColumnCachedAsync(connection, databasePath, "Libraries", "StorageType");
@@ -888,10 +890,13 @@ public static class ProductReader
             string rawOverride = layoutOverrides.TryGetValue(library.Id, out string? ov) ? ov : "inherit";
             string effectiveLayout = LibraryStorageLayoutStore.ResolveEffective(library.Type, library.IsFolder, library.IsReadOnlySidecar, rawOverride, globalLayoutMode);
             string displayOverride = string.Equals(effectiveType, nameof(LibraryType.Standard), StringComparison.OrdinalIgnoreCase) ? rawOverride : "centralized";
+            bool autoImportLocalSidecar = string.Equals(effectiveType, nameof(LibraryType.Standard), StringComparison.OrdinalIgnoreCase)
+                && string.Equals(library.StorageType, "local", StringComparison.OrdinalIgnoreCase)
+                && autoSidecarIds.Contains(library.Id);
             result.Add(new(library.Id,library.Name,library.Description,library.Enabled,library.Movies,library.Missing,folders,
                 effectiveType,library.SourceType,availabilities[i],library.LastAvailabilityCheckAt,uniqueMovieCount,library.MissingFiles,
                 displayOverride,effectiveLayout,library.StorageType,library.RiskControlEnabled,library.ReadRemoteNfo,
-                library.NetworkPolicy,library.RemoteConnectionId,library.RemoteRootPath,library.ScanSchedule));
+                library.NetworkPolicy,library.RemoteConnectionId,library.RemoteRootPath,library.ScanSchedule,autoImportLocalSidecar));
         }
         return result;
     }

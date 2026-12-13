@@ -341,6 +341,115 @@ public sealed class AmaneProviderTests
         Assert.Contains("\"use_cache\":[]", posts[1]);
     }
 
+    [Fact]
+    public async Task AmaneFiltersMaleActorsAndSkipsMaleActorAvatars()
+    {
+        var fetchedActorIds = new List<long>();
+        var factory = new Factory((request, _) => {
+            string path = request.RequestUri!.AbsolutePath;
+            if (request.Method == HttpMethod.Post && path == "/api/tasks")
+                return Task.FromResult(Json("{\"id\":71,\"type\":\"scrape\",\"status\":\"queued\",\"payload\":{\"number\":\"DEMO-501\"},\"result\":null}"));
+            if (path == "/api/tasks/71")
+                return Task.FromResult(Json("{\"id\":71,\"type\":\"scrape\",\"status\":\"done\",\"payload\":{\"number\":\"DEMO-501\"},\"result\":{\"type\":\"scrape\",\"metadata_id\":701,\"outcomes\":[{\"site\":\"javdb\",\"outcome\":\"ok\"}]}}"));
+            if (path == "/api/metadata/701") {
+                return Task.FromResult(Json("""
+                    {
+                      "metadata": {
+                        "id": 701,
+                        "number": "DEMO-501",
+                        "title": "Sample Title",
+                        "actors": ["Male CoStar", "Female Lead", "Unknown Gender Actor"],
+                        "poster_urls": ["https://img.example/p.jpg"]
+                      },
+                      "actor_ids": {
+                        "Male CoStar": 1001,
+                        "Female Lead": 1002,
+                        "Unknown Gender Actor": 1003
+                      },
+                      "actor_genders": {
+                        "Male CoStar": "male",
+                        "Female Lead": "female",
+                        "Unknown Gender Actor": null
+                      }
+                    }
+                    """));
+            }
+            if (path.StartsWith("/api/actors/", StringComparison.Ordinal)) {
+                long id = long.Parse(path.Split('/').Last());
+                fetchedActorIds.Add(id);
+                return Task.FromResult(Json(id == 1002
+                    ? """{"id":1002,"name":"Female Lead","gender":"female","image_urls":["https://img.example/female.jpg"]}"""
+                    : """{"id":1003,"name":"Unknown Gender Actor","gender":null,"image_urls":["https://img.example/unknown.jpg"]}"""));
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        });
+
+        var provider = new AmaneProvider(factory);
+        MetadataProviderContext context = Context([], timeoutSeconds: 10);
+        MetadataSearchResult candidate = Assert.Single(await provider.SearchAsync("DEMO-501", context, default));
+        ProviderMetadata? metadata = await provider.GetMetadataAsync(candidate, context, default);
+
+        Assert.NotNull(metadata);
+        Assert.Equal(["Female Lead", "Unknown Gender Actor"], metadata!.Actors);
+        Assert.DoesNotContain(1001L, fetchedActorIds);
+        Assert.Equal([1002L, 1003L], fetchedActorIds);
+        Assert.NotNull(metadata.ActorImages);
+        Assert.DoesNotContain(metadata.ActorImages!, a => a.Name == "Male CoStar");
+        Assert.Contains(metadata.ActorImages!, a => a.Name == "Female Lead" && a.ImageUrl == "https://img.example/female.jpg");
+    }
+
+    [Fact]
+    public void MetadataTitlePolicyDetectsSuffixedCodePlaceholdersEvenWithoutPath()
+    {
+        Assert.True(MetadataTitlePolicy.IsPlaceholderTitle("DEMO-123_UNC", "DEMO-123"));
+        Assert.True(MetadataTitlePolicy.IsPlaceholderTitle("DEMO-123-C", "DEMO-123"));
+        Assert.True(MetadataTitlePolicy.IsPlaceholderTitle("DEMO-123-UC-4K", "DEMO-123"));
+        Assert.True(MetadataTitlePolicy.IsPlaceholderTitle("DEMO-123_CD1", "DEMO-123"));
+        Assert.False(MetadataTitlePolicy.IsPlaceholderTitle("DEMO-123 Real Movie Title", "DEMO-123"));
+        Assert.False(MetadataTitlePolicy.IsPlaceholderTitle("A Genuine Story", "DEMO-123"));
+    }
+
+    [Fact]
+    public async Task DeepRetryAppliesPacingAndAntiBotBackoffAndReportsQueueWait()
+    {
+        var recordedDelays = new List<TimeSpan>();
+        var queueWaits = new List<TimeSpan>();
+        int call = 0;
+        var factory = new Factory((request, _) => {
+            string path = request.RequestUri!.AbsolutePath;
+            if (request.Method == HttpMethod.Post && path == "/api/tasks") {
+                int id = Interlocked.Increment(ref call);
+                return Task.FromResult(Json($"{{\"id\":{id},\"type\":\"scrape\",\"status\":\"queued\",\"payload\":{{\"number\":\"DEMO-60{id}\"}},\"result\":null}}"));
+            }
+            if (path.StartsWith("/api/tasks/", StringComparison.Ordinal)) {
+                int id = int.Parse(path.Split('/').Last());
+                string outcome = id == 1
+                    ? """[{"site":"javdb","outcome":"failed","reason":"cloudflare_challenge","http_status":403}]"""
+                    : """[{"site":"dmm","outcome":"ok"}]""";
+                string status = id == 1 ? "failed" : "done";
+                string metaId = id == 1 ? "null" : "602";
+                return Task.FromResult(Json($"{{\"id\":{id},\"type\":\"scrape\",\"status\":\"{status}\",\"payload\":{{\"number\":\"DEMO-60{id}\"}},\"result\":{{\"type\":\"scrape\",\"metadata_id\":{metaId},\"outcomes\":{outcome}}}}}"));
+            }
+            return Task.FromResult(Json("""{"metadata":{"id":602,"number":"DEMO-602","title":"Recovered Title"}}"""));
+        });
+
+        var provider = new AmaneProvider(factory, deepDelayAsync: (d, _) => { recordedDelays.Add(d); return Task.CompletedTask; });
+        MetadataProviderContext context = Context([], timeoutSeconds: 10) with {
+            DeepRetry = true,
+            RecordQueueWait = queueWaits.Add,
+        };
+        MetadataSearchResult c1 = Assert.Single(await provider.SearchAsync("DEMO-601", context, default));
+        Assert.Null(await provider.GetMetadataAsync(c1, context, default));
+        Assert.Empty(recordedDelays); // First task starts immediately
+
+        MetadataSearchResult c2 = Assert.Single(await provider.SearchAsync("DEMO-602", context, default));
+        ProviderMetadata? m2 = await provider.GetMetadataAsync(c2, context, default);
+        Assert.NotNull(m2);
+        Assert.Single(recordedDelays);
+        Assert.True(recordedDelays[0] >= TimeSpan.FromSeconds(2), $"Expected anti-bot backoff >= 2s, got {recordedDelays[0]}");
+        Assert.NotEmpty(queueWaits);
+    }
+
     private static MetadataProviderContext Context(List<string> logs, int timeoutSeconds) => new(
         new MetaTubeSettingsDto(false, "http://metatube.test", 10, false, false, false, false),
         new JavBusSettingsDto(false, 0, "https://javbus.test", 10, 0, "", false, false)) {

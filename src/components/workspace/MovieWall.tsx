@@ -8,7 +8,7 @@ import SearchRoundedIcon from '@mui/icons-material/SearchRounded'
 import ShuffleRoundedIcon from '@mui/icons-material/ShuffleRounded'
 import TuneRoundedIcon from '@mui/icons-material/TuneRounded'
 import KeyboardArrowUpRoundedIcon from '@mui/icons-material/KeyboardArrowUpRounded'
-import { Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Divider, Drawer, IconButton, LinearProgress, ListItemIcon, ListItemText, Menu, MenuItem, Paper, Snackbar, Stack, TextField, Tooltip, Typography } from '@mui/material'
+import { Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Divider, Drawer, IconButton, InputAdornment, LinearProgress, List, ListItemButton, ListItemIcon, ListItemText, ListSubheader, Menu, MenuItem, Paper, Popover, Snackbar, Stack, Tab, Tabs, TextField, Tooltip, Typography } from '@mui/material'
 import { useMobileLayout } from '@/hooks/useMobileLayout'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
@@ -28,12 +28,13 @@ import { prefetchMovieImageTickets } from '@/services/imageResources'
 import type { CoverCropBatchScope } from '@/services/coverCropBatch'
 import { beginPerformanceOperation, performanceDiagnosticsEnabled, recordPerformanceEvent } from '@/services/performanceDiagnostics'
 import { movieWallDiagnostic, movieWallDiagnosticError } from '@/components/workspace/movieWallDiagnostics'
-import type { AdvancedSearchFilters, MediaItem, MediaLibrary, MovieDetail } from '@/types/media'
+import type { AdvancedSearchFilters, EntityCard, MediaItem, MediaLibrary, MovieDetail, TagCategory } from '@/types/media'
 import type { AiNaturalSearchParseResult, AiProviderSettings } from '@/types/settings'
 import { playMovieFile } from '@/services/desktopPlayback'
 import { isMetadataHealthFilter, metadataHealthFilters } from '@/features/metadataHealth'
 import { formatBytes } from '@/utils/format'
 import { getMainScrollContainer, getMainScrollTop, scrollMainTo } from '@/utils/mainScroll'
+import { localizeMetadataText } from '@/utils/metadataTermLabels'
 
 const controlSx = {
   height: 36,
@@ -77,6 +78,12 @@ export interface MovieWallDefaults {
   playedWithinDays?: number
 }
 
+interface SelectedWallTag {
+  kind: 'custom' | 'genre'
+  id: number
+  name: string
+}
+
 interface SavedMovieWallState {
   page?: number
   adaptivePageSize?: number
@@ -88,6 +95,7 @@ interface SavedMovieWallState {
   imageStatus?: string
   recentDays?: number
   libraryId?: number
+  selectedTag?: SelectedWallTag
   view?: WorkspaceViewMode
   folderPath?: string
   defaultsSignature?: string
@@ -312,6 +320,17 @@ export function MovieWall({
     ?? (canReuseSavedState ? saved.metadataStatus ?? 'all' : 'all'))
   const [imageStatus, setImageStatus] = useState(canReuseSavedState ? saved.imageStatus ?? 'all' : 'all')
   const [libraryId, setLibraryId] = useState(canReuseSavedState ? saved.libraryId ?? 0 : defaults.libraryId ?? 0)
+  const showTagFilter = !defaults.customTagId && !defaults.movieTagId && !defaults.genreId
+  const [selectedTag, setSelectedTag] = useState<SelectedWallTag | undefined>(
+    showTagFilter && canReuseSavedState ? saved.selectedTag : undefined,
+  )
+  const [tagPopoverAnchor, setTagPopoverAnchor] = useState<HTMLElement | null>(null)
+  const [tagTab, setTagTab] = useState<'custom' | 'genre'>(() => (saved.selectedTag?.kind === 'genre' ? 'genre' : 'custom'))
+  const [tagSearch, setTagSearch] = useState('')
+  const [tagOptionsLoaded, setTagOptionsLoaded] = useState(false)
+  const [tagOptionsLoading, setTagOptionsLoading] = useState(false)
+  const [customTagGroups, setCustomTagGroups] = useState<TagCategory[]>([])
+  const [sourceGenres, setSourceGenres] = useState<EntityCard[]>([])
   const [view, setView] = useState<WorkspaceViewMode>(canReuseSavedState ? saved.view ?? 'grid' : 'grid')
   const cachedDisplay = useMemo(() => readCachedMovieWallDisplay(), [])
   const [movieWallDisplay, setMovieWallDisplay] = useState<MovieWallDisplaySettings>(() => cachedDisplay ?? defaultMovieWallDisplay)
@@ -355,25 +374,25 @@ export function MovieWall({
   const [fileChoice, setFileChoice] = useState<{ item: MediaItem; movie: MovieDetail }>()
   const movieActions = useMovieActions({ onNotice: setNotice, onChooseFile: (item, movie) => setFileChoice({ item, movie }) })
 
-  const hasEntityScope = Boolean(defaults.actorId || defaults.directorId || defaults.seriesId || defaults.studioId || defaults.genreId || defaults.customTagId || defaults.movieTagId)
+  const hasEntityScope = Boolean(defaults.actorId || defaults.directorId || defaults.seriesId || defaults.studioId || defaults.genreId || defaults.customTagId || defaults.movieTagId || selectedTag)
   const collapseFolders = !hasEntityScope && !defaults.favorite && !defaults.watched && metadataStatus !== 'missing-media' && defaults.fileStatus !== 'missing'
   const effectiveRecentDays = sortBase(sort) === 'recent7' ? 7 : (defaults.recentDays && defaults.recentDays !== 7 ? defaults.recentDays : undefined)
-  const stateSignature = useMemo(() => JSON.stringify({ defaultsSignature, page, query, sort, rating, metadataStatus, imageStatus, libraryId, view }), [defaultsSignature, imageStatus, libraryId, metadataStatus, page, query, rating, sort, view])
+  const stateSignature = useMemo(() => JSON.stringify({ defaultsSignature, page, query, sort, rating, metadataStatus, imageStatus, libraryId, selectedTag, view }), [defaultsSignature, imageStatus, libraryId, metadataStatus, page, query, rating, selectedTag, sort, view])
   deleteView.current = { items, signature: stateSignature }
   const [visibleCoverCropScope, setVisibleCoverCropScope] = useState<CoverCropBatchScope>(() => createCoverCropScope())
   const coverCropScopeRef = useRef(visibleCoverCropScope)
   const imageProgressTimerRef = useRef<number | undefined>(undefined)
   const shouldRestoreScroll = useRef(saved.restoreScroll === true && saved.restoreSignature === stateSignature)
   const pendingScrollY = useRef(typeof saved.scrollY === 'number' ? saved.scrollY : 0)
-  const savedStateSnapshotRef = useRef<SavedMovieWallState>({ page, adaptivePageSize, search, query, sort, rating, metadataStatus, imageStatus, libraryId, view, defaultsSignature })
-  savedStateSnapshotRef.current = { page, adaptivePageSize, search, query, sort, rating, metadataStatus, imageStatus, libraryId, view, defaultsSignature,
+  const savedStateSnapshotRef = useRef<SavedMovieWallState>({ page, adaptivePageSize, search, query, sort, rating, metadataStatus, imageStatus, libraryId, selectedTag, view, defaultsSignature })
+  savedStateSnapshotRef.current = { page, adaptivePageSize, search, query, sort, rating, metadataStatus, imageStatus, libraryId, selectedTag, view, defaultsSignature,
     waterfallCount: (movieWallDisplay.browseMode ?? 'pagination') === 'waterfall' ? items.length : undefined,
     waterfallPage: (movieWallDisplay.browseMode ?? 'pagination') === 'waterfall' ? waterfallCursor.current : undefined }
   const buildSavedState = useCallback((): SavedMovieWallState => savedStateSnapshotRef.current, [])
   const activeLibrary = useMemo(() => libraries.find((item) => item.id === libraryId), [libraries, libraryId])
   const visibleSortOptions = useMemo(() => buildVisibleSortOptions(activeLibrary?.libraryType), [activeLibrary?.libraryType])
   const effectiveDefaultSort = defaults.playedWithinDays ? 'played' : defaults.recentDays === 7 ? 'recent7' : configuredDefaultSort
-  const filterDirty = rating !== 'all' || metadataStatus !== (defaults.metadataStatus ?? 'all') || imageStatus !== 'all' || libraryId !== (defaults.libraryId ?? 0)
+  const filterDirty = rating !== 'all' || metadataStatus !== (defaults.metadataStatus ?? 'all') || imageStatus !== 'all' || libraryId !== (defaults.libraryId ?? 0) || Boolean(selectedTag)
   const activeFilterCount = (query ? 1 : 0) + (sort !== effectiveDefaultSort ? 1 : 0) + (filterDirty ? 1 : 0)
   const effectivePageSize = adaptivePageSize
   const waterfall = (movieWallDisplay.browseMode ?? 'pagination') === 'waterfall'
@@ -424,12 +443,14 @@ export function MovieWall({
       imageStatus: imageStatus !== 'all' ? imageStatus : undefined,
       recentDays: effectiveRecentDays,
       libraryId: libraryId || undefined,
+      customTagId: defaults.customTagId ?? (selectedTag?.kind === 'custom' ? selectedTag.id : undefined),
+      genreId: defaults.genreId ?? (selectedTag?.kind === 'genre' ? selectedTag.id : undefined),
       collapseFolders: collapseFolders || undefined,
       sort: querySort,
       limit: nextLimit,
       offset: nextOffset,
     }
-  }, [collapseFolders, defaults, effectivePageSize, effectiveRecentDays, imageStatus, libraryId, metadataStatus, page, query, rating, sort])
+  }, [collapseFolders, defaults, effectivePageSize, effectiveRecentDays, imageStatus, libraryId, metadataStatus, page, query, rating, selectedTag, sort])
 
   const deletionFilters = useRef<AdvancedSearchFilters>(buildSearchFilters())
   deletionFilters.current = buildSearchFilters()
@@ -1086,8 +1107,55 @@ export function MovieWall({
     setMetadataStatus(defaults.metadataStatus ?? 'all')
     setImageStatus('all')
     setLibraryId(resetLibraryId)
+    setSelectedTag(undefined)
     setPage(1)
   }
+
+  const ensureTagOptionsLoaded = useCallback(async () => {
+    if (!showTagFilter || tagOptionsLoaded || tagOptionsLoading) return
+    setTagOptionsLoading(true)
+    try {
+      const [groups, genresPage] = await Promise.all([
+        bridge.tagGroups().catch(() => [] as TagCategory[]),
+        bridge.entities('genres', '', 'count', 200, 0).catch(() => ({ items: [] as EntityCard[], total: 0 })),
+      ])
+      setCustomTagGroups(groups)
+      setSourceGenres(genresPage.items)
+      setTagOptionsLoaded(true)
+      const hasCustom = groups.some((group) => group.tags.length > 0)
+      if (!hasCustom && genresPage.items.length > 0 && !selectedTag) setTagTab('genre')
+    } finally {
+      setTagOptionsLoading(false)
+    }
+  }, [selectedTag, showTagFilter, tagOptionsLoaded, tagOptionsLoading])
+
+  const normalizedTagSearch = tagSearch.trim().toLocaleLowerCase()
+  const filteredCustomTagGroups = useMemo(() => {
+    if (!normalizedTagSearch) return customTagGroups.filter((group) => group.tags.length > 0)
+    return customTagGroups
+      .map((group) => ({
+        ...group,
+        tags: group.tags.filter((tag) => tag.name.toLocaleLowerCase().includes(normalizedTagSearch) || group.name.toLocaleLowerCase().includes(normalizedTagSearch)),
+      }))
+      .filter((group) => group.tags.length > 0)
+  }, [customTagGroups, normalizedTagSearch])
+  const filteredSourceGenres = useMemo(() => {
+    if (!normalizedTagSearch) return sourceGenres
+    return sourceGenres.filter((genre) => {
+      const localized = localizeMetadataText(genre.name).toLocaleLowerCase()
+      return genre.name.toLocaleLowerCase().includes(normalizedTagSearch) || localized.includes(normalizedTagSearch)
+    })
+  }, [normalizedTagSearch, sourceGenres])
+  const selectWallTag = (next?: SelectedWallTag) => {
+    pendingPerformanceAction.current = 'Filter'
+    setPage(1)
+    setSelectedTag(next)
+    setTagPopoverAnchor(null)
+  }
+  const selectedTagValue = selectedTag ? `${selectedTag.kind}:${selectedTag.id}` : ''
+  const selectedTagLabel = selectedTag
+    ? (selectedTag.kind === 'genre' ? localizeMetadataText(selectedTag.name) : selectedTag.name)
+    : '全部标签'
   const activeLibraryType = libraryId ? libraries.find((item) => item.id === libraryId)?.libraryType : undefined
   const context = { total, items, loading, query, filters: buildSearchFilters(1, 0), reload: load, libraryId, libraryType: activeLibraryType, browseMode: waterfall ? 'waterfall' : 'pagination' } satisfies MovieWallRenderContext
   const stats = defaultLabel || renderStats ? <Stack spacing={1}>{defaultLabel}{renderStats?.(context)}</Stack> : undefined
@@ -1188,6 +1256,18 @@ export function MovieWall({
       { key: 'image', caption: '图片', value: labelForImage(imageStatus) },
       { key: 'library', caption: '媒体库', value: labelForLibrary(libraryId, libraries) },
     ].map((item) => <FloatingFilterButton key={item.key} label={item.caption} value={item.value} minWidth={(inlineBatchBar ? { rating: 108, metadata: 118, image: 108, library: 124 } : { rating: 126, metadata: 132, image: 126, library: 142 })[item.key as 'rating' | 'metadata' | 'image' | 'library']} onClick={(event) => openMenu(event.currentTarget, item.key as MenuKind)}/>)}
+    {showTagFilter && (
+      <FloatingFilterButton
+        label="标签"
+        value={selectedTagLabel.length > 10 ? `${selectedTagLabel.slice(0, 10)}…` : selectedTagLabel}
+        minWidth={inlineBatchBar ? 108 : 124}
+        onClick={(event) => {
+          setTagPopoverAnchor(event.currentTarget)
+          if (selectedTag) setTagTab(selectedTag.kind)
+          void ensureTagOptionsLoaded()
+        }}
+      />
+    )}
     <FloatingFilterButton label="排序" value={labelForSort(sort)} minWidth={inlineBatchBar ? 116 : 132} onClick={(event) => openMenu(event.currentTarget, 'sort')}/>
     <Tooltip title="显示设置">
       <Button
@@ -1207,6 +1287,95 @@ export function MovieWall({
         {item.label}
       </MenuItem>)}
     </Menu>
+    {showTagFilter && (
+      <Popover
+        open={Boolean(tagPopoverAnchor)}
+        anchorEl={tagPopoverAnchor}
+        onClose={() => setTagPopoverAnchor(null)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+        transformOrigin={{ vertical: 'top', horizontal: 'left' }}
+        slotProps={{ paper: { sx: { width: 300, maxHeight: 420, display: 'flex', flexDirection: 'column', borderRadius: 2, overflow: 'hidden' } } }}
+      >
+        <Box sx={{ p: 1.25, pb: 0.75, borderBottom: 1, borderColor: 'divider' }}>
+          <TextField
+            size="small"
+            fullWidth
+            placeholder="搜索标签名称…"
+            value={tagSearch}
+            onChange={(event) => setTagSearch(event.target.value)}
+            slotProps={{
+              input: {
+                startAdornment: <InputAdornment position="start"><SearchRoundedIcon fontSize="small"/></InputAdornment>,
+                endAdornment: tagSearch ? (
+                  <InputAdornment position="end">
+                    <IconButton size="small" aria-label="清空标签搜索" onClick={() => setTagSearch('')}><CloseRoundedIcon fontSize="small"/></IconButton>
+                  </InputAdornment>
+                ) : undefined,
+              },
+            }}
+          />
+          <Tabs
+            value={tagTab}
+            onChange={(_, value: 'custom' | 'genre') => setTagTab(value)}
+            variant="fullWidth"
+            sx={{ mt: 0.5, minHeight: 34, '& .MuiTab-root': { minHeight: 34, py: 0.5, fontSize: '0.8rem', fontWeight: 700 } }}
+          >
+            <Tab value="custom" label="我的标签"/>
+            <Tab value="genre" label="同步标签"/>
+          </Tabs>
+        </Box>
+        <List dense disablePadding sx={{ overflowY: 'auto', flex: 1, py: 0.5 }}>
+          <ListItemButton selected={!selectedTag} onClick={() => selectWallTag(undefined)}>
+            <ListItemText primary="全部标签" slotProps={{ primary: { sx: { fontWeight: !selectedTag ? 700 : 500 } } }}/>
+          </ListItemButton>
+          <Divider sx={{ my: 0.25 }}/>
+          {tagOptionsLoading ? (
+            <Box sx={{ py: 3, display: 'grid', placeItems: 'center' }}><CircularProgress size={20}/></Box>
+          ) : tagTab === 'custom' ? (
+            filteredCustomTagGroups.length === 0 ? (
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', textAlign: 'center', py: 2.5 }}>
+                {normalizedTagSearch ? '未匹配到自定义标签' : '暂无自定义标签'}
+              </Typography>
+            ) : (
+              filteredCustomTagGroups.map((group) => (
+                <Box key={group.id}>
+                  <ListSubheader disableSticky sx={{ lineHeight: '28px', fontSize: '0.72rem', fontWeight: 700, bgcolor: 'transparent' }}>
+                    {group.name}
+                  </ListSubheader>
+                  {group.tags.map((tag) => (
+                    <ListItemButton
+                      key={tag.id}
+                      selected={selectedTag?.kind === 'custom' && selectedTag.id === tag.id}
+                      onClick={() => selectWallTag({ kind: 'custom', id: tag.id, name: tag.name })}
+                    >
+                      <ListItemText primary={tag.name} slotProps={{ primary: { noWrap: true } }}/>
+                      <Typography variant="caption" color="text.secondary" sx={{ ml: 1, flexShrink: 0 }}>{tag.movieCount}</Typography>
+                    </ListItemButton>
+                  ))}
+                </Box>
+              ))
+            )
+          ) : (
+            filteredSourceGenres.length === 0 ? (
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', textAlign: 'center', py: 2.5 }}>
+                {normalizedTagSearch ? '未匹配到同步标签' : '暂无同步标签'}
+              </Typography>
+            ) : (
+              filteredSourceGenres.map((genre) => (
+                <ListItemButton
+                  key={genre.id}
+                  selected={selectedTag?.kind === 'genre' && selectedTag.id === genre.id}
+                  onClick={() => selectWallTag({ kind: 'genre', id: genre.id, name: genre.name })}
+                >
+                  <ListItemText primary={localizeMetadataText(genre.name)} slotProps={{ primary: { noWrap: true } }}/>
+                  <Typography variant="caption" color="text.secondary" sx={{ ml: 1, flexShrink: 0 }}>{genre.movieCount}</Typography>
+                </ListItemButton>
+              ))
+            )
+          )}
+        </List>
+      </Popover>
+    )}
   </Stack>
 
   const wallContent = <>
@@ -1342,7 +1511,7 @@ export function MovieWall({
     : [{ value: mobileSortBase, label: sortLabelMap[mobileSortBase] ?? '导入时间' }, ...visibleSortOptions]
 
   if (isMobile) {
-    const mobileFilterCount = (rating !== 'all' ? 1 : 0) + (metadataStatus !== (defaults.metadataStatus ?? 'all') ? 1 : 0) + (imageStatus !== 'all' ? 1 : 0) + (libraryId !== (defaults.libraryId ?? 0) ? 1 : 0) + (sort !== effectiveDefaultSort ? 1 : 0)
+    const mobileFilterCount = (rating !== 'all' ? 1 : 0) + (metadataStatus !== (defaults.metadataStatus ?? 'all') ? 1 : 0) + (imageStatus !== 'all' ? 1 : 0) + (libraryId !== (defaults.libraryId ?? 0) ? 1 : 0) + (selectedTag ? 1 : 0) + (sort !== effectiveDefaultSort ? 1 : 0)
     const layoutMeasurementNode = displaySettingsReady && !initialLayoutReady
       ? <MovieResultContainer items={[]} display={effectiveDisplay} onPageCapacityChange={updatePageCapacity} measureOnly onPlay={movieActions.playMovie} onOpen={openMovie}/>
       : undefined
@@ -1360,7 +1529,7 @@ export function MovieWall({
                 size="small"
                 variant={mobileFilterCount > 0 ? 'contained' : 'outlined'}
                 startIcon={<FilterListRoundedIcon sx={{ fontSize: 15 }}/>}
-                onClick={() => setMobileFilterOpen(true)}
+                onClick={() => { setMobileFilterOpen(true); void ensureTagOptionsLoaded() }}
                 sx={{ minHeight: 28, px: 0.85, whiteSpace: 'nowrap' }}
               >
                 {mobileFilterCount > 0 ? `筛选(${mobileFilterCount})` : '筛选'}
@@ -1445,6 +1614,40 @@ export function MovieWall({
           <TextField select fullWidth size="small" label="媒体库" value={String(libraryId || 0)} onChange={(event) => { applyMenuValue('library', event.target.value) }}>
             {libraryOptions(libraries).map((item) => <MenuItem key={item.value} value={item.value}>{item.label}</MenuItem>)}
           </TextField>
+          {showTagFilter && (
+            <TextField
+              select
+              fullWidth
+              size="small"
+              label="标签"
+              value={selectedTagValue}
+              onChange={(event) => {
+                const raw = event.target.value
+                if (!raw) { selectWallTag(undefined); return }
+                const [kind, idRaw] = raw.split(':')
+                const id = Number(idRaw)
+                if (kind === 'custom') {
+                  const found = customTagGroups.flatMap((group) => group.tags).find((tag) => tag.id === id)
+                  if (found) selectWallTag({ kind: 'custom', id: found.id, name: found.name })
+                } else if (kind === 'genre') {
+                  const found = sourceGenres.find((genre) => genre.id === id)
+                  if (found) selectWallTag({ kind: 'genre', id: found.id, name: found.name })
+                }
+              }}
+            >
+              <MenuItem value="">全部标签</MenuItem>
+              {selectedTag && !customTagGroups.some((g) => g.tags.some((t) => selectedTag.kind === 'custom' && t.id === selectedTag.id))
+                && !sourceGenres.some((g) => selectedTag.kind === 'genre' && g.id === selectedTag.id) && (
+                <MenuItem value={selectedTagValue}>{selectedTagLabel}</MenuItem>
+              )}
+              {customTagGroups.flatMap((group) => group.tags.map((tag) => (
+                <MenuItem key={`custom:${tag.id}`} value={`custom:${tag.id}`}>{`[我的] ${tag.name} (${tag.movieCount})`}</MenuItem>
+              )))}
+              {sourceGenres.map((genre) => (
+                <MenuItem key={`genre:${genre.id}`} value={`genre:${genre.id}`}>{`[同步] ${localizeMetadataText(genre.name)} (${genre.movieCount})`}</MenuItem>
+              ))}
+            </TextField>
+          )}
           <TextField select fullWidth size="small" label="评分" value={rating} onChange={(event) => { applyMenuValue('rating', event.target.value) }}>
             {ratingOptions.map((item) => <MenuItem key={item.value} value={item.value}>{item.label}</MenuItem>)}
           </TextField>

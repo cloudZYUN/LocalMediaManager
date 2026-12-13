@@ -129,6 +129,9 @@ builder.Services.AddHostedService(serviceProvider => serviceProvider.GetRequired
 var mediaStorageResolver = new MediaStoragePathResolver(databasePath, installRoot, configuredImageRoot);
 builder.Services.AddSingleton(mediaStorageResolver);
 builder.Services.AddSingleton(new MetadataProviderSettingsService(databasePath));
+builder.Services.AddSingleton(serviceProvider => new LocalProxyRelayService(
+    () => serviceProvider.GetRequiredService<MetadataProviderSettingsService>().ReadNetworkAsync()));
+builder.Services.AddHostedService(serviceProvider => serviceProvider.GetRequiredService<LocalProxyRelayService>());
 builder.Services.AddSingleton(new RemoteConnectionStore(databasePath));
 builder.Services.AddSingleton(serviceProvider => new RemoteConnectionService(
     databasePath, serviceProvider.GetRequiredService<MetadataProviderSettingsService>()));
@@ -252,6 +255,8 @@ builder.Services.AddSingleton(serviceProvider => new UpdateCheckService(
     serviceProvider.GetRequiredService<IHttpClientFactory>().CreateClient(),
     databasePath,
     serviceProvider.GetRequiredService<MetadataProviderSettingsService>()));
+builder.Services.AddSingleton(serviceProvider => new DesktopUpdateInstallerService(
+    serviceProvider.GetRequiredService<MetadataProviderSettingsService>()));
 builder.Services.AddSingleton<PlatformCommandService>();
 builder.Services.AddSingleton(new FnosPathSelectionService(fnosMediaHostPaths, fnosStorageHostPaths, fnosHostDataPath));
 builder.Services.AddSingleton(serviceProvider => new AccessLockService(
@@ -297,7 +302,7 @@ builder.Services.AddSingleton(serviceProvider => new AmaneConfigSyncService(
     databasePath,
     null,
     serviceProvider.GetRequiredService<MetadataProviderSettingsService>()));
-builder.Services.AddSingleton(_ => new JavinizerConfigSyncService());
+builder.Services.AddSingleton(_ => new JavinizerConfigSyncService(relayUrl: LocalProxyRelayService.DefaultContainerRelayUrl));
 builder.Services.AddSingleton(serviceProvider => new SettingsSaveCoordinator(
     databasePath,
     installRoot,
@@ -1206,6 +1211,12 @@ app.MapPost("/api/system/logs/cleanup", (LogCleanupCommand command, LogMaintenan
     Results.Ok(logs.Cleanup(command)));
 app.MapPost("/api/system/update/check", async (UpdateCheckService updates, CancellationToken token) =>
     Results.Ok(await updates.CheckAsync(token)));
+app.MapPost("/api/system/update/download", (DesktopUpdateDownloadCommand command, DesktopUpdateInstallerService installer) =>
+    Results.Ok(installer.StartDownload(command)));
+app.MapGet("/api/system/update/download/status", (DesktopUpdateInstallerService installer) =>
+    Results.Ok(installer.GetStatus()));
+app.MapPost("/api/system/update/download/cancel", (DesktopUpdateInstallerService installer) =>
+    Results.Ok(installer.Cancel()));
 
 app.MapGet("/api/dashboard", async (bool? refresh, bool? userStateOnly, bool? preferFast, DashboardSnapshotService dashboards, CancellationToken token) => {
     if (!File.Exists(databasePath)) return Results.Problem($"找不到数据库：{databasePath}", statusCode: 503);

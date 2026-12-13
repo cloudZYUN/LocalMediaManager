@@ -1123,7 +1123,10 @@ public sealed class MetadataWriteService(string databasePath)
     {
         manualLocks ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (!MovieManualEditLocks.IsLocked(manualLocks, "Title") && (overwrite || string.IsNullOrWhiteSpace(movie.Title) || movie.Title == movie.Code)) AddIf(fields, "标题", metadata.Title);
+        if (!MovieManualEditLocks.IsLocked(manualLocks, "Title")
+            && (overwrite || MetadataTitlePolicy.IsPlaceholderTitle(movie.Title, movie.Code, movie.PrimaryFile))
+            && !MetadataTitlePolicy.IsPlaceholderTitle(metadata.Title, movie.Code, movie.PrimaryFile))
+            AddIf(fields, "标题", metadata.Title);
         if (!MovieManualEditLocks.IsLocked(manualLocks, "Description") && (overwrite || string.IsNullOrWhiteSpace(movie.Description))) AddIf(fields, "简介", metadata.Description);
         if (!MovieManualEditLocks.IsLocked(manualLocks, "ReleaseDate") && (overwrite || string.IsNullOrWhiteSpace(movie.ReleaseDate))) AddIf(fields, "日期", metadata.ReleaseDate);
         if (!MovieManualEditLocks.IsLocked(manualLocks, "DurationSeconds") && (overwrite || movie.DurationSeconds <= 0) && metadata.DurationSeconds is > 0) fields.Add("时长");
@@ -2253,18 +2256,21 @@ public sealed partial class MetadataSyncExecutor(
         PreparedFiles assets, bool overwrite, CancellationToken cancellationToken, bool forceUpdateCode = false,
         string scrapeStatus = "complete")
     {
+        string? placeholderTitle = MetadataTitlePolicy.IsPlaceholderTitle(movie.Title, movie.Code, movie.PrimaryFile)
+            ? movie.Title
+            : null;
         if (adaptiveConcurrency is null)
             return buffer is null
-                ? await writer.ApplyAsync(taskId, movie, metadata, assets, overwrite, cancellationToken, forceUpdateCode: forceUpdateCode, scrapeStatus: scrapeStatus)
+                ? await writer.ApplyAsync(taskId, movie, metadata, assets, overwrite, cancellationToken, forceUpdateCode: forceUpdateCode, scrapeStatus: scrapeStatus, placeholderTitle: placeholderTitle)
                 : await buffer.EnqueueAndWaitAsync(new BufferedMetadataResult(
-                    taskId, movie, metadata, assets, overwrite, movie.BaseUpdatedAt ?? string.Empty, forceUpdateCode, scrapeStatus), cancellationToken);
+                    taskId, movie, metadata, assets, overwrite, movie.BaseUpdatedAt ?? string.Empty, forceUpdateCode, scrapeStatus, placeholderTitle), cancellationToken);
         using IDisposable lease = await adaptiveConcurrency.EnterAsync(MetadataConcurrencyLane.LocalMetadataParse, cancellationToken);
         try
         {
             string result = buffer is null
-                ? await writer.ApplyAsync(taskId, movie, metadata, assets, overwrite, cancellationToken, forceUpdateCode: forceUpdateCode, scrapeStatus: scrapeStatus)
+                ? await writer.ApplyAsync(taskId, movie, metadata, assets, overwrite, cancellationToken, forceUpdateCode: forceUpdateCode, scrapeStatus: scrapeStatus, placeholderTitle: placeholderTitle)
                 : await buffer.EnqueueAndWaitAsync(new BufferedMetadataResult(
-                    taskId, movie, metadata, assets, overwrite, movie.BaseUpdatedAt ?? string.Empty, forceUpdateCode, scrapeStatus), cancellationToken);
+                    taskId, movie, metadata, assets, overwrite, movie.BaseUpdatedAt ?? string.Empty, forceUpdateCode, scrapeStatus, placeholderTitle), cancellationToken);
             adaptiveConcurrency.ReportSuccess(MetadataConcurrencyLane.LocalMetadataParse);
             return result;
         }
@@ -2596,8 +2602,7 @@ public sealed partial class MetadataSyncExecutor(
                     allMissingCatalog.Add(field);
             }
 
-            bool titleMissing = string.IsNullOrWhiteSpace(movie.Title)
-                || string.Equals(movie.Title.Trim(), movie.Code.Trim(), StringComparison.OrdinalIgnoreCase);
+            bool titleMissing = MetadataTitlePolicy.IsPlaceholderTitle(movie.Title, movie.Code, movie.PrimaryFile);
             AddMissing("Title", "title", titleMissing);
             AddMissing("OriginalTitle", null, reader.GetInt64(11) <= 0);
             AddMissing("Description", "description", string.IsNullOrWhiteSpace(movie.Description));
@@ -2655,8 +2660,8 @@ public sealed partial class MetadataSyncExecutor(
             foreach (string target in targets) {
                 switch (target) {
                     case "Title":
-                        if (string.IsNullOrWhiteSpace(metadata.Title)
-                            && (overwrite || string.IsNullOrWhiteSpace(movie.Title) || string.Equals(movie.Title, movie.Code, StringComparison.OrdinalIgnoreCase)))
+                        if (MetadataTitlePolicy.IsPlaceholderTitle(metadata.Title, movie.Code, movie.PrimaryFile)
+                            && (overwrite || MetadataTitlePolicy.IsPlaceholderTitle(movie.Title, movie.Code, movie.PrimaryFile)))
                             return false;
                         break;
                     case "OriginalTitle":
@@ -2712,8 +2717,8 @@ public sealed partial class MetadataSyncExecutor(
             }
             return true;
         }
-        bool coreComplete = (!string.IsNullOrWhiteSpace(metadata.Title)
-                || (!overwrite && !string.IsNullOrWhiteSpace(movie.Title) && !string.Equals(movie.Title, movie.Code, StringComparison.OrdinalIgnoreCase)))
+        bool coreComplete = (!MetadataTitlePolicy.IsPlaceholderTitle(metadata.Title, movie.Code, movie.PrimaryFile)
+                || (!overwrite && !MetadataTitlePolicy.IsPlaceholderTitle(movie.Title, movie.Code, movie.PrimaryFile)))
             && (!string.IsNullOrWhiteSpace(metadata.ReleaseDate) || (!overwrite && !string.IsNullOrWhiteSpace(movie.ReleaseDate)))
             && metadata.Actors.Count > 0
             && metadata.Genres.Count > 0

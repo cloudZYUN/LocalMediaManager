@@ -18,10 +18,12 @@ public sealed record JavinizerProxySyncResult(
 /// POST /api/v1/proxy/test (to obtain verification_token), and PUT /api/v1/config.
 /// </summary>
 public sealed class JavinizerConfigSyncService(
-    Func<int, ProviderNetworkSettingsDto?, HttpClient>? clientFactory = null)
+    Func<int, ProviderNetworkSettingsDto?, HttpClient>? clientFactory = null,
+    string? relayUrl = null)
 {
     private readonly Func<int, ProviderNetworkSettingsDto?, HttpClient> createClient =
         clientFactory ?? ((timeoutSeconds, network) => ProviderHttpClients.Create(timeoutSeconds, network));
+    private readonly string? containerRelayUrl = string.IsNullOrWhiteSpace(relayUrl) ? null : relayUrl.Trim();
 
     public async Task<JavinizerProxySyncResult> SyncProxyAsync(
         JavinizerSettingsDto javinizer,
@@ -36,7 +38,7 @@ public sealed class JavinizerConfigSyncService(
             return new(false, false, false, null);
         }
 
-        ProxySyncTarget? target = ResolveTargetProxy(cleanNetwork, baseUri);
+        ProxySyncTarget? target = ResolveTargetProxy(cleanNetwork, baseUri, containerRelayUrl);
         if (target is null)
             return new(false, true, false, null);
 
@@ -139,14 +141,19 @@ public sealed class JavinizerConfigSyncService(
         }
     }
 
-    internal static ProxySyncTarget? ResolveTargetProxy(ProviderNetworkSettingsDto cleanNetwork, Uri javinizerBaseUri)
+    internal static ProxySyncTarget? ResolveTargetProxy(ProviderNetworkSettingsDto cleanNetwork, Uri javinizerBaseUri, string? relayUrl = null)
     {
         if (cleanNetwork.ProxyMode.Equals("Direct", StringComparison.OrdinalIgnoreCase))
             return new(false, "", "", "");
 
+        bool useRelayForLocalContainer = !string.IsNullOrWhiteSpace(relayUrl)
+            && ProviderHttpClients.IsInternalHost(javinizerBaseUri.Host);
+
         if (cleanNetwork.ProxyMode.Equals("Manual", StringComparison.OrdinalIgnoreCase)
             && Uri.TryCreate(cleanNetwork.ProxyUrl, UriKind.Absolute, out Uri? manualUri)
             && manualUri.Scheme is "http" or "https") {
+            if (useRelayForLocalContainer && IsLoopbackHost(manualUri.Host))
+                return new(true, relayUrl!, "", "");
             return new(
                 true,
                 NormalizeProxyUrlForJavinizer(manualUri, javinizerBaseUri),
@@ -154,14 +161,17 @@ public sealed class JavinizerConfigSyncService(
                 cleanNetwork.Password ?? "");
         }
 
-        if (cleanNetwork.ProxyMode.Equals("System", StringComparison.OrdinalIgnoreCase)
-            && ProviderHttpClients.ResolveProxyUri(includeImageEnvFallbacks: false) is { } envUri) {
-            (string user, string pass) = ExtractUserInfo(envUri);
-            return new(
-                true,
-                NormalizeProxyUrlForJavinizer(envUri, javinizerBaseUri),
-                user,
-                pass);
+        if (cleanNetwork.ProxyMode.Equals("System", StringComparison.OrdinalIgnoreCase)) {
+            if (useRelayForLocalContainer)
+                return new(true, relayUrl!, "", "");
+            if (ProviderHttpClients.ResolveProxyUri(includeImageEnvFallbacks: false) is { } envUri) {
+                (string user, string pass) = ExtractUserInfo(envUri);
+                return new(
+                    true,
+                    NormalizeProxyUrlForJavinizer(envUri, javinizerBaseUri),
+                    user,
+                    pass);
+            }
         }
 
         return null;

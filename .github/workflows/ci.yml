@@ -3,7 +3,25 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'website/**'
+      - 'docs/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - 'README.md'
+      - 'CONTRIBUTING.md'
+      - 'SECURITY.md'
+      - 'THIRD_PARTY_NOTICES.md'
+      - 'LICENSE'
   pull_request:
+    paths-ignore:
+      - 'website/**'
+      - 'docs/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - 'README.md'
+      - 'CONTRIBUTING.md'
+      - 'SECURITY.md'
+      - 'THIRD_PARTY_NOTICES.md'
+      - 'LICENSE'
 
 permissions:
   contents: read
@@ -13,6 +31,14 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Exclude workspace and temp from Windows Defender
+        shell: pwsh
+        run: |
+          foreach ($dir in @($env:GITHUB_WORKSPACE, $env:TEMP, $env:RUNNER_TEMP)) {
+            if ($dir -and (Test-Path $dir)) {
+              try { Add-MpPreference -ExclusionPath $dir -ErrorAction SilentlyContinue } catch {}
+            }
+          }
       - uses: pnpm/action-setup@v4
         with:
           version: 11.3.0

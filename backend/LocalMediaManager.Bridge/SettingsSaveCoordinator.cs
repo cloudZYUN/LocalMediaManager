@@ -205,8 +205,16 @@ public sealed class SettingsSaveCoordinator(
         bool mediaStorageRootChanged = !string.Equals(before.MediaStorage.RootPath, clean.MediaStorage.RootPath, StringComparison.OrdinalIgnoreCase);
         await using SqliteConnection connection = await OpenAsync(SqliteOpenMode.ReadWrite, token);
         await using SqliteTransaction transaction = (SqliteTransaction)await connection.BeginTransactionAsync(token);
+        MediaStorageMigrationService.MigrationSummary? migrationSummary = null;
         if (mediaStorageRootChanged)
-            await new MediaStorageMigrationService().MigrateAsync(connection, transaction, before.MediaStorage.RootPath, clean.MediaStorage.RootPath, token);
+        {
+            var oldRoots = new List<string>();
+            if (!string.IsNullOrWhiteSpace(configuredImageRoot)) oldRoots.Add(configuredImageRoot);
+            if (!string.IsNullOrWhiteSpace(before.MediaStorage.RootPath)) oldRoots.Add(before.MediaStorage.RootPath);
+            string targetDbRoot = ResolvePostMigrationDbRoot(clean.MediaStorage.RootPath);
+            migrationSummary = await new MediaStorageMigrationService().MigrateAsync(
+                connection, transaction, oldRoots, clean.MediaStorage.RootPath, targetDbRoot, token);
+        }
         await StoreAsync(connection, transaction, "metadata.metatube.enabled", clean.MetaTube.Enabled, "boolean", token);
         await StoreAsync(connection, transaction, "metadata.metatube.baseUrl", clean.MetaTube.BaseUrl, "string", token);
         await StoreAsync(connection, transaction, "metadata.metatube.timeoutSeconds", clean.MetaTube.TimeoutSeconds, "integer", token);
@@ -287,6 +295,12 @@ public sealed class SettingsSaveCoordinator(
         if (mediaStorageRootChanged || changed.Contains("dataBackup", StringComparer.Ordinal))
             SignalFnOSStorageReconcile();
         string message = "设置已保存。";
+        if (migrationSummary is { CopiedFiles: > 0 } or { UpdatedRows: > 0 })
+        {
+            string skipNote = migrationSummary.SkippedMissingFiles > 0 ? $"（跳过 {migrationSummary.SkippedMissingFiles} 条已失效记录）" : string.Empty;
+            string fnosNote = IsFnOSManagedEnvironment() ? "，正在同步 NAS 挂载目录。" : "。";
+            message = $"设置已保存；已自动迁移 {migrationSummary.CopiedFiles} 个媒体资源文件、更新 {migrationSummary.UpdatedRows} 条记录{skipNote}{fnosNote}";
+        }
         if (amaneConfigSync is not null) {
             var sitesToSync = new List<string>();
             bool connectionChanged = beforeAmane.Enabled != cleanAmane.Enabled
@@ -322,6 +336,17 @@ public sealed class SettingsSaveCoordinator(
             Crawl4Ai = resolvedCrawl4Ai with { ApiKeyUpdateRequested = false },
             AiProvider = resolvedAiProvider with { ApiKeyUpdateRequested = false },
         }, changed, message);
+    }
+
+    private static bool IsFnOSManagedEnvironment() =>
+        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("LMM_FNOS_DATA_HOST_PATH"));
+
+    internal static string ResolvePostMigrationDbRoot(string newRootPath, bool? fnosManagedOverride = null)
+    {
+        bool fnosManaged = fnosManagedOverride ?? IsFnOSManagedEnvironment();
+        if (fnosManaged && newRootPath.Replace('\\', '/').Trim().StartsWith("/media-roots/", StringComparison.OrdinalIgnoreCase))
+            return "/media-storage";
+        return newRootPath;
     }
 
     private static void SignalFnOSStorageReconcile()

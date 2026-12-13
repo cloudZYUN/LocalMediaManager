@@ -81,6 +81,7 @@ public sealed record MetadataProviderContext(MetaTubeSettingsDto MetaTube, JavBu
     public bool AllowIncompleteCacheBypass { get; init; }
     public bool DiagnosticDryRun { get; init; }
     public Action<string>? RecordDiagnosticHint { get; init; }
+    public Action<TimeSpan>? RecordQueueWait { get; init; }
     public Action<MetadataCompletion>? Completion { get; init; }
     public ProviderNetworkSettingsDto NetworkSettings => Network ?? ProviderNetworkSettingsDto.Default;
 

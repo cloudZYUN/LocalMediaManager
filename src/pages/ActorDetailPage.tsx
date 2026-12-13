@@ -5,6 +5,7 @@ import AutoFixHighRoundedIcon from '@mui/icons-material/AutoFixHighRounded'
 import BadgeRoundedIcon from '@mui/icons-material/BadgeRounded'
 import BloodtypeRoundedIcon from '@mui/icons-material/BloodtypeRounded'
 import CakeRoundedIcon from '@mui/icons-material/CakeRounded'
+import CallMergeRoundedIcon from '@mui/icons-material/CallMergeRounded'
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded'
 import CollectionsRoundedIcon from '@mui/icons-material/CollectionsRounded'
 import ContentCopyRoundedIcon from '@mui/icons-material/ContentCopyRounded'
@@ -69,7 +70,7 @@ import { bridge, isUserStateOrPlaybackPath, LMM_DATA_CHANGED_EVENT, LMM_DELETION
 import { showToast } from '@/services/toast'
 import { commitActorAvatarSelection, pickActorAvatarForCrop, type PendingActorAvatarSelection } from '@/services/imageReplacement'
 import { actorAvatarUrl, invalidateActorAvatar, invalidateImageResource, prefetchMovieImageTickets } from '@/services/imageResources'
-import type { ActorCategory, ActorDetail, ActorProfileCandidate, ActorProfileFieldSource, MediaItem } from '@/types/media'
+import type { ActorCategory, ActorDetail, ActorProfileCandidate, ActorProfileFieldSource, EntityCard, MediaItem } from '@/types/media'
 import { copyTextToClipboard } from '@/utils/clipboard'
 import { localizeMetadataText } from '@/utils/metadataTermLabels'
 
@@ -1047,6 +1048,14 @@ export default function ActorDetailPage() {
   const [avatarVersion, setAvatarVersion] = useState(0)
   const [candidateDialog, setCandidateDialog] = useState<ActorProfileCandidate[]>()
   const [editOpen, setEditOpen] = useState(false)
+  const [mergeOpen, setMergeOpen] = useState(false)
+  const [mergeQuery, setMergeQuery] = useState('')
+  const [mergeResults, setMergeResults] = useState<EntityCard[]>([])
+  const [mergeSearching, setMergeSearching] = useState(false)
+  const [mergeTarget, setMergeTarget] = useState<EntityCard | null>(null)
+  const [mergePrimaryName, setMergePrimaryName] = useState('')
+  const [mergingActor, setMergingActor] = useState(false)
+  const [mergeError, setMergeError] = useState('')
   const setNotice = useCallback((msg: string) => { if (msg) showToast({ message: msg, severity: 'info' }) }, [])
   const [linkingMatched, setLinkingMatched] = useState(false)
   const [uploadingAvatar, setUploadingAvatar] = useState(false)
@@ -1077,7 +1086,30 @@ export default function ActorDetailPage() {
   }, [pendingAvatarUpload?.previewUrl])
 
   useEffect(() => {
-    if (editOpen || Boolean(candidateDialog) || coverPickerOpen || Boolean(pendingAvatarUpload)) return
+    if (!mergeOpen) return
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      setMergeSearching(true)
+      bridge.entities('actors', mergeQuery.trim(), 'count', 20, 0)
+        .then((page) => {
+          if (cancelled) return
+          setMergeResults(page.items.filter((item) => item.id !== actorId))
+        })
+        .catch((reason: Error) => {
+          if (!cancelled) setMergeError(reason.message)
+        })
+        .finally(() => {
+          if (!cancelled) setMergeSearching(false)
+        })
+    }, mergeQuery.trim() ? 220 : 0)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [actorId, mergeOpen, mergeQuery])
+
+  useEffect(() => {
+    if (editOpen || mergeOpen || Boolean(candidateDialog) || coverPickerOpen || Boolean(pendingAvatarUpload)) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey || event.key !== 'Escape') return
       if (document.querySelector('.MuiModal-root, .MuiPopover-root')) return
@@ -1088,7 +1120,7 @@ export default function ActorDetailPage() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [candidateDialog, coverPickerOpen, editOpen, navigate, pendingAvatarUpload])
+  }, [candidateDialog, coverPickerOpen, editOpen, mergeOpen, navigate, pendingAvatarUpload])
 
   const copyActorName = (value: string) => {
     if (!value) return
@@ -1099,6 +1131,12 @@ export default function ActorDetailPage() {
 
   useEffect(() => {
     setEditOpen(false)
+    setMergeOpen(false)
+    setMergeQuery('')
+    setMergeResults([])
+    setMergeTarget(null)
+    setMergePrimaryName('')
+    setMergeError('')
     setAliasesExpanded(false)
     setBioExpanded(false)
     setBioOverflowing(false)
@@ -1202,7 +1240,7 @@ export default function ActorDetailPage() {
     onNotice: (message) => { if (message) setNotice(message) },
     onBatchUpdated: refreshActorAndWall,
     enableEditEscape: true,
-    hasBlockingModal: Boolean(editOpen) || Boolean(candidateDialog) || coverPickerOpen || Boolean(pendingAvatarUpload),
+    hasBlockingModal: Boolean(editOpen) || mergeOpen || Boolean(candidateDialog) || coverPickerOpen || Boolean(pendingAvatarUpload),
   })
   const { selected } = controls
 
@@ -1607,6 +1645,20 @@ export default function ActorDetailPage() {
         <ListItemIcon sx={{ minWidth: 32 }}><LinkRoundedIcon fontSize="small"/></ListItemIcon>
         <ListItemText primary={linkingMatched ? '扫描关联中…' : '扫描关联匹配影片'}/>
       </MenuItem>
+      <MenuItem
+        disabled={!actor || mergingActor}
+        onClick={() => {
+          setMoreMenuAnchor(null)
+          setMergeQuery('')
+          setMergeTarget(null)
+          setMergePrimaryName('')
+          setMergeError('')
+          setMergeOpen(true)
+        }}
+      >
+        <ListItemIcon sx={{ minWidth: 32 }}><CallMergeRoundedIcon fontSize="small"/></ListItemIcon>
+        <ListItemText primary="合并到其他演员…"/>
+      </MenuItem>
     </Menu>
 
     {completionMessage && (
@@ -1995,5 +2047,139 @@ export default function ActorDetailPage() {
       }}
       onError={(message) => { setCompletionTone('error'); setCompletionMessage(message) }}
     />
+
+    <Dialog
+      open={mergeOpen}
+      onClose={() => { if (!mergingActor) setMergeOpen(false) }}
+      fullWidth
+      maxWidth="sm"
+    >
+      <DialogTitle>合并演员「{actor?.name}」</DialogTitle>
+      <DialogContent dividers>
+        <Stack spacing={2}>
+          <Alert severity="info">
+            将当前演员与目标演员合并为同一档案：关联影片、别名、档案字段、头像与收藏都会自动合并去重，不删任何影片文件。
+          </Alert>
+          {mergeError && <Alert severity="error" onClose={() => setMergeError('')}>{mergeError}</Alert>}
+          <TextField
+            autoFocus
+            fullWidth
+            size="small"
+            label="搜索要合并的目标演员（支持姓名或别名）"
+            placeholder="输入目标演员姓名或别名…"
+            value={mergeQuery}
+            onChange={(event) => setMergeQuery(event.target.value)}
+            slotProps={{
+              input: {
+                endAdornment: mergeSearching ? (
+                  <InputAdornment position="end"><CircularProgress size={16}/></InputAdornment>
+                ) : undefined,
+              },
+            }}
+          />
+          <Paper variant="outlined" sx={{ maxHeight: 240, overflow: 'auto', borderRadius: 2 }}>
+            {mergeResults.length === 0 ? (
+              <Box sx={{ p: 2, textAlign: 'center' }}>
+                <Typography variant="body2" color="text.secondary">
+                  {mergeSearching ? '搜索中…' : '未找到其他匹配演员'}
+                </Typography>
+              </Box>
+            ) : (
+              <List dense disablePadding>
+                {mergeResults.map((candidate) => {
+                  const selected = mergeTarget?.id === candidate.id
+                  return (
+                    <ListItemButton
+                      key={candidate.id}
+                      selected={selected}
+                      onClick={() => {
+                        setMergeTarget(candidate)
+                        setMergePrimaryName(candidate.name)
+                        setMergeError('')
+                      }}
+                    >
+                      <ListItemIcon sx={{ minWidth: 42 }}>
+                        <ResourceAvatar
+                          src={candidate.imageUrl || actorAvatarUrl(candidate.id)}
+                          alt={candidate.name}
+                          sx={{ width: 32, height: 32 }}
+                        >
+                          {candidate.name.slice(0, 1)}
+                        </ResourceAvatar>
+                      </ListItemIcon>
+                      <ListItemText
+                        primary={candidate.name}
+                        secondary={`${candidate.movieCount} 部影片`}
+                      />
+                    </ListItemButton>
+                  )
+                })}
+              </List>
+            )}
+          </Paper>
+          {mergeTarget && actor && (
+            <Stack spacing={1}>
+              <TextField
+                fullWidth
+                size="small"
+                label="合并后保留的主名称"
+                value={mergePrimaryName}
+                onChange={(event) => setMergePrimaryName(event.target.value)}
+                helperText="另一方的名称会自动写入别名，后续同步与查重均可识别。"
+              />
+              <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
+                <Typography variant="caption" color="text.secondary">快捷选用：</Typography>
+                <Chip
+                  size="small"
+                  label={`保留目标名：${mergeTarget.name}`}
+                  color={mergePrimaryName.trim() === mergeTarget.name ? 'primary' : 'default'}
+                  onClick={() => setMergePrimaryName(mergeTarget.name)}
+                />
+                <Chip
+                  size="small"
+                  label={`保留当前名：${actor.name}`}
+                  color={mergePrimaryName.trim() === actor.name ? 'primary' : 'default'}
+                  onClick={() => setMergePrimaryName(actor.name)}
+                />
+              </Stack>
+            </Stack>
+          )}
+        </Stack>
+      </DialogContent>
+      <DialogActions sx={{ px: 2.5, py: 1.5 }}>
+        <Button disabled={mergingActor} onClick={() => setMergeOpen(false)}>取消</Button>
+        <Button
+          variant="contained"
+          disabled={!actor || !mergeTarget || !mergePrimaryName.trim() || mergingActor}
+          onClick={async () => {
+            if (!actor || !mergeTarget || !mergePrimaryName.trim()) return
+            setMergingActor(true)
+            setMergeError('')
+            try {
+              const result = await bridge.mergeActors([actor.id, mergeTarget.id], mergePrimaryName.trim())
+              invalidateActorAvatar(actor.id)
+              invalidateActorAvatar(mergeTarget.id)
+              invalidateActorAvatar(result.targetId)
+              setMergeOpen(false)
+              showToast({ message: result.message || '已合并演员档案。', severity: 'success' })
+              if (result.targetId === actor.id) {
+                const refreshed = await bridge.actor(actor.id)
+                setActor(refreshed)
+                setAvatarVersion((v) => v + 1)
+                setWallReloadSignal((v) => v + 1)
+              } else {
+                navigate(`/actors/${result.targetId}`, { replace: true })
+              }
+            } catch (reason) {
+              setMergeError(reason instanceof Error ? reason.message : '合并演员失败。')
+            } finally {
+              setMergingActor(false)
+            }
+          }}
+        >
+          {mergingActor ? '合并中…' : '确认合并'}
+        </Button>
+      </DialogActions>
+    </Dialog>
   </Stack>
 }

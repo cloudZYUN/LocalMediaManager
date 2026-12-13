@@ -90,8 +90,16 @@ public sealed class AmaneConfigSyncService(
     internal const string SnapshotAppSettingKey = "metadata.amane.deepSyncRestoreSnapshot";
     private const double DeepSyncRequestTimeoutSeconds = 25;
     private const int DeepSyncMaxRetries = 1;
-    private const string DefaultFc2ClubHost = "fc2club.top";
     private const double DeepSyncFc2ClubRateLimit = 0.5;
+    private const double DeepSyncJavDbRateLimit = 0.5;
+    private const double DeepSyncJavBusRateLimit = 0.8;
+    private const double DeepSyncJavLibraryRateLimit = 0.5;
+    private static readonly (string SiteKey, string DefaultHost, double MaxRateLimit)[] DeepSyncRateLimitPolicies = [
+        ("fc2club", "fc2club.top", DeepSyncFc2ClubRateLimit),
+        ("javdb", "javdb.com", DeepSyncJavDbRateLimit),
+        ("javbus", "www.javbus.com", DeepSyncJavBusRateLimit),
+        ("javlibrary", "www.javlibrary.com", DeepSyncJavLibraryRateLimit),
+    ];
 
     private static readonly (string Key, string Label, Func<AmaneSiteCookiesDto, string> Read)[] SupportedSites = [
         ("javdb", "JavDB", static c => c.JavDb),
@@ -680,7 +688,7 @@ public sealed class AmaneConfigSyncService(
             activeDeepSyncCount = 1;
             if (log is not null) {
                 int siteTotal = deepRoutes.Values.SelectMany(static list => list).Distinct(StringComparer.OrdinalIgnoreCase).Count();
-                await log($"已临时开启 Amane 全站深度模式（覆盖 {deepRoutes.Count} 类路由 / {siteTotal} 个可用站点，单请求超时={deepTimeout:0}s，最大重试={deepMaxRetries}，fc2club 限速={DeepSyncFc2ClubRateLimit:0.##} req/s），结束后自动还原。", token);
+                await log($"已临时开启 Amane 全站深度模式（覆盖 {deepRoutes.Count} 类路由 / {siteTotal} 个可用站点，单请求超时={deepTimeout:0}s，最大重试={deepMaxRetries}，高敏站点限速：fc2club/javdb/javlibrary={DeepSyncJavDbRateLimit:0.##} req/s、javbus={DeepSyncJavBusRateLimit:0.##} req/s），结束后自动还原。", token);
             }
             return new DeepSyncLease(this);
         } finally {
@@ -790,27 +798,32 @@ public sealed class AmaneConfigSyncService(
             }
         }
 
-        var fc2ClubHosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { DefaultFc2ClubHost };
-        if (TryGetProperty(config, "scraping", out JsonElement scraping)
-            && TryGetProperty(scraping, "site_config", out JsonElement siteConfig)
-            && siteConfig.ValueKind == JsonValueKind.Object
-            && TryGetProperty(siteConfig, "fc2club", out JsonElement fc2ClubConfig)
-            && fc2ClubConfig.ValueKind == JsonValueKind.Object
-            && TryGetProperty(fc2ClubConfig, "base_url", out JsonElement baseUrlEl)
-            && baseUrlEl.ValueKind == JsonValueKind.String
-            && Uri.TryCreate(baseUrlEl.GetString()?.Trim(), UriKind.Absolute, out Uri? customUri)
-            && (customUri.Scheme == Uri.UriSchemeHttp || customUri.Scheme == Uri.UriSchemeHttps)
-            && !string.IsNullOrWhiteSpace(customUri.Host)) {
-            fc2ClubHosts.Add(customUri.Host.Trim().ToLowerInvariant());
-        }
+        JsonElement siteConfig = default;
+        bool hasSiteConfig = TryGetProperty(config, "scraping", out JsonElement scraping)
+            && TryGetProperty(scraping, "site_config", out siteConfig)
+            && siteConfig.ValueKind == JsonValueKind.Object;
 
-        foreach (string targetHost in fc2ClubHosts) {
-            string? existingKey = result.Keys.FirstOrDefault(k => k.Equals(targetHost, StringComparison.OrdinalIgnoreCase));
-            string resolvedKey = existingKey ?? targetHost;
-            if (result.TryGetValue(resolvedKey, out double existingLimit) && existingLimit > 0)
-                result[resolvedKey] = Math.Clamp(Math.Min(existingLimit, DeepSyncFc2ClubRateLimit), 0.1, 100);
-            else
-                result[resolvedKey] = DeepSyncFc2ClubRateLimit;
+        foreach ((string siteKey, string defaultHost, double maxLimit) in DeepSyncRateLimitPolicies) {
+            var targetHosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { defaultHost };
+            if (hasSiteConfig
+                && TryGetProperty(siteConfig, siteKey, out JsonElement perSiteConfig)
+                && perSiteConfig.ValueKind == JsonValueKind.Object
+                && TryGetProperty(perSiteConfig, "base_url", out JsonElement baseUrlEl)
+                && baseUrlEl.ValueKind == JsonValueKind.String
+                && Uri.TryCreate(baseUrlEl.GetString()?.Trim(), UriKind.Absolute, out Uri? customUri)
+                && (customUri.Scheme == Uri.UriSchemeHttp || customUri.Scheme == Uri.UriSchemeHttps)
+                && !string.IsNullOrWhiteSpace(customUri.Host)) {
+                targetHosts.Add(customUri.Host.Trim().ToLowerInvariant());
+            }
+
+            foreach (string targetHost in targetHosts) {
+                string? existingKey = result.Keys.FirstOrDefault(k => k.Equals(targetHost, StringComparison.OrdinalIgnoreCase));
+                string resolvedKey = existingKey ?? targetHost;
+                if (result.TryGetValue(resolvedKey, out double existingLimit) && existingLimit > 0)
+                    result[resolvedKey] = Math.Clamp(Math.Min(existingLimit, maxLimit), 0.1, 100);
+                else
+                    result[resolvedKey] = maxLimit;
+            }
         }
         return result;
     }

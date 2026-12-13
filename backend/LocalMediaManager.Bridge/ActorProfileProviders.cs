@@ -55,7 +55,7 @@ public sealed class ActorProfileProviderService(string databasePath, MetadataPro
                     attemptedSources.Add("AI");
                     candidates.Add(aiCandidate);
                 }
-            } catch (Exception error) when (error is not OperationCanceledException) {
+            } catch (Exception error) when (error is not OperationCanceledException || !cancellationToken.IsCancellationRequested) {
                 attemptedSources.Add("AI");
                 warnings.Add($"AI: {SafeError(error)}");
             }
@@ -68,7 +68,7 @@ public sealed class ActorProfileProviderService(string databasePath, MetadataPro
                     .Where(candidate => candidate.Confidence >= 0.85));
                 if (stopWhenComplete && HasCompleteCoreProfile(actor, candidates))
                     break;
-            } catch (Exception error) when (error is not OperationCanceledException) {
+            } catch (Exception error) when (error is not OperationCanceledException || !cancellationToken.IsCancellationRequested) {
                 string detail = SafeError(error);
                 string formatted = detail.StartsWith($"{provider.Name}:", StringComparison.OrdinalIgnoreCase)
                     || detail.StartsWith($"{provider.Name} ", StringComparison.OrdinalIgnoreCase)
@@ -349,7 +349,7 @@ public sealed class ActorProfileProviderService(string databasePath, MetadataPro
                                 await UpdateAvatarFetchStateAsync(actor.Id, "Ready", null, actorToken);
                             }
                         }
-                    } catch (Exception error) when (error is not OperationCanceledException) {
+                    } catch (Exception error) when (error is not OperationCanceledException || !actorToken.IsCancellationRequested) {
                         Interlocked.Increment(ref skipped);
                         string message = $"{actor.Name}: {SafeError(error)}";
                         warnings.Enqueue(message);
@@ -961,7 +961,9 @@ public sealed class AmaneActorProfileProvider(IHttpClientFactory? clients = null
 
 public sealed class MetaTubeActorProfileProvider(IHttpClientFactory? clients = null, MetadataProviderSettingsService? settingsService = null) : IActorProfileProvider
 {
-    private static readonly string[] ProviderPreference = ["Gfriends", "AVBASE", "XSlist", "JavDB", "FANZA"];
+    private static readonly string[] AvatarProviderPreference = ["Gfriends", "AVBASE", "XSlist", "JavDB", "FANZA"];
+    private static readonly string[] TextProviderPreference = ["XSlist", "AVBASE", "FANZA", "JavDB", "Gfriends"];
+    private static readonly TimeSpan PerRequestTimeout = TimeSpan.FromSeconds(15);
     public string Name => "MetaTube";
 
     public async Task<IReadOnlyList<ActorProfileCandidate>> SearchAsync(string name, IReadOnlyList<string> aliases,
@@ -990,14 +992,39 @@ public sealed class MetaTubeActorProfileProvider(IHttpClientFactory? clients = n
         }
         if (rawMatches.Count == 0) return [];
 
-        var ordered = rawMatches
+        var distinctMatches = rawMatches
             .DistinctBy(m => $"{m.Provider}\0{m.Id}", StringComparer.OrdinalIgnoreCase)
-            .OrderByDescending(m => m.Images.Length > 0)
-            .ThenBy(m => Array.FindIndex(ProviderPreference, p => p.Equals(m.Provider, StringComparison.OrdinalIgnoreCase)) is int idx && idx >= 0 ? idx : int.MaxValue)
-            .Take(2)
             .ToArray();
 
-        var candidates = new List<ActorProfileCandidate>();
+        static int RankOf(string[] pref, string provider) =>
+            Array.FindIndex(pref, p => p.Equals(provider, StringComparison.OrdinalIgnoreCase)) is int idx && idx >= 0
+                ? idx
+                : int.MaxValue;
+
+        // Separate avatar-rich selection (e.g. Gfriends) from text-profile selection
+        // (XSlist / AVBASE / FANZA / JavDB) so avatar-only Gfriends entries never
+        // crowd out text profile sources.
+        var bestAvatarMatch = distinctMatches
+            .Where(m => m.Images.Length > 0)
+            .OrderBy(m => RankOf(AvatarProviderPreference, m.Provider))
+            .FirstOrDefault();
+        var textMatches = distinctMatches
+            .Where(m => !m.Provider.Equals("Gfriends", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(m => RankOf(TextProviderPreference, m.Provider))
+            .ThenByDescending(m => m.Images.Length > 0)
+            .Take(2)
+            .ToList();
+
+        var ordered = new List<(string Provider, string Id, string Name, string? Homepage, string[] Images)>(textMatches);
+        if (!string.IsNullOrWhiteSpace(bestAvatarMatch.Provider)
+            && !ordered.Any(m => m.Provider.Equals(bestAvatarMatch.Provider, StringComparison.OrdinalIgnoreCase)
+                && m.Id.Equals(bestAvatarMatch.Id, StringComparison.OrdinalIgnoreCase))) {
+            ordered.Add(bestAvatarMatch);
+        }
+        if (ordered.Count == 0)
+            ordered.AddRange(distinctMatches.Take(2));
+
+        var fetched = new List<(string Provider, ActorProfileCandidate Candidate)>();
         Uri root = new(settings.BaseUrl);
         foreach (var match in ordered) {
             JsonElement? detail = null;
@@ -1009,7 +1036,7 @@ public sealed class MetaTubeActorProfileProvider(IHttpClientFactory? clients = n
             } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
                 throw;
             } catch {
-                // Fall back to search item images if detail call fails.
+                // Fall back to search item images if detail call fails or times out.
             }
 
             string[] detailImages = detail is JsonElement d1 ? Strings(d1, "images") : [];
@@ -1046,8 +1073,31 @@ public sealed class MetaTubeActorProfileProvider(IHttpClientFactory? clients = n
                 DebutDate: debutDate,
                 SourceUrl: httpSourceUrl);
             double confidence = Normalize(match.Name) == Normalize(name) ? 0.96 : 0.92;
-            candidates.Add(new(Name, match.Name, sourceUrl, confidence, profile,
-                $"MetaTube/{match.Provider} 命中；候选头像 {allDirect.Length} 张（优先走 MetaTube 代理缓存）。"));
+            fetched.Add((match.Provider, new(Name, match.Name, sourceUrl, confidence, profile,
+                $"MetaTube/{match.Provider} 命中；候选头像 {allDirect.Length} 张（优先走 MetaTube 代理缓存）。")));
+        }
+
+        // If a dedicated avatar provider (like Gfriends) returned an avatar, enrich
+        // the leading text-profile candidate so single-candidate auto-apply gets both
+        // rich bio/measurements/aliases and the best avatar without losing either.
+        var avatarDonor = fetched
+            .OrderBy(item => RankOf(AvatarProviderPreference, item.Provider))
+            .Select(item => item.Candidate.Profile)
+            .FirstOrDefault(p => !string.IsNullOrWhiteSpace(p.AvatarUrl));
+        var candidates = new List<ActorProfileCandidate>(fetched.Count);
+        foreach ((string provider, ActorProfileCandidate candidate) in fetched) {
+            if (avatarDonor is not null
+                && !provider.Equals("Gfriends", StringComparison.OrdinalIgnoreCase)
+                && string.IsNullOrWhiteSpace(candidate.Profile.AvatarUrl)) {
+                candidates.Add(candidate with {
+                    Profile = candidate.Profile with {
+                        AvatarUrl = avatarDonor.AvatarUrl,
+                        FallbackAvatarUrls = avatarDonor.FallbackAvatarUrls,
+                    },
+                });
+            } else {
+                candidates.Add(candidate);
+            }
         }
         return candidates;
     }
@@ -1081,12 +1131,18 @@ public sealed class MetaTubeActorProfileProvider(IHttpClientFactory? clients = n
 
     private static async Task<JsonDocument?> GetJsonAsync(HttpClient client, Uri uri, CancellationToken token)
     {
-        using HttpResponseMessage response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, token);
-        if (response.StatusCode == HttpStatusCode.NotFound) return null;
-        if (!response.IsSuccessStatusCode)
-            throw new HttpRequestException($"MetaTube 演员请求失败：HTTP {(int)response.StatusCode}");
-        await using Stream stream = await response.Content.ReadAsStreamAsync(token);
-        return await JsonDocument.ParseAsync(stream, cancellationToken: token);
+        using var callCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+        callCts.CancelAfter(PerRequestTimeout);
+        try {
+            using HttpResponseMessage response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, callCts.Token);
+            if (response.StatusCode == HttpStatusCode.NotFound) return null;
+            if (!response.IsSuccessStatusCode)
+                throw new HttpRequestException($"MetaTube 演员请求失败：HTTP {(int)response.StatusCode}");
+            await using Stream stream = await response.Content.ReadAsStreamAsync(callCts.Token);
+            return await JsonDocument.ParseAsync(stream, cancellationToken: callCts.Token);
+        } catch (OperationCanceledException error) when (!token.IsCancellationRequested) {
+            throw new TimeoutException($"MetaTube 演员请求超时（{(int)PerRequestTimeout.TotalSeconds}s）。", error);
+        }
     }
 
     private static string Normalize(string value) => Regex.Replace(value ?? "", @"[\s・･·（）()]", "").ToUpperInvariant();
@@ -1428,9 +1484,19 @@ public sealed class WikipediaJpActorProfileProvider(IHttpClientFactory? clients 
     {
         ProviderNetworkSettingsDto network = settingsService is null ? ProviderNetworkSettingsDto.Default : await settingsService.ReadNetworkAsync();
         using HttpClient client = MinnanoActorProfileProvider.ActorHttp(clients, Name, settings, network);
-        Uri uri = new(new Uri(settings.BaseUrl), $"w/api.php?action=query&generator=search&gsrsearch={Uri.EscapeDataString(name)}&gsrlimit=5&prop=extracts|info&exintro=1&explaintext=1&inprop=url&format=json&formatversion=2");
-        string json = await MinnanoActorProfileProvider.GetTextAsync(client, uri, settings, cancellationToken);
-        return WikipediaJpParser.Parse(json, name, aliases);
+        string[] searchTerms = new[] { name }.Concat(aliases)
+            .Select(term => term?.Trim() ?? "")
+            .Where(term => term.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(3)
+            .ToArray();
+        foreach (string term in searchTerms) {
+            Uri uri = new(new Uri(settings.BaseUrl), $"w/api.php?action=query&generator=search&gsrsearch={Uri.EscapeDataString(term)}&gsrlimit=5&prop=extracts|info|revisions&exintro=1&explaintext=1&inprop=url&rvprop=content&rvsection=0&rvslots=main&format=json&formatversion=2");
+            string json = await MinnanoActorProfileProvider.GetTextAsync(client, uri, settings, cancellationToken);
+            IReadOnlyList<ActorProfileCandidate> parsed = WikipediaJpParser.Parse(json, name, aliases);
+            if (parsed.Count > 0) return parsed;
+        }
+        return [];
     }
     public async Task<ProviderConnectionResult> TestConnectionAsync(WebMetadataSettingsDto settings, CancellationToken cancellationToken) =>
         await MinnanoActorProfileProvider.TestAsync(clients, Name, settings, cancellationToken, settingsService is null ? null : await settingsService.ReadNetworkAsync());
@@ -1474,32 +1540,217 @@ internal static class WikipediaJpParser
     {
         using JsonDocument document = JsonDocument.Parse(json);
         if (!document.RootElement.TryGetProperty("query", out JsonElement query) || !query.TryGetProperty("pages", out JsonElement pages) || pages.ValueKind != JsonValueKind.Array) return [];
-        var names = new[] { name }.Concat(aliases).Select(Normalize).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var names = new[] { name }.Concat(aliases).Select(Normalize).Where(n => n.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var results = new List<ActorProfileCandidate>();
         foreach (JsonElement page in pages.EnumerateArray()) {
             string title = page.TryGetProperty("title", out JsonElement titleValue) ? titleValue.GetString() ?? "" : "";
             string extract = page.TryGetProperty("extract", out JsonElement extractValue) ? extractValue.GetString() ?? "" : "";
-            if (!names.Contains(Normalize(title)) || IsDisambiguation(extract)) continue;
+            if (IsDisambiguation(extract)) continue;
+
+            string wikitext = ReadSection0Wikitext(page);
+            Dictionary<string, string> infobox = ParseInfobox(wikitext);
+            string baseTitle = StripDisambiguationSuffix(title);
+            string[] parsedAliases = ExtractAliases(infobox, title, baseTitle);
+
+            bool titleMatched = names.Contains(Normalize(title)) || names.Contains(Normalize(baseTitle));
+            bool aliasMatched = parsedAliases.Any(alias => names.Contains(Normalize(alias)));
+            if (!titleMatched && !aliasMatched) continue;
+
             string url = page.TryGetProperty("fullurl", out JsonElement urlValue) ? urlValue.GetString() ?? "" : "";
-            string? birth = Regex.Match(extract, @"(?<y>19\d{2}|20\d{2})年(?<m>\d{1,2})月(?<d>\d{1,2})日") is { Success: true } date
-                ? $"{date.Groups["y"].Value}-{int.Parse(date.Groups["m"].Value):00}-{int.Parse(date.Groups["d"].Value):00}" : null;
-            int? height = Regex.Match(extract, @"身長\s*(\d{3})\s*cm", RegexOptions.IgnoreCase) is { Success: true } heightMatch ? int.Parse(heightMatch.Groups[1].Value) : null;
-            string? birthplace = Regex.Match(extract, @"(?:出身地|出生地)[は:：\s]*([^。、\n]{2,40})") is { Success: true } place ? place.Groups[1].Value.Trim() : null;
-            string? measurements = Regex.Match(extract, @"(?:スリーサイズ|サイズ)[は:：\s]*([BＢ]?\s*\d{2,3}\s*(?:cm)?\s*(?:[\(（][A-NＡ-Ｎ](?:カップ)?[\)）])?\s*[-‐–/・\s]+[WＷ]?\s*\d{2,3}\s*(?:cm)?\s*[-‐–/・\s]+[HＨ]?\s*\d{2,3})") is { Success: true } measMatch
-                ? ActorProfileService.NormalizeMeasurements(measMatch.Groups[1].Value) : null;
-            string? bloodType = Regex.Match(extract, @"血液型[は:：\s]*([ABOＡＢＯ]{1,2})\s*型?") is { Success: true } bloodMatch
-                ? ActorProfileService.NormalizeBloodType(bloodMatch.Groups[1].Value) : null;
-            string? debutDate = null;
-            if (Regex.Match(extract, @"(19\d{2}|20\d{2})年(\d{1,2})月(?:(\d{1,2})日)?[^。\n]{0,24}デビュー") is { Success: true } debutBefore)
+
+            string? birth = ParseWikiDate(GetField(infobox, "生年月日", "誕生日"))
+                ?? ParseWikiDate(extract);
+            int? height = ParseHeight(GetField(infobox, "身長"))
+                ?? (Regex.Match(extract, @"身長\s*(\d{3})\s*cm", RegexOptions.IgnoreCase) is { Success: true } heightMatch ? int.Parse(heightMatch.Groups[1].Value) : null);
+            string? birthplace = CleanWikiValue(GetField(infobox, "出身地", "出生地"));
+            if (string.IsNullOrWhiteSpace(birthplace))
+                birthplace = Regex.Match(extract, @"(?:出身地|出生地)[は:：\s]*([^。、\n]{2,40})") is { Success: true } place ? place.Groups[1].Value.Trim() : null;
+
+            string? rawInfoboxMeas = CleanWikiValue(GetField(infobox, "スリーサイズ", "3サイズ", "サイズ"));
+            string? measurements = ActorProfileService.NormalizeMeasurements(rawInfoboxMeas);
+            if (measurements is null
+                && Regex.Match(extract, @"(?:スリーサイズ|サイズ)[は:：\s]*([BＢ]?\s*\d{2,3}\s*(?:cm)?\s*(?:[\(（][A-NＡ-Ｎ](?:カップ)?[\)）])?\s*[-‐–/・\s]+[WＷ]?\s*\d{2,3}\s*(?:cm)?\s*[-‐–/・\s]+[HＨ]?\s*\d{2,3})") is { Success: true } measMatch) {
+                measurements = ActorProfileService.NormalizeMeasurements(measMatch.Groups[1].Value);
+            }
+
+            string? cup = ParseCup(CleanWikiValue(GetField(infobox, "ブラのサイズ", "カップ", "カップサイズ")))
+                ?? ParseCup(rawInfoboxMeas)
+                ?? (Regex.Match(extract, @"([A-N])\s*カップ", RegexOptions.IgnoreCase) is { Success: true } extractCup ? extractCup.Groups[1].Value.ToUpperInvariant() : null);
+
+            string? bloodType = ActorProfileService.NormalizeBloodType(CleanWikiValue(GetField(infobox, "血液型")));
+            if (bloodType is null && Regex.Match(extract, @"血液型[は:：\s]*([ABOＡＢＯ]{1,2})\s*型?") is { Success: true } bloodMatch)
+                bloodType = ActorProfileService.NormalizeBloodType(bloodMatch.Groups[1].Value);
+
+            string? activityPeriod = CleanWikiValue(GetField(infobox, "活動期間"));
+            string? debutDate = ActorProfileService.NormalizeDebutDate(CleanWikiValue(GetField(infobox, "デビュー", "デビュー日", "デビュー年", "活動開始")));
+            if (debutDate is null && Regex.Match(extract, @"(19\d{2}|20\d{2})年(\d{1,2})月(?:(\d{1,2})日)?[^。\n]{0,24}デビュー") is { Success: true } debutBefore)
                 debutDate = ActorProfileService.NormalizeDebutDate(debutBefore.Value);
-            else if (Regex.Match(extract, @"デビュー[は:：\s]*(19\d{2}|20\d{2})年(?:(\d{1,2})月)?(?:(\d{1,2})日)?") is { Success: true } debutAfter)
+            else if (debutDate is null && Regex.Match(extract, @"デビュー[は:：\s]*(19\d{2}|20\d{2})年(?:(\d{1,2})月)?(?:(\d{1,2})日)?") is { Success: true } debutAfter)
                 debutDate = ActorProfileService.NormalizeDebutDate(debutAfter.Value);
+
+            // Include the canonical Wikipedia title as an alias when matched via former name / alias
+            var finalAliases = new List<string>(parsedAliases);
+            if (!string.IsNullOrWhiteSpace(baseTitle) && !Normalize(baseTitle).Equals(Normalize(name), StringComparison.OrdinalIgnoreCase))
+                finalAliases.Add(baseTitle);
+            string[] distinctAliases = finalAliases
+                .Where(a => !string.IsNullOrWhiteSpace(a) && !Normalize(a).Equals(Normalize(name), StringComparison.OrdinalIgnoreCase))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(16)
+                .ToArray();
+
             string description = extract.Length <= 500 ? extract : extract[..500];
-            results.Add(new("Wikipedia JP", title, url, 0.96, new(birth, height, null, birthplace, null, description, [],
-                Measurements: measurements, BloodType: bloodType, DebutDate: debutDate, SourceUrl: ActorProfileService.NormalizeSourceUrl(url))));
+            double confidence = titleMatched ? 0.96 : 0.92;
+            results.Add(new("Wikipedia JP", baseTitle.Length > 0 ? baseTitle : title, url, confidence, new(
+                birth, height, cup, birthplace, activityPeriod, description, distinctAliases,
+                Measurements: measurements, BloodType: bloodType, DebutDate: debutDate,
+                SourceUrl: ActorProfileService.NormalizeSourceUrl(url))));
         }
         return results;
     }
+
+    private static string ReadSection0Wikitext(JsonElement page)
+    {
+        if (!page.TryGetProperty("revisions", out JsonElement revisions) || revisions.ValueKind != JsonValueKind.Array)
+            return string.Empty;
+        foreach (JsonElement rev in revisions.EnumerateArray()) {
+            if (rev.ValueKind != JsonValueKind.Object) continue;
+            if (rev.TryGetProperty("slots", out JsonElement slots) && slots.ValueKind == JsonValueKind.Object
+                && slots.TryGetProperty("main", out JsonElement main) && main.ValueKind == JsonValueKind.Object
+                && main.TryGetProperty("content", out JsonElement content) && content.ValueKind == JsonValueKind.String)
+                return content.GetString() ?? string.Empty;
+            if (rev.TryGetProperty("content", out JsonElement direct) && direct.ValueKind == JsonValueKind.String)
+                return direct.GetString() ?? string.Empty;
+            if (rev.TryGetProperty("*", out JsonElement legacy) && legacy.ValueKind == JsonValueKind.String)
+                return legacy.GetString() ?? string.Empty;
+        }
+        return string.Empty;
+    }
+
+    internal static Dictionary<string, string> ParseInfobox(string wikitext)
+    {
+        var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(wikitext)) return fields;
+        Match start = Regex.Match(wikitext, @"\{\{\s*(?:AV女優|Infobox\b[^|\r\n]*|基礎情報\b[^|\r\n]*)", RegexOptions.IgnoreCase);
+        if (!start.Success) return fields;
+
+        int pos = start.Index + 2;
+        int depth = 1;
+        int end = wikitext.Length;
+        while (pos < wikitext.Length - 1 && depth > 0) {
+            if (wikitext[pos] == '{' && wikitext[pos + 1] == '{') { depth++; pos += 2; continue; }
+            if (wikitext[pos] == '}' && wikitext[pos + 1] == '}') { depth--; pos += 2; if (depth == 0) { end = pos - 2; break; } continue; }
+            pos++;
+        }
+        string block = wikitext[start.Index..Math.Min(end, wikitext.Length)];
+
+        // Split top-level parameters separated by '|' outside nested {{...}} and [[...]].
+        var parts = new List<string>();
+        int braceDepth = 0, bracketDepth = 0, partStart = 0;
+        for (int i = 0; i < block.Length; i++) {
+            char c = block[i];
+            char next = i + 1 < block.Length ? block[i + 1] : '\0';
+            if (c == '{' && next == '{') { braceDepth++; i++; continue; }
+            if (c == '}' && next == '}') { braceDepth = Math.Max(0, braceDepth - 1); i++; continue; }
+            if (c == '[' && next == '[') { bracketDepth++; i++; continue; }
+            if (c == ']' && next == ']') { bracketDepth = Math.Max(0, bracketDepth - 1); i++; continue; }
+            if (c == '|' && braceDepth == 1 && bracketDepth == 0) {
+                parts.Add(block[partStart..i]);
+                partStart = i + 1;
+            }
+        }
+        if (partStart < block.Length) parts.Add(block[partStart..]);
+
+        foreach (string rawPart in parts.Skip(1)) {
+            int eq = rawPart.IndexOf('=');
+            if (eq <= 0) continue;
+            string key = rawPart[..eq].Trim();
+            string value = rawPart[(eq + 1)..].Trim();
+            if (key.Length > 0 && value.Length > 0 && !fields.ContainsKey(key))
+                fields[key] = value;
+        }
+        return fields;
+    }
+
+    private static string? GetField(Dictionary<string, string> fields, params string[] keys)
+    {
+        foreach (string key in keys)
+            if (fields.TryGetValue(key, out string? value) && !string.IsNullOrWhiteSpace(value))
+                return value;
+        return null;
+    }
+
+    private static string? ParseWikiDate(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        Match tmpl = Regex.Match(raw, @"\{\{\s*(?:生年月日と年齢|Birth date and age|生年月日と年齢2|death date and age)[^|]*\|(?<y>19\d{2}|20\d{2})\|(?<m>\d{1,2})\|(?<d>\d{1,2})", RegexOptions.IgnoreCase);
+        if (tmpl.Success)
+            return $"{tmpl.Groups["y"].Value}-{int.Parse(tmpl.Groups["m"].Value):00}-{int.Parse(tmpl.Groups["d"].Value):00}";
+        Match jp = Regex.Match(raw, @"(?<y>19\d{2}|20\d{2})年\s*(?<m>\d{1,2})月\s*(?<d>\d{1,2})日");
+        if (jp.Success)
+            return $"{jp.Groups["y"].Value}-{int.Parse(jp.Groups["m"].Value):00}-{int.Parse(jp.Groups["d"].Value):00}";
+        Match iso = Regex.Match(raw, @"(?<y>19\d{2}|20\d{2})[-/](?<m>\d{1,2})[-/](?<d>\d{1,2})");
+        if (iso.Success)
+            return $"{iso.Groups["y"].Value}-{int.Parse(iso.Groups["m"].Value):00}-{int.Parse(iso.Groups["d"].Value):00}";
+        return null;
+    }
+
+    private static int? ParseHeight(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        string clean = CleanWikiValue(raw) ?? raw;
+        Match m = Regex.Match(clean, @"(?<!\d)(\d{3})(?:\.\d+)?\s*(?:cm|センチ)?", RegexOptions.IgnoreCase);
+        return m.Success && int.TryParse(m.Groups[1].Value, out int h) && h is >= 100 and <= 250 ? h : null;
+    }
+
+    private static string? ParseCup(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        Match m = Regex.Match(raw, @"(?<![A-Za-z])([A-N])(?=\s*(?:カップ|罩杯|[\)）])|(?![A-Za-z]))", RegexOptions.IgnoreCase);
+        return m.Success ? m.Groups[1].Value.ToUpperInvariant() : null;
+    }
+
+    private static string[] ExtractAliases(Dictionary<string, string> infobox, string title, string baseTitle)
+    {
+        var list = new List<string>();
+        foreach (string key in new[] { "別名", "旧芸名", "別名義", "愛称" }) {
+            if (!infobox.TryGetValue(key, out string? raw) || string.IsNullOrWhiteSpace(raw)) continue;
+            string pre = Regex.Replace(raw, @"<ref\b[^>]*>[\s\S]*?</ref>|<ref\b[^>]*/>|<!--[\s\S]*?-->", " ", RegexOptions.IgnoreCase);
+            pre = Regex.Replace(pre, @"<br\s*/?>", "\n", RegexOptions.IgnoreCase);
+            pre = Regex.Replace(pre, @"\{\{\s*(?:ubl|unbulleted list|plainlist|hlist|flatlist)\s*\|([\s\S]*?)\}\}", "$1", RegexOptions.IgnoreCase);
+            foreach (string token in pre.Split(['\n', '、', '，', ',', '/', '／', '|', '*'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) {
+                string? cleaned = CleanWikiValue(token);
+                if (string.IsNullOrWhiteSpace(cleaned)) continue;
+                // Remove trailing explanatory notes like "(旧名)" or "（2020年まで）"
+                cleaned = Regex.Replace(cleaned, @"\s*[\(（][^\)）]{1,24}[\)）]\s*$", "").Trim();
+                if (cleaned.Length is < 2 or > 40) continue;
+                if (Normalize(cleaned) == Normalize(title) || Normalize(cleaned) == Normalize(baseTitle)) continue;
+                list.Add(cleaned);
+            }
+        }
+        return list.Distinct(StringComparer.OrdinalIgnoreCase).Take(16).ToArray();
+    }
+
+    private static string? CleanWikiValue(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        string s = Regex.Replace(raw, @"<ref\b[^>]*>[\s\S]*?</ref>|<ref\b[^>]*/>|<!--[\s\S]*?-->", "", RegexOptions.IgnoreCase);
+        s = Regex.Replace(s, @"<br\s*/?>", " ", RegexOptions.IgnoreCase);
+        s = Regex.Replace(s, @"<[^>]+>", "");
+        // Unwrap [[Target|Label]] -> Label and [[Target]] -> Target
+        s = Regex.Replace(s, @"\[\[[^|\]]+\|([^\]]+)\]\]", "$1");
+        s = Regex.Replace(s, @"\[\[([^\]]+)\]\]", "$1");
+        // Unwrap common Japanese location/flag templates like {{JPN}} or {{仮リンク|表示|...}}
+        s = Regex.Replace(s, @"\{\{\s*仮リンク\|([^|\}]+)[^}]*\}\}", "$1");
+        s = Regex.Replace(s, @"\{\{\s*(?:JPN|Flagicon[^}]*|efn[^}]*|要出典[^}]*)\s*\}\}", "", RegexOptions.IgnoreCase);
+        s = Regex.Replace(s, @"\{\{[^}]*\}\}", "");
+        s = s.Replace("'''", "").Replace("''", "");
+        s = Regex.Replace(s, @"\s+", " ").Trim();
+        return s.Length == 0 ? null : s;
+    }
+
+    private static string StripDisambiguationSuffix(string title) =>
+        Regex.Replace(title ?? "", @"\s*[\(（]\s*(?:AV女優|女優|タレント|モデル|グラビアアイドル)\s*[\)）]\s*$", "").Trim();
+
     private static string Normalize(string value) => Regex.Replace(value ?? "", @"[\s・･·（）()]", "").ToUpperInvariant();
     private static bool IsDisambiguation(string value) => value.Contains("曖昧さ回避", StringComparison.Ordinal) || value.Contains("同名", StringComparison.Ordinal) && value.Length < 150;
 }

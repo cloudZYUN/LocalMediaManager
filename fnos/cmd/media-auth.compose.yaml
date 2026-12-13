@@ -28,6 +28,9 @@ services:
         max-file: "3"
     expose:
       - "47831"
+      - "47839"
+    ports:
+      - "0.0.0.0:47839:47839"
     entrypoint: ["/bin/sh", "/app/target/docker/server-entrypoint.sh"]
     environment:
       LMM_BRIDGE_URL: http://0.0.0.0:47831

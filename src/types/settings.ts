@@ -272,6 +272,27 @@ export interface PerformanceDiagnosticsStart {
 export interface UpdateCheckResult {
   currentVersion: string; status: 'up-to-date' | 'update-available' | 'network-error' | 'invalid-response' | 'current-newer'
   message: string; latestVersion?: string; releaseUrl?: string; releaseNotes?: string; checkedAt: string
+  installerDownloadUrl?: string; installerFileName?: string; installerSizeBytes?: number; installerSha256?: string
+}
+export interface DesktopUpdateDownloadCommand {
+  downloadUrl: string
+  fileName: string
+  expectedSha256: string
+  version?: string
+  expectedSizeBytes?: number
+}
+export interface DesktopUpdateDownloadStatus {
+  state: 'idle' | 'downloading' | 'verifying' | 'ready' | 'failed' | 'cancelled'
+  version?: string
+  fileName?: string
+  filePath?: string
+  downloadedBytes: number
+  totalBytes?: number
+  progress: number
+  expectedSha256?: string
+  actualSha256?: string
+  error?: string
+  updatedAt: string
 }
 export interface FfmpegToolStatus {
   found: boolean

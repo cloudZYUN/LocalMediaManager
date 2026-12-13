@@ -496,10 +496,10 @@ public sealed class AmaneConfigSyncTests : IAsyncLifetime
         long taskId = Assert.Single(launched.TaskIds);
         Assert.DoesNotContain("POST /api/tasks/batch/submit", requests);
 
-        using var workerCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var workerCts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         await executor.StartAsync(workerCts.Token);
         string status = "Timeout";
-        for (int i = 0; i < 100; i++) {
+        for (int i = 0; i < 300; i++) {
             await Task.Delay(50);
             await using var conn = new SqliteConnection($"Data Source={Database}");
             await conn.OpenAsync();
@@ -634,7 +634,8 @@ public sealed class AmaneConfigSyncTests : IAsyncLifetime
             {
               "scraping": {
                 "site_config": {
-                  "fc2club": { "base_url": "https://mirror.fc2club.example/path" }
+                  "fc2club": { "base_url": "https://mirror.fc2club.example/path" },
+                  "javbus": { "base_url": "https://mirror.javbus.example/" }
                 }
               }
             }
@@ -643,13 +644,105 @@ public sealed class AmaneConfigSyncTests : IAsyncLifetime
             ["javdb.com"] = 3.0,
             ["mirror.fc2club.example"] = 0.2,
             ["fc2club.top"] = 2.0,
+            ["www.javbus.com"] = 2.5,
+            ["www.javlibrary.com"] = 1.5,
+            ["other.site.example"] = 4.0,
         };
 
         Dictionary<string, double> result = AmaneConfigSyncService.BuildDeepRateLimits(doc.RootElement, existing);
 
-        Assert.Equal(3.0, result["javdb.com"]);
+        Assert.Equal(0.5, result["javdb.com"]);
         Assert.Equal(0.2, result["mirror.fc2club.example"]);
         Assert.Equal(0.5, result["fc2club.top"]);
+        Assert.Equal(0.8, result["www.javbus.com"]);
+        Assert.Equal(0.8, result["mirror.javbus.example"]);
+        Assert.Equal(0.5, result["www.javlibrary.com"]);
+        Assert.Equal(4.0, result["other.site.example"]);
+    }
+
+    [Fact]
+    public async Task NonOverwriteSyncReplacesSuffixedPlaceholderTitleViaBufferedWriter()
+    {
+        var at = DateTimeOffset.UtcNow.ToString("O");
+        await using (var conn = new SqliteConnection($"Data Source={Database}")) {
+            await conn.OpenAsync();
+            await using var tx = conn.BeginTransaction();
+            await MetadataProviderSettingsService.StoreAsync(conn, tx, "metadata.amane.enabled", true, "boolean");
+            await MetadataProviderSettingsService.StoreAsync(conn, tx, "metadata.amane.baseUrl", "http://amane.local:18086/", "string");
+            await MetadataProviderSettingsService.StoreAsync(conn, tx, "metadata.amane.apiToken", "tok-1", "string");
+            await MetadataProviderSettingsService.StoreAsync(conn, tx, "metadata.amane.downloadImages", false, "boolean");
+            await MetadataProviderSettingsService.StoreAsync(conn, tx, "metadata.metatube.enabled", false, "boolean");
+            await MetadataProviderSettingsService.StoreAsync(conn, tx, "metadata.javbus.enabled", false, "boolean");
+            await tx.CommitAsync();
+
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO Libraries(Id,Name,LibraryType,IsEnabled,CreatedAt,UpdatedAt)
+                VALUES(2,'Std','Standard',1,$at,$at);
+                INSERT INTO Movies(Id,Code,Title,DurationSeconds,IsScraped,ScrapeStatus,LegacySource,CreatedAt,UpdatedAt)
+                VALUES(2,'DEMO-777','DEMO-777_UNC',0,0,'pending','Test',$at,$at);
+                INSERT INTO MediaFiles(Id,MovieId,LibraryId,FilePath,NormalizedPath,FileName,Extension,FileSize,MediaType,SourceType,IsPrimary,ExistsState,CreatedAt,UpdatedAt)
+                VALUES(2,2,2,'Z:\Videos\DEMO-777_UNC.mp4','z:\videos\demo-777_unc.mp4','DEMO-777_UNC.mp4','.mp4',1024,'Video','Local',1,'Present',$at,$at);
+                """;
+            cmd.Parameters.AddWithValue("$at", at);
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        var factory = new TestHttpClientFactory(request => {
+            string path = request.RequestUri!.AbsolutePath;
+            if (request.Method == HttpMethod.Post && path == "/api/tasks")
+                return Task.FromResult(Json("""{"id":901,"type":"scrape","status":"queued","payload":{"number":"DEMO-777"},"result":null}"""));
+            if (path == "/api/tasks/901")
+                return Task.FromResult(Json("""{"id":901,"type":"scrape","status":"done","payload":{"number":"DEMO-777"},"result":{"type":"scrape","metadata_id":902,"outcomes":[{"site":"dmm","outcome":"ok"}]}}"""));
+            if (path == "/api/metadata/902")
+                return Task.FromResult(Json("""{"metadata":{"id":902,"number":"DEMO-777","title":"真正的完整中文标题","original_title":"Original Title","maker":"Studio","release":"2026-01-01","actors":["Lead Actress"],"genres":["Drama"]}}"""));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        });
+
+        var settingsService = new MetadataProviderSettingsService(Database);
+        var pathResolver = new MediaStoragePathResolver(Database, InstallRoot);
+        var amaneProvider = new AmaneProvider(factory);
+        var metaTubeProvider = new MetaTubeProvider(factory);
+        var javBusProvider = new JavBusProvider(factory);
+        var extractor = new MovieNumberExtractor(FindMovieNumberRules());
+        var manager = new ProviderManager(new IMetadataProvider[] { amaneProvider, metaTubeProvider, javBusProvider }, extractor);
+        var composite = new CompositeMetadataProvider(manager, amaneProvider, metaTubeProvider, javBusProvider, extractor);
+        var diagnostics = new ProviderDiagnosticsService(settingsService, metaTubeProvider, javBusProvider, enableNetworkFiltering: false, providerManager: manager, amaneMovie: amaneProvider);
+        await using var logs = new TaskLogService(Database);
+        var writer = new MetadataWriteService(Database);
+        var mainWriter = new MainWriter();
+        var buffer = new MetadataBackgroundBufferService(Database, writer, mainWriter);
+        var executor = new MetadataSyncExecutor(
+            Database, pathResolver, settingsService, diagnostics, composite, writer,
+            new ImageDownloadService(factory), new NfoService(Database, pathResolver), logs,
+            movieNumberExtractor: extractor, httpClients: factory, buffer: buffer);
+
+        SyncBatchLaunchResult launched = await executor.EnqueueBatchAsync([2], deepRetry: false);
+        long taskId = Assert.Single(launched.TaskIds);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await buffer.StartAsync(cts.Token);
+        await executor.StartAsync(cts.Token);
+        string status = "Timeout";
+        for (int i = 0; i < 200; i++) {
+            await Task.Delay(50);
+            await using var conn = new SqliteConnection($"Data Source={Database}");
+            await conn.OpenAsync();
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT Status FROM Tasks WHERE Id=$id";
+            cmd.Parameters.AddWithValue("$id", taskId);
+            status = (await cmd.ExecuteScalarAsync())?.ToString() ?? "";
+            if (status is "Completed" or "CompletedWithWarnings" or "Failed" or "NoResult" or "Blocked") break;
+        }
+        await executor.StopAsync(CancellationToken.None);
+        await buffer.StopAsync(CancellationToken.None);
+
+        Assert.True(status is "Completed" or "CompletedWithWarnings", $"Unexpected status: {status}");
+        await using var verify = new SqliteConnection($"Data Source={Database}");
+        await verify.OpenAsync();
+        await using var check = verify.CreateCommand();
+        check.CommandText = "SELECT Title FROM Movies WHERE Id=2";
+        Assert.Equal("真正的完整中文标题", (await check.ExecuteScalarAsync())?.ToString());
     }
 
     private sealed class SiteProbeStubHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler

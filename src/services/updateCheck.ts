@@ -2,6 +2,7 @@ import { bridge } from '@/services/bridge'
 import { clientCapabilities } from '@/services/clientPlatform'
 import { desktopPlatform } from '@/services/desktopPlatform'
 import type { UpdateCheckResult } from '@/types/settings'
+import { buildFeedbackUrl, type FeedbackTemplateKind } from '@/utils/feedbackLinks'
 export {
   DEFAULT_RELEASES_URL,
   UPDATE_PROMPT_DISMISSED_STORAGE_KEY,
@@ -45,4 +46,18 @@ export function openExternalUrl(url: string): void {
     return
   }
   window.open(url, '_blank', 'noopener,noreferrer')
+}
+
+export function openFeedbackPage(options?: {
+  template?: FeedbackTemplateKind
+  version?: string
+  fnosManaged?: boolean
+  isMobile?: boolean
+}): void {
+  const caps = clientCapabilities()
+  openExternalUrl(buildFeedbackUrl({
+    ...options,
+    isDesktop: caps.isDesktop,
+    isRemoteServer: caps.isRemoteServer,
+  }))
 }

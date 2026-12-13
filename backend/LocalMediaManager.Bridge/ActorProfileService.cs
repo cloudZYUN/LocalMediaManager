@@ -204,7 +204,7 @@ public sealed class ActorProfileService(string databasePath)
         if (string.IsNullOrWhiteSpace(value)) return null;
         string normalized = ToAsciiWidth(value).Trim();
         normalized = Regex.Replace(normalized, @"[\(（]\s*[A-N]\s*(?:カップ|罩杯)?\s*[\)）]", " ", RegexOptions.IgnoreCase);
-        normalized = Regex.Replace(normalized, @"\bcm\b", "", RegexOptions.IgnoreCase);
+        normalized = Regex.Replace(normalized, @"\bcm\b", "", RegexOptions.IgnoreCase).Trim();
 
         Match bMatch = Regex.Match(normalized, @"(?<![A-Za-z])B\s*[:=]?\s*(\d{2,3})(?![\d.])", RegexOptions.IgnoreCase);
         Match wMatch = Regex.Match(normalized, @"(?<![A-Za-z])W\s*[:=]?\s*(\d{2,3})(?![\d.])", RegexOptions.IgnoreCase);

@@ -254,6 +254,155 @@ public sealed class ActorProfileProviderTests
         Assert.Equal("https://ja.wikipedia.org/wiki/%E6%96%B0%E4%BA%95", wkRes.Profile.SourceUrl);
     }
 
+    [Fact]
+    public async Task WikipediaJpParsesAvActressInfoboxMeasurementsCupAndFormerAliases()
+    {
+        const string wikitext = """
+            {{AV女優
+            | 名前 = つばさ舞
+            | 別名 = [[旧芸名テスト]]（旧名）<br />舞ちゃん
+            | 生年月日 = {{生年月日と年齢|2000|3|15}}
+            | 出身地 = {{JPN}} [[東京都]]
+            | 血液型 = O型
+            | 身長 = 165 cm
+            | スリーサイズ = 90 - 58 - 88 cm
+            | ブラのサイズ = G
+            | デビュー = 2021年8月
+            | 活動期間 = 2021年 -
+            }}
+            '''つばさ 舞'''は日本の女優。
+            """;
+        string payload = System.Text.Json.JsonSerializer.Serialize(new {
+            query = new {
+                pages = new[] {
+                    new {
+                        title = "つばさ舞 (AV女優)",
+                        fullurl = "https://ja.wikipedia.org/wiki/%E3%81%A4%E3%81%B0%E3%81%95%E8%88%9E",
+                        extract = "つばさ舞は日本の女優。",
+                        revisions = new[] {
+                            new {
+                                slots = new {
+                                    main = new {
+                                        content = wikitext,
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        });
+        var wiki = new WikipediaJpActorProfileProvider(Factory(_ => Ok(payload, "application/json")));
+
+        ActorProfileCandidate candidate = Assert.Single(await wiki.SearchAsync(
+            "つばさ舞", [], SettingsDefaults.WikipediaJp with { Enabled = true }, CancellationToken.None));
+
+        Assert.Equal("2000-03-15", candidate.Profile.BirthDate);
+        Assert.Equal(165, candidate.Profile.HeightCm);
+        Assert.Equal("G", candidate.Profile.Cup);
+        Assert.Equal("B90 / W58 / H88", candidate.Profile.Measurements);
+        Assert.Equal("O", candidate.Profile.BloodType);
+        Assert.Equal("東京都", candidate.Profile.BirthPlace);
+        Assert.Equal("2021-08", candidate.Profile.DebutDate);
+        Assert.Equal("2021年 -", candidate.Profile.ActivityPeriod);
+        Assert.NotNull(candidate.Profile.Aliases);
+        Assert.Contains("旧芸名テスト", candidate.Profile.Aliases);
+        Assert.Contains("舞ちゃん", candidate.Profile.Aliases);
+    }
+
+    [Fact]
+    public async Task MetaTubeSeparatesGfriendsAvatarFromTextProfileSourcesAndIsolatesTimeouts()
+    {
+        var metaTube = new MetaTubeActorProfileProvider(Factory(request => request.RequestUri!.PathAndQuery switch {
+            "/v1/actors/search?q=%E6%98%9F%E9%87%8E&fallback=True" => Ok("""
+                {
+                  "data": [
+                    {"id":"gf-1","name":"星野","provider":"Gfriends","images":["https://gf.example/avatar.jpg"]},
+                    {"id":"gf-2","name":"星野","provider":"Gfriends","images":["https://gf.example/avatar2.jpg"]},
+                    {"id":"xs-1","name":"星野","provider":"XSlist","images":[]}
+                  ]
+                }
+                """, "application/json"),
+            "/v1/actors/XSlist/xs-1?lazy=True" => Ok("""
+                {"data":{"id":"xs-1","name":"星野","provider":"XSlist","homepage":"https://xslist.example/xs-1","height":162,"cup_size":"E","measurements":"B86 W57 H86","blood_type":"A","aliases":["旧星野"],"images":[]}}
+                """, "application/json"),
+            "/v1/actors/Gfriends/gf-1?lazy=True" => Ok("""
+                {"data":{"id":"gf-1","name":"星野","provider":"Gfriends","images":["https://gf.example/avatar.jpg"]}}
+                """, "application/json"),
+            _ => throw new InvalidOperationException(request.RequestUri.PathAndQuery),
+        }));
+
+        IReadOnlyList<ActorProfileCandidate> results = await metaTube.SearchAsync(
+            "星野", [], new(true, 1, "http://mt.test/", 30, 0, "", true, true), CancellationToken.None);
+
+        Assert.True(results.Count >= 1);
+        ActorProfileCandidate lead = results[0];
+        Assert.Equal("B86 / W57 / H86", lead.Profile.Measurements);
+        Assert.Equal("E", lead.Profile.Cup);
+        Assert.NotNull(lead.Profile.Aliases);
+        Assert.Contains("旧星野", lead.Profile.Aliases);
+        Assert.NotNull(lead.Profile.AvatarUrl);
+        Assert.Contains("Gfriends/gf-1", lead.Profile.AvatarUrl!);
+    }
+
+    [Fact]
+    public async Task PreviewCoreIsolatesProviderTaskCanceledTimeoutSoWikipediaStillRuns()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "lmm-actor-timeout-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try {
+            string dbPath = Path.Combine(tempDir, "test.db");
+            await using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath}")) {
+                await conn.OpenAsync();
+                foreach (string file in new[] { "0001_InitialSchema.sql", "0003_UserStateAuditAndRatingMemory.sql", "0005_MetadataSyncWorkflow.sql", "0006_ImageAssetWorkflow.sql", "0014_ActorProfileFields.sql", "0043_ActorProfileExtendedFields.sql" }) {
+                    await using var mig = conn.CreateCommand();
+                    mig.CommandText = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "migrations", file));
+                    await mig.ExecuteNonQueryAsync();
+                }
+                await using var cmd = conn.CreateCommand();
+                cmd.CommandText = "INSERT INTO Actors(Id,Name,NormalizedName,LegacySource,CreatedAt,UpdatedAt) VALUES(1,'星野','星野','Test','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')";
+                await cmd.ExecuteNonQueryAsync();
+            }
+            var settingsSvc = new MetadataProviderSettingsService(dbPath);
+            var failingMetaTube = new MetaTubeActorProfileProvider(new ThrowingFactory(() => new TaskCanceledException("Simulated 15s HTTP timeout")));
+            var okWiki = new WikipediaJpActorProfileProvider(Factory(_ => Ok("""
+                {"query":{"pages":[{"title":"星野","fullurl":"https://ja.wikipedia.org/wiki/%E6%98%9F%E9%87%8E","extract":"星野（2001年5月6日 - ）。身長 160 cm。"}]}}
+                """, "application/json")));
+            var minnano = new MinnanoActorProfileProvider(Factory(_ => Ok("")));
+            var profileSvc = new ActorProfileService(dbPath);
+            var service = new ActorProfileProviderService(dbPath, settingsSvc, minnano, okWiki, profileSvc, metaTube: failingMetaTube);
+
+            // Enable MetaTube at priority 1 (before Wikipedia JP at priority 2)
+            await using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath}")) {
+                await conn.OpenAsync();
+                await using var tx = conn.BeginTransaction();
+                await MetadataProviderSettingsService.StoreAsync(conn, tx, "metadata.metatube.enabled", true, "boolean");
+                await MetadataProviderSettingsService.StoreAsync(conn, tx, "metadata.metatube.baseUrl", "http://mt.test/", "string");
+                await MetadataProviderSettingsService.StoreAsync(conn, tx, "metadata.minnano.enabled", false, "boolean");
+                await MetadataProviderSettingsService.StoreAsync(conn, tx, "metadata.wikipediaJp.enabled", true, "boolean");
+                await tx.CommitAsync();
+            }
+
+            ActorProfilePreview preview = await service.PreviewAsync(1, null, CancellationToken.None);
+
+            Assert.Contains(preview.Candidates, c => c.Source == "Wikipedia JP" && c.Profile.BirthDate == "2001-05-06");
+            Assert.Contains(preview.Warnings, w => w.Contains("MetaTube", StringComparison.OrdinalIgnoreCase));
+        } finally {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(tempDir, true); } catch { }
+        }
+    }
+
+    private sealed class ThrowingFactory(Func<Exception> create) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(new ThrowingHandler(create));
+    }
+    private sealed class ThrowingHandler(Func<Exception> create) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromException<HttpResponseMessage>(create());
+    }
+
     private static FakeFactory Factory(Func<HttpRequestMessage, HttpResponseMessage> handler) => new(handler);
     private static HttpResponseMessage Ok(string value, string mediaType = "text/html") => new(HttpStatusCode.OK) { Content = new StringContent(value, Encoding.UTF8, mediaType) };
     private sealed class FakeFactory(Func<HttpRequestMessage, HttpResponseMessage> handler) : IHttpClientFactory

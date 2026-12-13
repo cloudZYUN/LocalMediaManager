@@ -2,6 +2,7 @@ import SearchRoundedIcon from '@mui/icons-material/SearchRounded'
 import LockRoundedIcon from '@mui/icons-material/LockRounded'
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded'
 import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded'
+import FeedbackOutlinedIcon from '@mui/icons-material/FeedbackOutlined'
 import { Alert, Badge, BottomNavigation, BottomNavigationAction, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider, Drawer, IconButton, InputAdornment, List, ListItemButton, ListItemIcon, ListItemText, Menu, MenuItem, OutlinedInput, Paper, Stack, Typography, useMediaQuery } from '@mui/material'
 import { alpha } from '@mui/material/styles'
 import { FormEvent, ReactNode, useEffect, useRef, useState } from 'react'
@@ -16,7 +17,8 @@ import { clearActivePlayback, playMovie, resolvePlaybackUrl, type WebPlaybackLau
 import { launchExternalWebPlayer, type ExternalWebPlayerKind } from '@/services/externalPlayerLinks'
 import { attachMediaSource } from '@/services/hlsPlayer'
 import { tryOpenInFnosNativePlayer } from '@/services/fnosHostPlayback'
-import { DEFAULT_RELEASES_URL, dismissUpdateDialogForVersion, getCachedUpdateCheckResult, LMM_UPDATE_CHECK_EVENT, openExternalUrl, runStartupUpdateCheckOnce, shouldShowUpdateDialog, snoozeUpdateDialogForSession } from '@/services/updateCheck'
+import { DEFAULT_RELEASES_URL, dismissUpdateDialogForVersion, getCachedUpdateCheckResult, LMM_UPDATE_CHECK_EVENT, openExternalUrl, openFeedbackPage, runStartupUpdateCheckOnce, shouldShowUpdateDialog, snoozeUpdateDialogForSession } from '@/services/updateCheck'
+import { DesktopOneClickUpdateButton, DesktopUpdateProgressPanel, useDesktopOneClickUpdate } from '@/components/DesktopUpdateAction'
 import type { BridgeHealth, VideoSubtitleTrack } from '@/types/media'
 import type { PlaybackSettings, UpdateCheckResult } from '@/types/settings'
 import { clientCapabilities } from '@/services/clientPlatform'
@@ -41,6 +43,7 @@ export default function AppShell(){
   const [activeTaskCount, setActiveTaskCount] = useState(0)
   const [updateNotice, setUpdateNotice] = useState<UpdateCheckResult | undefined>(() => getCachedUpdateCheckResult())
   const [updateDialogOpen, setUpdateDialogOpen] = useState(false)
+  const desktopUpdate = useDesktopOneClickUpdate(updateNotice)
   const [webPlayback, setWebPlayback] = useState<WebPlaybackLaunchDetail>()
   const [mobileExternalMenuAnchor, setMobileExternalMenuAnchor] = useState<HTMLElement | null>(null)
   const [mobileCompatMode, setMobileCompatMode] = useState(false)
@@ -356,7 +359,18 @@ export default function AppShell(){
     <Box><Divider/><Box sx={{px:2,py:1.25}}>
       <Box sx={{display:'grid',gridTemplateColumns:'max-content minmax(0,1fr)',columnGap:0.75,rowGap:0.25,alignItems:'baseline'}}>
         <Typography variant="caption" title={buildInfo.revision} sx={{fontWeight:600,color:bridgeOnline===false?'error.main':'text.secondary'}}>LMM</Typography>
-        <Typography variant="caption" title={buildInfo.revision} sx={{fontWeight:600,fontVariantNumeric:'tabular-nums',overflowWrap:'anywhere',color:bridgeOnline===false?'error.main':'text.secondary'}}>{buildInfo.version}</Typography>
+        <Box sx={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:0.5,minWidth:0}}>
+          <Typography variant="caption" title={buildInfo.revision} sx={{fontWeight:600,fontVariantNumeric:'tabular-nums',overflowWrap:'anywhere',color:bridgeOnline===false?'error.main':'text.secondary'}}>{buildInfo.version}</Typography>
+          <Button
+            size="small"
+            color="inherit"
+            onClick={() => openFeedbackPage({ template: 'choose', version: buildInfo.version, isMobile })}
+            sx={{ minWidth: 'auto', px: 0.5, py: 0, fontSize: '0.7rem', lineHeight: 1.5, color: 'text.secondary', '&:hover': { color: 'primary.main' } }}
+            startIcon={<FeedbackOutlinedIcon sx={{ fontSize: '13px !important' }}/>}
+          >
+            反馈
+          </Button>
+        </Box>
         {bridgeOnline===false ? (
           <Typography variant="caption" title="服务暂时无响应" sx={{gridColumn:'1 / -1',fontWeight:600,color:'error.main'}}>服务无响应</Typography>
         ) : (
@@ -614,16 +628,31 @@ export default function AppShell(){
               检测到新的正式版本已发布，可前往 GitHub 发布页查看完整变更并下载更新。
             </Typography>
           )}
+          <DesktopUpdateProgressPanel
+            status={desktopUpdate.status}
+            launching={desktopUpdate.launching}
+            error={desktopUpdate.error}
+            onCancel={() => void desktopUpdate.cancel()}
+          />
           <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-            当前仅跳转到官方发布页面，不会在后台静默下载或强制覆盖安装。
+            {desktopUpdate.supported
+              ? '点击「一键更新」将走当前网络代理下载官方安装包、核对 SHA-256，通过后自动启动安装程序并退出软件。'
+              : '当前仅跳转到官方发布页面，不会在后台静默下载或强制覆盖安装。'}
           </Typography>
         </Stack>
       </DialogContent>
       <DialogActions sx={{ px: 2.5, py: 1.5, flexWrap: 'wrap', gap: 1 }}>
-        <Button color="inherit" onClick={ignoreCurrentUpdateVersion} sx={{ mr: { xs: 0, sm: 'auto' } }}>忽略此版本</Button>
-        <Button color="inherit" onClick={closeUpdateDialogLater}>稍后提醒</Button>
-        <Button variant="outlined" onClick={openUpdateAboutPage}>查看详情</Button>
-        <Button variant="contained" endIcon={<OpenInNewRoundedIcon fontSize="small" />} onClick={openUpdateReleasePage}>前往下载</Button>
+        <Button color="inherit" disabled={desktopUpdate.busy} onClick={ignoreCurrentUpdateVersion} sx={{ mr: { xs: 0, sm: 'auto' } }}>忽略此版本</Button>
+        <Button color="inherit" disabled={desktopUpdate.busy} onClick={closeUpdateDialogLater}>稍后提醒</Button>
+        <Button variant="outlined" disabled={desktopUpdate.busy} onClick={openUpdateAboutPage}>查看详情</Button>
+        {desktopUpdate.supported ? (
+          <>
+            <Button variant="outlined" endIcon={<OpenInNewRoundedIcon fontSize="small" />} onClick={openUpdateReleasePage}>发布页</Button>
+            <DesktopOneClickUpdateButton busy={desktopUpdate.busy} launching={desktopUpdate.launching} size="medium" onClick={() => void desktopUpdate.start()}/>
+          </>
+        ) : (
+          <Button variant="contained" endIcon={<OpenInNewRoundedIcon fontSize="small" />} onClick={openUpdateReleasePage}>前往下载</Button>
+        )}
       </DialogActions>
     </Dialog>
   </Box>

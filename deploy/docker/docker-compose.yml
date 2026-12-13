@@ -22,6 +22,9 @@ services:
         max-file: "3"
     expose:
       - "47831"
+      - "47839"
+    ports:
+      - "${LMM_PROXY_RELAY_PORT:-47839}:47839"
     environment:
       LMM_DEPLOY_MODE: "docker"
       LMM_BRIDGE_URL: http://0.0.0.0:47831

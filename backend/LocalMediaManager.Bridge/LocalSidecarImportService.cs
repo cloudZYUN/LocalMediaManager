@@ -183,8 +183,8 @@ public sealed class LocalSidecarImportService(
 
         await using SqliteConnection connection = await OpenAsync(SqliteOpenMode.ReadWrite, cancellationToken);
         long existingTaskId = await ScalarLongAsync(connection, null,
-            $"SELECT COALESCE(MAX(Id),0) FROM Tasks WHERE TaskType='{TaskType}' AND Status IN ('Pending','Running','Preparing','Retrying')",
-            cancellationToken);
+            $"SELECT COALESCE(MAX(Id),0) FROM Tasks WHERE TaskType='{TaskType}' AND Status IN ('Pending','Running','Preparing','Retrying') AND (CAST(COALESCE(json_extract(PayloadJson,'$.libraryId'),json_extract(PayloadJson,'$.LibraryId'),0) AS INTEGER)=$libraryId OR (json_extract(PayloadJson,'$.libraryId') IS NULL AND json_extract(PayloadJson,'$.LibraryId') IS NULL))",
+            cancellationToken, ("$libraryId", libraryId));
         if (existingTaskId > 0) return null;
 
         string compactPayload = JsonSerializer.Serialize(new {
@@ -201,7 +201,7 @@ public sealed class LocalSidecarImportService(
             """, cancellationToken, ("$total", plan.ReadyItems.Count), ("$payload", compactPayload), ("$at", at));
 
         taskPlans[taskId] = plan;
-        await logs.WriteAsync(taskId, "Info", $"只读资料库扫描完成，已自动排队导入本地 NFO 与图片：共 {plan.ReadyItems.Count} 部影片（原目录只读不改）。", cancellationToken);
+        await logs.WriteAsync(taskId, "Info", $"媒体库扫描完成，已自动排队导入本地 NFO 与图片：共 {plan.ReadyItems.Count} 部影片（仅读取本地资料，不改动源视频文件）。", cancellationToken);
         TaskQueueWakeup.Signal(TaskQueueWakeup.SidecarImport);
         return new(taskId, "Pending", plan.ReadyItems.Count, $"已自动创建本地资料导入任务（共 {plan.ReadyItems.Count} 部）。");
     }

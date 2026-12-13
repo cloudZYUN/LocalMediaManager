@@ -6,15 +6,22 @@ using System.Text.Json;
 namespace LocalMediaManager.Bridge;
 
 /// <summary>Adapter for the Amane API client. It only returns metadata; LMM's existing importers persist it.</summary>
-public sealed class AmaneProvider(IHttpClientFactory? clients = null, AdaptiveMetadataConcurrency? adaptiveConcurrency = null) : IMetadataProvider
+public sealed class AmaneProvider(
+    IHttpClientFactory? clients = null,
+    AdaptiveMetadataConcurrency? adaptiveConcurrency = null,
+    Func<TimeSpan, CancellationToken, Task>? deepDelayAsync = null) : IMetadataProvider
 {
     // The user-configured Amane timeout (15–180 s) is authoritative. The old
     // 28 s silent ceiling cut off legitimately slow external NAS queues.
     internal const int MaximumSyncWaitSeconds = 180;
     internal const int DeepRetryMaxSyncWaitSeconds = 180;
+    internal const int DeepRetryMaxConcurrency = 2;
     private const int DeepRetryMinimumSyncWaitSeconds = 65;
-    private readonly SemaphoreSlim deepRetryGate = new(6, 6);
+    private readonly AdaptiveLaneGate deepRetryGate = new(DeepRetryMaxConcurrency);
     private readonly AdaptiveLaneGate standaloneAmaneGate = new(3);
+    private readonly SemaphoreSlim deepPacingGate = new(1, 1);
+    private long lastDeepDispatchTimestamp;
+    private int consecutiveAntiBotHits;
 
     public string Name => "Amane";
 
@@ -31,11 +38,43 @@ public sealed class AmaneProvider(IHttpClientFactory? clients = null, AdaptiveMe
     {
         if (!settings.DeepRetry)
             return await GetMetadataWithAdaptiveAsync(result, settings, cancellationToken);
-        await deepRetryGate.WaitAsync(cancellationToken);
+        int userMax = settings.Amane.MaxConcurrent <= 0 ? DeepRetryMaxConcurrency : Math.Clamp(settings.Amane.MaxConcurrent, 1, 12);
+        deepRetryGate.SetCapacity(Math.Min(DeepRetryMaxConcurrency, userMax));
+        Stopwatch waitWatch = Stopwatch.StartNew();
+        using IDisposable deepLease = await deepRetryGate.EnterAsync(cancellationToken);
+        await ApplyDeepPacingAndBackoffAsync(settings, cancellationToken);
+        waitWatch.Stop();
+        if (waitWatch.Elapsed > TimeSpan.Zero)
+            settings.RecordQueueWait?.Invoke(waitWatch.Elapsed);
+        return await GetMetadataWithAdaptiveAsync(result, settings, cancellationToken);
+    }
+
+    private async Task ApplyDeepPacingAndBackoffAsync(MetadataProviderContext settings, CancellationToken cancellationToken)
+    {
+        await deepPacingGate.WaitAsync(cancellationToken);
         try {
-            return await GetMetadataWithAdaptiveAsync(result, settings, cancellationToken);
+            long prevTimestamp = Volatile.Read(ref lastDeepDispatchTimestamp);
+            int hits = Volatile.Read(ref consecutiveAntiBotHits);
+            TimeSpan delay = TimeSpan.Zero;
+            if (hits > 0) {
+                int backoffSeconds = Math.Min(15, 1 << Math.Min(hits, 4));
+                delay = TimeSpan.FromSeconds(backoffSeconds);
+            } else if (prevTimestamp != 0) {
+                TimeSpan sinceLast = Stopwatch.GetElapsedTime(prevTimestamp);
+                int jitterMs = Random.Shared.Next(800, 1801);
+                TimeSpan target = TimeSpan.FromMilliseconds(jitterMs);
+                if (sinceLast < target)
+                    delay = target - sinceLast;
+            }
+            if (delay > TimeSpan.Zero) {
+                if (hits > 0)
+                    await LogAsync(settings, $"检测到连续限流/Cloudflare 拦截（{hits} 次），深度同步自动退避 {delay.TotalSeconds:0.0}s。", cancellationToken);
+                Func<TimeSpan, CancellationToken, Task> delayFn = deepDelayAsync ?? Task.Delay;
+                await delayFn(delay, cancellationToken);
+            }
+            Volatile.Write(ref lastDeepDispatchTimestamp, Stopwatch.GetTimestamp());
         } finally {
-            deepRetryGate.Release();
+            deepPacingGate.Release();
         }
     }
 
@@ -44,11 +83,19 @@ public sealed class AmaneProvider(IHttpClientFactory? clients = null, AdaptiveMe
         int maxConcurrent = settings.Amane.MaxConcurrent <= 0 ? 3 : Math.Clamp(settings.Amane.MaxConcurrent, 1, 12);
         if (adaptiveConcurrency is null) {
             standaloneAmaneGate.SetCapacity(maxConcurrent);
+            Stopwatch waitWatch = Stopwatch.StartNew();
             using IDisposable standaloneLease = await standaloneAmaneGate.EnterAsync(cancellationToken);
+            waitWatch.Stop();
+            if (waitWatch.Elapsed > TimeSpan.Zero)
+                settings.RecordQueueWait?.Invoke(waitWatch.Elapsed);
             return await GetMetadataCoreAsync(result, settings, cancellationToken);
         }
         adaptiveConcurrency.SetMaxCapacity(MetadataConcurrencyLane.AmanePolling, maxConcurrent);
+        Stopwatch adaptiveWaitWatch = Stopwatch.StartNew();
         using IDisposable lease = await adaptiveConcurrency.EnterAsync(MetadataConcurrencyLane.AmanePolling, cancellationToken);
+        adaptiveWaitWatch.Stop();
+        if (adaptiveWaitWatch.Elapsed > TimeSpan.Zero)
+            settings.RecordQueueWait?.Invoke(adaptiveWaitWatch.Elapsed);
         try
         {
             ProviderMetadata? metadata = await GetMetadataCoreAsync(result, settings, cancellationToken);
@@ -200,6 +247,13 @@ public sealed class AmaneProvider(IHttpClientFactory? clients = null, AdaptiveMe
             $"Amane 任务结束：TaskId={completed.TaskId}；状态={completed.Status}；远端末次状态={completed.LastKnownTaskStatus ?? "未知"}；本地提交至结果耗时={total.ElapsedMilliseconds}ms；远端队列等待={remoteQueue}；远端执行时长={remoteExecution}；任务轮询及详情读取阶段={completed.ElapsedMilliseconds}ms；metadata 详情读取={completed.MetadataReadMilliseconds}ms；metadata_id={(metadataId?.ToString() ?? "无")}；有效字段={fieldCount}；来源结果={outcomeSummary}。",
             cancellationToken);
 
+        if (settings.DeepRetry) {
+            if (HasAntiBotOutcome(completed.Evidence))
+                Interlocked.Increment(ref consecutiveAntiBotHits);
+            else if (completed.Status == "done")
+                Interlocked.Exchange(ref consecutiveAntiBotHits, 0);
+        }
+
         if (completed.Status is "no_result" or "failed") {
             if (!string.IsNullOrWhiteSpace(completed.Error))
                 await LogAsync(settings, $"Amane 终态错误摘要：TaskId={completed.TaskId}；{Sanitize(completed.Error, settings.Amane.ApiToken)}。", cancellationToken);
@@ -229,7 +283,10 @@ public sealed class AmaneProvider(IHttpClientFactory? clients = null, AdaptiveMe
 
         string returnedCode = AmaneApiClient.NormalizeNumber(number.GetString() ?? queryNumber);
         string raw = metadata.GetRawText();
-        List<string> actors = Strings(metadata, "actors");
+        HashSet<string> maleActors = ReadMaleActorNames(completed.Detail, metadata);
+        List<string> actors = Strings(metadata, "actors")
+            .Where(actor => !maleActors.Contains(actor.Trim()))
+            .ToList();
         List<string> genres = Strings(metadata, "genres", "tags");
         var images = new List<MetadataImage>();
         var fallbackImages = new List<MetadataImage>();
@@ -269,7 +326,7 @@ public sealed class AmaneProvider(IHttpClientFactory? clients = null, AdaptiveMe
         string? sourceUrl = FirstDictionaryUrl(metadata, "source_urls", settings.Amane.BaseUrl) ?? Text(metadata, "url");
         string? plot = Text(metadata, "plot") ?? Text(metadata, "description") ?? Text(metadata, "summary") ?? Text(metadata, "outline");
         IReadOnlyList<ActorImageMetadata>? actorImages = settings.Amane.DownloadImages
-            ? await ReadCachedActorImagesAsync(api, completed.Detail, settings.Amane.BaseUrl, cancellationToken)
+            ? await ReadCachedActorImagesAsync(api, completed.Detail, maleActors, settings.Amane.BaseUrl, cancellationToken)
             : null;
         ProviderMetadata mapped = new(Name, queryNumber, returnedCode,
             Text(metadata, "title"), plot,
@@ -284,22 +341,71 @@ public sealed class AmaneProvider(IHttpClientFactory? clients = null, AdaptiveMe
         };
     }
 
+    private static HashSet<string> ReadMaleActorNames(JsonElement? detail, JsonElement metadata)
+    {
+        var males = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        CollectMaleNames(detail, males);
+        if (males.Count == 0)
+            CollectMaleNames(metadata, males);
+        return males;
+
+        static void CollectMaleNames(JsonElement? source, HashSet<string> target)
+        {
+            if (source is not JsonElement root || root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("actor_genders", out JsonElement genders)
+                || genders.ValueKind != JsonValueKind.Object)
+                return;
+            foreach (JsonProperty entry in genders.EnumerateObject()) {
+                string name = entry.Name?.Trim() ?? "";
+                if (string.IsNullOrWhiteSpace(name)) continue;
+                string? gender = entry.Value.ValueKind == JsonValueKind.String ? entry.Value.GetString()?.Trim() : null;
+                if (string.Equals(gender, "male", StringComparison.OrdinalIgnoreCase))
+                    target.Add(name);
+            }
+        }
+    }
+
+    internal static bool HasAntiBotOutcome(JsonElement? evidence)
+    {
+        if (evidence is not JsonElement root || root.ValueKind != JsonValueKind.Object
+            || !root.TryGetProperty("outcomes", out JsonElement outcomes) || outcomes.ValueKind != JsonValueKind.Array)
+            return false;
+        foreach (JsonElement row in outcomes.EnumerateArray()) {
+            string reason = Text(row, "reason") ?? "";
+            int? status = row.TryGetProperty("http_status", out JsonElement codeEl) && codeEl.ValueKind == JsonValueKind.Number
+                && codeEl.TryGetInt32(out int parsedCode) ? parsedCode : null;
+            if (status == 429
+                || reason.Contains("cloudflare", StringComparison.OrdinalIgnoreCase)
+                || reason.Contains("rate_limit", StringComparison.OrdinalIgnoreCase)
+                || reason.Contains("too_many", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
     private static async Task<IReadOnlyList<ActorImageMetadata>> ReadCachedActorImagesAsync(
-        AmaneApiClient api, JsonElement? detail, string baseUrl, CancellationToken cancellationToken)
+        AmaneApiClient api, JsonElement? detail, HashSet<string> maleActors, string baseUrl, CancellationToken cancellationToken)
     {
         if (detail is not JsonElement root || root.ValueKind != JsonValueKind.Object
             || !root.TryGetProperty("actor_ids", out JsonElement actorIds) || actorIds.ValueKind != JsonValueKind.Object)
             return [];
         var result = new List<ActorImageMetadata>();
-        foreach (JsonProperty entry in actorIds.EnumerateObject().Take(8)) {
+        int fetched = 0;
+        foreach (JsonProperty entry in actorIds.EnumerateObject()) {
+            if (fetched >= 8) break;
             string actorName = entry.Name?.Trim() ?? "";
-            if (string.IsNullOrWhiteSpace(actorName) || entry.Value.ValueKind != JsonValueKind.Number
+            if (string.IsNullOrWhiteSpace(actorName)
+                || maleActors.Contains(actorName)
+                || entry.Value.ValueKind != JsonValueKind.Number
                 || !entry.Value.TryGetInt64(out long amaneActorId) || amaneActorId <= 0)
                 continue;
+            fetched++;
             try {
                 using var readCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 readCts.CancelAfter(TimeSpan.FromSeconds(3));
                 JsonElement actor = await api.ReadActorAsync(amaneActorId, readCts.Token);
+                if (string.Equals(Text(actor, "gender")?.Trim(), "male", StringComparison.OrdinalIgnoreCase))
+                    continue;
                 string? imageUrl = Strings(actor, "image_urls").FirstOrDefault();
                 if (string.IsNullOrWhiteSpace(imageUrl)) continue;
                 string resolved = Uri.TryCreate(imageUrl, UriKind.Absolute, out Uri? abs)

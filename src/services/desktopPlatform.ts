@@ -16,6 +16,11 @@ export const desktopPlatform = {
   openDirectory: async (path: string) => { requireDesktop(); return invoke<string>('open_directory_local', { path }) },
   revealFile: async (path: string) => { requireDesktop(); return invoke<string>('reveal_file_local', { path }) },
   openUrl: async (url: string) => { requireDesktop(); return invoke<string>('open_url_local', { url }) },
+  launchDownloadedInstaller: async (path: string) => {
+    requireDesktop()
+    if (clientCapabilities().isRemoteServer) throw new Error('远程连接 NAS 模式不支持自动运行本机安装包。')
+    return invoke<string>('launch_downloaded_installer', { path })
+  },
   openAmaneWeb: async (url: string, token: string) => { requireDesktop(); return invoke<string>('open_amane_web_window', { url, token }) },
   chooseArchiveFile: async () => {
     requireLocalDockerScraperControl()
