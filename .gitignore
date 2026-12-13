@@ -29,3 +29,12 @@ artifacts/
 # Scraper egress credentials are runtime-only under TRIM_PKGVAR.
 fnos/app/docker/xray-egress/node.yaml
 fnos/app/docker/xray-egress/config.json
+
+# Local-only AI governance docs and local release ledgers; keep on disk but out of public Git.
+/AGENTS.md
+/PROJECT.md
+/DECISION_LOG.md
+/INDEX.md
+/.agents/
+/docs/releases/
+**/__pycache__/
