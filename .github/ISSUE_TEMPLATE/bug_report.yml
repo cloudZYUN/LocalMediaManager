@@ -1,47 +1,80 @@
-name: Bug report
-description: Report a reproducible problem in Local Media Manager
+name: Bug 反馈
+description: 报告程序异常、报错、播放/同步/网盘故障或界面问题（需附带日志）
 title: "[Bug]: "
-labels: [bug]
+labels: ["Bug 反馈", "待排查"]
 body:
   - type: markdown
     attributes:
-      value: Please remove private paths, filenames, media images and credentials before submitting.
+      value: |
+        提交前请隐藏私人路径、影片敏感名称、Cookie、API Key、网盘凭据等隐私信息，**切勿上传真实数据库文件（`.db`）**。
+
+        **如何快速获取日志：**
+        - 软件正常运行时：进入「**设置 → 运行日志 → 一键导出日志包**」（已自动脱敏），将导出的 `.zip` 文件直接拖拽到下方日志输入框即可上传。
+        - 同步 / 扫描 / 截图失败：请一并复制「**任务中心 → 对应任务 → 任务日志**」。
+        - 无法打开网页或启动失败：请附带 Docker 容器日志（`docker logs`）或报错截图。
   - type: input
     id: version
     attributes:
-      label: LMM version
-      placeholder: 0.4.1
+      label: 软件版本号
+      description: 可在软件左下角或「设置 → 关于」查看。
+      placeholder: 例如：3.6.2
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 运行环境
+      options:
+        - 飞牛 fnOS（FPK 应用安装）
+        - 通用 Docker / NAS（群晖 / 威联通 / 极空间 / Linux）
+        - Windows 桌面端（本地模式）
+        - Windows 桌面端（远程连接 NAS）
+        - 手机 / 网页浏览器
     validations:
       required: true
   - type: dropdown
     id: area
     attributes:
-      label: Area
-      options: [Startup, Media wall, Movie details, Search, Tags, Actors, Tasks, Settings, Migration, Installer, Other]
+      label: 问题所在模块
+      options:
+        - 启动与服务连接
+        - 影片墙与筛选
+        - 影片详情与播放
+        - 媒体库与扫描
+        - 网盘（OpenList / WebDAV / 挂载）
+        - 元数据同步与刮削
+        - 截图与 GIF
+        - 演员与标签
+        - AI 补全与查重
+        - 重命名、整理与删除
+        - 任务中心与自动化
+        - 设置、备份与访问锁
+        - 其他
     validations:
       required: true
   - type: textarea
     id: steps
     attributes:
-      label: Reproduction steps
-      placeholder: Describe the smallest reliable sequence.
+      label: 复现步骤与现象
+      description: 请说明你的操作步骤、原本预期会发生什么、实际发生了什么（可直接粘贴界面截图）。
+      placeholder: |
+        1. 进入……页面，点击……
+        2. 预期结果：……
+        3. 实际结果：……
     validations:
       required: true
   - type: textarea
-    id: expected
+    id: logs
     attributes:
-      label: Expected behavior
+      label: 相关日志（必填）
+      description: 请直接拖入「设置 → 运行日志 → 一键导出日志包」生成的脱敏 `.zip`，或粘贴任务日志 / 容器报错日志；如确实无法导出日志，请说明原因并附带完整报错截图。
+      placeholder: 在此拖入脱敏日志包（.zip）或粘贴相关日志内容……
     validations:
       required: true
-  - type: textarea
-    id: actual
+  - type: checkboxes
+    id: confirm
     attributes:
-      label: Actual behavior
-    validations:
-      required: true
-  - type: textarea
-    id: context
-    attributes:
-      label: Additional context
-      description: Include Windows version and display scaling if relevant. Do not attach a real database.
-
+      label: 提交前确认
+      options:
+        - label: 我已附带相关日志 / 脱敏日志包（或完整报错截图），并确认未包含密码、Cookie、API Key 或真实数据库文件。
+          required: true
