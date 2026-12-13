@@ -400,19 +400,24 @@ public sealed class Batch2ScrapeEnhancementsTests : IAsyncLifetime
         // Execute full scan directly and confirm online Sync tasks are NEVER auto-created,
         // while SidecarImport task IS automatically queued and copies both NFO & images to MediaStorage.
         await libraryService.StartAsync(CancellationToken.None);
+        bool scanFinished = false;
         try {
             await libraryService.StartScanAsync(created.Id, new(FullScan: true, AutoSync: true));
-            for (int i = 0; i < 60; i++) {
+            for (int i = 0; i < 300; i++) {
                 await using SqliteConnection check = await OpenAsync();
                 await using var q = check.CreateCommand();
                 q.CommandText = "SELECT COUNT(*) FROM Tasks WHERE TaskType='Scan' AND Status IN ('Completed','Failed')";
-                if (Convert.ToInt64(await q.ExecuteScalarAsync()) >= 1) break;
-                await Task.Delay(50);
+                if (Convert.ToInt64(await q.ExecuteScalarAsync()) >= 1) {
+                    scanFinished = true;
+                    break;
+                }
+                await Task.Delay(100);
             }
         } finally {
             await libraryService.StopAsync(CancellationToken.None);
         }
 
+        Assert.True(scanFinished, "Imported library scan did not finish within timeout.");
         Assert.True(await sidecar.RunOnePendingForTestsAsync(CancellationToken.None));
 
         long scannedMovieId;
