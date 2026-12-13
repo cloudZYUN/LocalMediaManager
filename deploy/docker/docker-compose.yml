@@ -12,7 +12,7 @@
 
 services:
   localmediamanager-server:
-    image: ghcr.io/xiaoxuan19911030-commits/localmediamanager-server:${LMM_VERSION:-3.6.2}
+    image: ghcr.io/xiaoxuan19911030-commits/localmediamanager-server:${LMM_VERSION:-3.6.3}
     restart: unless-stopped
     stop_grace_period: 30s
     logging:
@@ -64,7 +64,7 @@ services:
       start_period: 20s
 
   localmediamanager-web:
-    image: ghcr.io/xiaoxuan19911030-commits/localmediamanager-web:${LMM_VERSION:-3.6.2}
+    image: ghcr.io/xiaoxuan19911030-commits/localmediamanager-web:${LMM_VERSION:-3.6.3}
     restart: unless-stopped
     depends_on:
       localmediamanager-server:
@@ -91,7 +91,7 @@ services:
       start_period: 10s
 
   localmediamanager-remote-edge:
-    image: ghcr.io/xiaoxuan19911030-commits/localmediamanager-remote-edge:${LMM_VERSION:-3.6.2}
+    image: ghcr.io/xiaoxuan19911030-commits/localmediamanager-remote-edge:${LMM_VERSION:-3.6.3}
     restart: unless-stopped
     stop_grace_period: 15s
     depends_on:
