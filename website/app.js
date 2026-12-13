@@ -609,4 +609,67 @@
       window.scrollTo({ top: 0, behavior: prefersReducedMotion.matches ? 'auto' : 'smooth' });
     });
   });
+
+  /* ------------------------------------------------------------------------
+     Screenshot Lightbox (zero-dependency click-to-zoom for manual figures)
+     ------------------------------------------------------------------------ */
+
+  var zoomTriggers = Array.prototype.slice.call(document.querySelectorAll('[data-lightbox]'));
+  if (zoomTriggers.length) {
+    var lightbox = document.createElement('div');
+    lightbox.className = 'lmm-lightbox';
+    lightbox.setAttribute('role', 'dialog');
+    lightbox.setAttribute('aria-modal', 'true');
+    lightbox.setAttribute('aria-label', '查看大图');
+    lightbox.innerHTML =
+      '<button type="button" class="lmm-lightbox-close" aria-label="关闭大图">×</button>' +
+      '<div class="lmm-lightbox-stage"><img src="" alt=""></div>' +
+      '<p class="lmm-lightbox-caption"></p>';
+    document.body.appendChild(lightbox);
+
+    var lbImg = lightbox.querySelector('img');
+    var lbCaption = lightbox.querySelector('.lmm-lightbox-caption');
+    var lbClose = lightbox.querySelector('.lmm-lightbox-close');
+    var lastFocused = null;
+
+    function closeLightbox() {
+      lightbox.classList.remove('is-open');
+      document.body.style.overflow = '';
+      if (lastFocused && typeof lastFocused.focus === 'function') {
+        lastFocused.focus();
+      }
+    }
+
+    function openLightbox(src, alt, caption) {
+      lastFocused = document.activeElement;
+      lbImg.src = src;
+      lbImg.alt = alt || '';
+      lbCaption.textContent = caption || alt || '';
+      lbCaption.hidden = !lbCaption.textContent;
+      lightbox.classList.add('is-open');
+      document.body.style.overflow = 'hidden';
+      lbClose.focus();
+    }
+
+    zoomTriggers.forEach(function (trigger) {
+      trigger.addEventListener('click', function () {
+        var img = trigger.tagName === 'IMG' ? trigger : trigger.querySelector('img');
+        if (!img) return;
+        var figure = trigger.closest('figure');
+        var figcaption = figure ? figure.querySelector('figcaption') : null;
+        var caption = trigger.getAttribute('data-caption') || (figcaption ? figcaption.textContent.trim() : img.alt);
+        openLightbox(img.currentSrc || img.src, img.alt, caption);
+      });
+    });
+
+    lbClose.addEventListener('click', closeLightbox);
+    lightbox.addEventListener('click', function (event) {
+      if (event.target === lightbox) closeLightbox();
+    });
+    document.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape' && lightbox.classList.contains('is-open')) {
+        closeLightbox();
+      }
+    });
+  }
 }());

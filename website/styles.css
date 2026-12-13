@@ -1413,10 +1413,16 @@ main:focus {
 }
 
 .check-list .icon {
+  flex: none;
   width: 14px;
   height: 14px;
-  margin-top: 3px;
+  margin-top: 4px;
   color: var(--green);
+}
+
+.check-list li > span {
+  flex: 1;
+  min-width: 0;
 }
 
 .version-meta {
@@ -3706,8 +3712,9 @@ main:focus {
 }
 
 .guide-cta p:last-child {
-  color: rgba(255, 255, 255, 0.67);
-  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 13.5px;
+  line-height: 1.65;
 }
 
 .guide-cta-actions {
@@ -3730,10 +3737,10 @@ main:focus {
   justify-content: space-between;
   gap: 8px 18px;
   margin-top: 34px;
-  padding: 20px 2px 10px;
+  padding: 20px 56px 16px 2px;
   border-top: 1px solid var(--line);
   color: var(--muted-2);
-  font-size: 10.5px;
+  font-size: 12px;
 }
 
 .guide-footer p {
@@ -4451,6 +4458,256 @@ main:focus {
 
   .footer-brand {
     grid-column: auto;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Manual Screenshots, Inline UI Button Pills & Lightbox
+   -------------------------------------------------------------------------- */
+
+.manual-gallery {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin: 18px 0 22px;
+}
+
+.manual-figure {
+  margin: 18px 0 22px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+  transition: border-color 0.2s var(--ease), box-shadow 0.2s var(--ease), transform 0.2s var(--ease);
+}
+
+.manual-gallery .manual-figure {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.manual-figure:hover {
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-md);
+}
+
+.manual-figure-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.manual-figure-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 650;
+  color: var(--text-strong);
+  min-width: 0;
+}
+
+.manual-figure-dots {
+  display: inline-flex;
+  gap: 5px;
+  flex: none;
+}
+
+.manual-figure-dots i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--line-strong);
+}
+
+.manual-figure-dots i:nth-child(1) { background: #f87171; }
+.manual-figure-dots i:nth-child(2) { background: #fbbf24; }
+.manual-figure-dots i:nth-child(3) { background: #34d399; }
+
+.manual-figure-hint {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.manual-figure-media {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: #f4f7fc;
+  cursor: zoom-in;
+  overflow: hidden;
+  text-align: left;
+}
+
+:root[data-theme="dark"] .manual-figure-media {
+  background: #0f172a;
+}
+
+.manual-figure-media img {
+  display: block;
+  width: 100%;
+  height: auto;
+  transition: transform 0.25s var(--ease);
+}
+
+.manual-figure-media:hover img {
+  transform: scale(1.012);
+}
+
+.manual-figure figcaption {
+  padding: 11px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12.8px;
+  line-height: 1.7;
+}
+
+.manual-figure figcaption strong {
+  color: var(--text-strong);
+}
+
+.ui-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  margin: 1px 2px;
+  border: 1px solid rgba(37, 99, 235, 0.32);
+  border-radius: 999px;
+  background: rgba(37, 99, 235, 0.08);
+  color: var(--blue);
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.55;
+  white-space: nowrap;
+  vertical-align: baseline;
+}
+
+.ui-btn-primary {
+  border-color: rgba(37, 99, 235, 0.65);
+  background: var(--blue);
+  color: #ffffff;
+}
+
+.ui-btn-danger {
+  border-color: rgba(220, 38, 38, 0.34);
+  background: rgba(220, 38, 38, 0.08);
+  color: var(--red);
+}
+
+.ui-btn-subtle {
+  border-color: var(--line-strong);
+  background: var(--surface-2);
+  color: var(--text-strong);
+}
+
+:root[data-theme="dark"] .ui-btn {
+  border-color: rgba(96, 165, 250, 0.35);
+  background: rgba(96, 165, 250, 0.14);
+}
+
+:root[data-theme="dark"] .ui-btn-primary {
+  border-color: rgba(96, 165, 250, 0.7);
+  background: #2563eb;
+  color: #ffffff;
+}
+
+:root[data-theme="dark"] .ui-btn-danger {
+  border-color: rgba(251, 113, 133, 0.36);
+  background: rgba(251, 113, 133, 0.14);
+}
+
+/* Lightbox modal */
+.lmm-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  background: rgba(8, 12, 22, 0.86);
+  backdrop-filter: blur(8px);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.2s var(--ease), visibility 0.2s var(--ease);
+}
+
+.lmm-lightbox.is-open {
+  opacity: 1;
+  visibility: visible;
+}
+
+.lmm-lightbox-stage {
+  position: relative;
+  max-width: min(1240px, 95vw);
+  max-height: 82vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.lmm-lightbox-stage img {
+  display: block;
+  max-width: 100%;
+  max-height: 82vh;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  background: #ffffff;
+}
+
+.lmm-lightbox-caption {
+  max-width: min(920px, 92vw);
+  color: rgba(241, 245, 249, 0.92);
+  font-size: 13.5px;
+  line-height: 1.65;
+  text-align: center;
+}
+
+.lmm-lightbox-close {
+  position: fixed;
+  top: 18px;
+  right: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(15, 23, 42, 0.78);
+  color: #ffffff;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.lmm-lightbox-close:hover {
+  background: rgba(37, 99, 235, 0.85);
+}
+
+@media (max-width: 900px) {
+  .manual-gallery {
+    grid-template-columns: 1fr;
   }
 }
 

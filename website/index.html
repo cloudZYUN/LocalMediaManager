@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Local Media Manager v3.5.6 · 本地优先的私人影片与多媒体管理平台</title>
-  <meta name="description" content="Local Media Manager v3.5.6：本地优先、跨端同步、开箱即用的私人影片与多媒体管理平台。支持 Windows 桌面端、飞牛 fnOS 与通用 NAS Docker，内置影片墙、刮削、截图 / GIF、演员墙与可选 AI 助手。">
+  <title>Local Media Manager v3.6.2 · 本地优先的私人影片与多媒体管理平台</title>
+  <meta name="description" content="Local Media Manager v3.6.2：本地优先、跨端同步、开箱即用的私人影片与多媒体管理平台。支持 Windows 桌面端、飞牛 fnOS 与通用 NAS Docker，覆盖四类本地与网盘媒体库、影片墙瀑布流与缩放、多源刮削、4:5 演员裁剪、独立密码锁与可选 AI 助手。">
   <meta name="theme-color" content="#f6f8fc">
   <link rel="icon" href="assets/lmm-mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
@@ -71,7 +71,7 @@
       </a>
 
       <nav class="site-nav" id="siteNav" data-site-nav aria-label="主导航">
-        <a href="#features">功能</a>
+        <a href="features.html">功能说明</a>
         <a href="#versions">选哪个版本</a>
         <a href="#architecture">架构</a>
         <a href="guide.html">安装教程</a>
@@ -110,7 +110,7 @@
             <img class="hero-logo" src="assets/lmm-mark.svg" alt="" width="46" height="46">
             <a class="version-pill" href="https://github.com/xiaoxuan19911030-commits/LocalMediaManager/releases/latest" target="_blank" rel="noopener noreferrer">
               <span class="live-dot" aria-hidden="true"></span>
-              <strong>v3.5.6</strong>
+              <strong>v3.6.2</strong>
               <span class="pill-divider" aria-hidden="true"></span>
               最新稳定版
               <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
@@ -127,13 +127,13 @@
               <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
               下载最新版
             </a>
-            <a class="btn btn-secondary btn-lg" href="guide.html">
+            <a class="btn btn-secondary btn-lg" href="features.html">
               <svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg>
-              查看安装教程
+              查看功能手册
             </a>
-            <a class="btn btn-ghost btn-lg" href="https://github.com/xiaoxuan19911030-commits/LocalMediaManager" target="_blank" rel="noopener noreferrer">
-              <svg class="icon icon--fill" aria-hidden="true"><use href="#i-github"></use></svg>
-              GitHub
+            <a class="btn btn-ghost btn-lg" href="guide.html">
+              安装教程
+              <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
             </a>
           </div>
 
@@ -194,9 +194,9 @@
       </div>
 
       <div class="container principles">
-        <div><strong>三种媒体库</strong><span>标准 · 普通 · 文件夹</span></div>
+        <div><strong>本地 + 网盘全覆盖</strong><span>四类库 · OpenList · 115</span></div>
         <div><strong>标准库原片不移动</strong><span>自动归档默认关闭</span></div>
-        <div><strong>跨端同步</strong><span>桌面 · 网页 · 手机</span></div>
+        <div><strong>跨端同步 + 密码锁</strong><span>桌面 · 网页 · 手机</span></div>
         <div><strong>可选 AI</strong><span>不配置就不上传</span></div>
       </div>
     </section>
@@ -215,13 +215,14 @@
               <span class="feature-icon"><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg></span>
               <span class="feature-kicker">LIBRARIES</span>
             </div>
-            <h3>三种媒体库，各得其所</h3>
-            <p>规范番号、无番号散片、按人物或主题打包的合集，分别用最合适的方式入库与展示，而不是把一切都塞进同一种列表。</p>
+            <h3>四类媒体库 + 网盘全链路</h3>
+            <p>规范番号、无番号散片、按主题打包的合集、只读成品资料库以及 OpenList / WebDAV / 115 网盘，各自用最合适的方式入库、播放与防风控保护。</p>
             <div class="mini-libraries">
-              <div><strong>标准影片库</strong><span>番号识别 · 在线刮削 · 自动去重</span></div>
-              <div><strong>普通媒体库</strong><span>平铺展示 · 截图池 · 标签评分</span></div>
-              <div><strong>文件夹媒体库</strong><span>合集卡 · 分季浏览 · 自定义封面</span></div>
+              <div><strong>标准 &amp; 只读库</strong><span>番号识别 · 在线刮削 · 只读 NFO 导入</span></div>
+              <div><strong>普通 &amp; 文件夹库</strong><span>截图池 · 合集分季 · 自定义封面</span></div>
+              <div><strong>网盘媒体库</strong><span>多目录 · 115 单连接 · 云端字幕</span></div>
             </div>
+            <a class="feature-link" href="features.html#libraries-manual">查看媒体库与网盘使用说明 <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg></a>
           </article>
 
           <article class="feature-card reveal">
@@ -230,8 +231,9 @@
               <span class="feature-kicker">IDENTITY</span>
             </div>
             <h3>身份与数据安全</h3>
-            <p>影片身份跨库唯一，重命名、换目录、跨库总扫描都能自动重链指纹，评分、收藏、标签、演员与播放记录完整保留。</p>
-            <div class="feature-tags"><span>Movie + MediaFile</span><span>手工数据优先</span></div>
+            <p>影片身份跨库唯一，重命名、换目录、跨库总扫描都能自动重链指纹，评分、收藏、标签、演员与播放记录完整保留；内置独立密码锁门禁。</p>
+            <div class="feature-tags"><span>Movie + MediaFile</span><span>手动编辑锁</span></div>
+            <a class="feature-link" href="features.html#editing-nfo">查看手动锁与 NFO 规则 <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg></a>
           </article>
 
           <article class="feature-card reveal">
@@ -242,6 +244,7 @@
             <h3>灵活刮削生态</h3>
             <p>内置 JavBus 直连与镜像测速；按需一键部署 Amane、MetaTube，飞牛上还可一键部署 Javinizer-Go 独立容器，自动回填地址与 Token。</p>
             <div class="feature-tags"><span>JavBus</span><span>Amane</span><span>MetaTube</span><span>Javinizer-Go</span></div>
+            <a class="feature-link" href="features.html#metadata-sync">查看同步与重新同步说明 <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg></a>
           </article>
 
           <article class="feature-card reveal">
@@ -249,8 +252,9 @@
               <span class="feature-icon"><svg class="icon" aria-hidden="true"><use href="#i-image"></use></svg></span>
               <span class="feature-kicker">MEDIA TOOLS</span>
             </div>
-            <h3>截图、GIF 与视觉查重</h3>
-            <p>FFmpeg 智能截图池、预览图与动态 GIF 封面；播放器一键截取 3 / 5 / 8 秒 720p GIF；重复影片支持规则与画面视觉查重。</p>
+            <h3>影片墙、播放、GIF 与整理</h3>
+            <p>支持无限瀑布流与自由缩放滑块、悬浮影院与 <code>.m3u</code> / 飞牛外置播放、720p 高清 GIF、规则与画面查重，以及 OpenList 安全删原片。</p>
+            <a class="feature-link" href="features.html#media-wall-manual">查看影片墙与播放详解 <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg></a>
           </article>
 
           <article class="feature-card reveal">
@@ -258,8 +262,9 @@
               <span class="feature-icon"><svg class="icon" aria-hidden="true"><use href="#i-users"></use></svg></span>
               <span class="feature-kicker">PEOPLE</span>
             </div>
-            <h3>沉浸式演员墙</h3>
-            <p>演员卡与收藏、全库合并重复演员。合并结果在重新同步或 NFO 导入时不会复活，并对短昵称、共享别名严格防误绑。</p>
+            <h3>沉浸式演员墙与 4:5 裁剪</h3>
+            <p>支持全部 / 收藏 / 同步 / 自定义 4 分类、4:5 交互式人像裁剪、女优详情批量编辑删除与零误报去重合并，重同步不会复活旧名。</p>
+            <a class="feature-link" href="features.html#actors-manual">查看演员墙使用说明 <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg></a>
           </article>
 
           <article class="feature-card feature-wide reveal">
@@ -268,18 +273,19 @@
               <span class="feature-kicker">OPTIONAL AI</span>
             </div>
             <h3>可选 AI 智能助手</h3>
-            <p>接入 OpenAI / Gemini 兼容 API，用于生僻番号深度补全、纯中文翻译、缩短命名、重复演员复核与演员资料补全。所有能力均为可选。</p>
+            <p>接入 OpenAI / Gemini / DeepSeek / Ollama 兼容 API，用于生僻番号深度补全、纯中文翻译、缩短命名、重复演员联网复核与演员资料补全。所有能力均为可选。</p>
             <div class="feature-tags"><span>两轮深度补全</span><span>纯中文翻译</span><span>Token 用量统计</span><span>超时自动回退</span></div>
+            <a class="feature-link" href="features.html#ai-assistant-manual">查看 AI 助手使用说明 <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg></a>
           </article>
 
           <article class="feature-card privacy-card reveal">
             <div class="feature-top">
               <span class="feature-icon"><svg class="icon" aria-hidden="true"><use href="#i-lock"></use></svg></span>
-              <span class="feature-kicker">PRIVACY</span>
+              <span class="feature-kicker">PRIVACY &amp; OPS</span>
             </div>
-            <h3>本地优先，不上传</h3>
-            <p>核心数据保存在本地 SQLite。不配置 AI API 时，扫描、刮削、整理、播放等全部本地功能照常使用，软件不会上传任何内容。</p>
-            <a class="feature-link" href="guide.html#ai-assistant">查看数据与隐私说明 <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg></a>
+            <h3>本地优先、密码锁与脱敏诊断</h3>
+            <p>核心数据保存在本地 SQLite，提供独立访问密码锁（记住 30 天）、运行日志普通/详细与一键清零、脱敏诊断包导出与自动更新弹窗。</p>
+            <a class="feature-link" href="features.html#tasks-ops-settings">查看完整 12 章功能手册 <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg></a>
           </article>
         </div>
       </div>
@@ -450,18 +456,19 @@
           <span class="brand-text"><strong>Local Media Manager</strong><small>本地优先 · 跨端同步</small></span>
         </a>
         <p>开箱即用的私人影片与多媒体管理平台。为 Windows、飞牛 fnOS 与通用 NAS 而构建，核心数据始终留在自己的设备。</p>
-        <div class="footer-badges"><span>v3.5.6</span><span>GPL-3.0</span><span>无外部 CDN</span></div>
+        <div class="footer-badges"><span>v3.6.2</span><span>GPL-3.0</span><span>无外部 CDN</span></div>
       </div>
       <div class="footer-col">
         <h3>产品</h3>
-        <a href="#features">功能特性</a>
+        <a href="features.html">功能使用手册</a>
         <a href="#versions">选哪个版本</a>
         <a href="#architecture">架构概览</a>
-        <a href="guide.html#libraries">媒体库指南</a>
+        <a href="features.html#cloud-media-manual">网盘媒体库指南</a>
       </div>
       <div class="footer-col">
         <h3>文档</h3>
         <a href="guide.html">完整安装教程</a>
+        <a href="features.html">12 章功能详解</a>
         <a href="guide.html#network-scrapers">刮削器配置</a>
         <a href="guide.html#backup">安全备份</a>
         <a href="guide.html#faq">常见问题</a>

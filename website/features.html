@@ -1,0 +1,1385 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>软件功能与详细使用手册 · Local Media Manager v3.6.2</title>
+  <meta name="description" content="Local Media Manager v3.6.2 全量图文使用手册：覆盖 17 个页面与全部工具栏按钮、四类本地与网盘媒体库、影片墙显示浮层与批量编辑、内置影院与外置播放、多源同步与逐字段保护锁、演员查重推荐与 4:5 裁剪、标签自动补全与合并、AI 智能助手、数据问题处理、任务中心、自动化定时计划与独立访问密码锁。">
+  <meta name="theme-color" content="#f6f8fc">
+  <link rel="icon" href="assets/lmm-mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script>
+    (function () {
+      try {
+        var stored = localStorage.getItem('lmm-site-theme');
+        var theme = stored === 'dark' || stored === 'light'
+          ? stored
+          : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.style.colorScheme = theme;
+      } catch (error) {
+        document.documentElement.dataset.theme = 'light';
+      }
+    }());
+  </script>
+</head>
+<body class="guide-page">
+  <a class="skip-link" href="#guideMain">跳到正文</a>
+
+  <svg class="icon-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6"/></symbol>
+    <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 5.5v15M8 7h8M8 11h6"/></symbol>
+    <symbol id="i-github" viewBox="0 0 24 24"><path d="M12 .5A11.5 11.5 0 0 0 8.36 22.92c.58.1.79-.25.79-.56v-2.17c-3.2.7-3.88-1.36-3.88-1.36-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.79 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 7 7 0 1 0 20 14.5Z"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-8 8"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.3 4.2 2.9 17a2 2 0 0 0 1.7 3h14.8a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/></symbol>
+    <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4"/><path d="M8 14a6 6 0 1 1 8 0c-.9.7-1.5 1.5-1.5 2.5h-5C9.5 15.5 8.9 14.7 8 14Z"/></symbol>
+  </svg>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="index.html" aria-label="Local Media Manager 首页">
+        <img src="assets/lmm-mark.svg" alt="" width="36" height="36">
+        <span class="brand-text"><strong>Local Media Manager</strong><small>软件功能与使用手册</small></span>
+      </a>
+
+      <nav class="site-nav" id="siteNav" data-site-nav aria-label="主导航">
+        <a href="index.html">首页</a>
+        <a href="features.html" class="is-current" aria-current="page">功能说明</a>
+        <a href="index.html#versions">选哪个版本</a>
+        <a href="guide.html">安装教程</a>
+        <a class="nav-github" href="https://github.com/xiaoxuan19911030-commits/LocalMediaManager" target="_blank" rel="noopener noreferrer">
+          GitHub <svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg>
+        </a>
+      </nav>
+
+      <div class="header-actions">
+        <a class="btn btn-primary btn-sm header-cta" href="https://github.com/xiaoxuan19911030-commits/LocalMediaManager/releases/latest" target="_blank" rel="noopener noreferrer">
+          <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
+          下载
+        </a>
+        <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-label="切换到深色模式" title="切换明暗主题">
+          <span class="theme-sun"><svg class="icon" aria-hidden="true"><use href="#i-sun"></use></svg></span>
+          <span class="theme-moon"><svg class="icon" aria-hidden="true"><use href="#i-moon"></use></svg></span>
+        </button>
+        <button class="icon-btn nav-toggle" type="button" data-nav-toggle aria-label="打开菜单" aria-expanded="false" aria-controls="siteNav">
+          <svg class="icon" aria-hidden="true"><use href="#i-menu"></use></svg>
+        </button>
+      </div>
+    </div>
+    <div class="reading-progress" aria-hidden="true"><span data-reading-progress></span></div>
+  </header>
+
+  <button class="toc-fab" type="button" data-toc-toggle aria-expanded="false" aria-controls="guideToc">
+    <svg class="icon" aria-hidden="true"><use href="#i-menu"></use></svg>
+    手册目录
+  </button>
+  <div class="toc-overlay" data-toc-overlay aria-hidden="true"></div>
+
+  <div class="guide-shell">
+    <aside class="guide-sidebar" id="guideToc" aria-label="功能手册目录">
+      <div class="toc-head">
+        <div>
+          <strong>使用手册目录</strong>
+          <small>按 <kbd>/</kbd> 搜任意按钮或功能</small>
+        </div>
+        <button class="icon-btn toc-close" type="button" data-toc-close aria-label="关闭目录">
+          <svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg>
+        </button>
+      </div>
+
+      <div class="toc-search">
+        <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+        <input id="tocFilter" type="search" placeholder="搜按钮：整理重复、后缀补全、4:5、m3u…" autocomplete="off" aria-label="筛选功能手册章节">
+        <button type="button" class="toc-clear" data-toc-clear hidden aria-label="清空筛选">
+          <svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg>
+        </button>
+      </div>
+
+      <nav class="toc-nav" aria-label="章节列表">
+        <div class="toc-group" data-toc-group>
+          <a class="toc-link" href="#workspace-overview" data-toc-link data-keywords="首页 侧边栏 全局搜索 导航 仪表盘 可能喜欢 换一批 不感兴趣 检测项 16项 快捷键 移动端 新手引导 一键启动Docker">01 · 界面布局、首页与快捷键</a>
+          <div class="toc-sub">
+            <a class="toc-link" href="#nav-and-home" data-toc-link data-keywords="首页 侧边栏 立即锁定 全局搜索 发现新版本 4步新手引导 资料状态 可能喜欢 换一批 不感兴趣 检测项">导航栏与首页按钮</a>
+            <a class="toc-link" href="#shortcuts-reference" data-toc-link data-keywords="快捷键 Space Esc Ctrl+K Ctrl+F Ctrl+G P S M F 1-5 评分">全站与播放器快捷键</a>
+          </div>
+        </div>
+
+        <div class="toc-group" data-toc-group>
+          <a class="toc-link" href="#libraries-manual" data-toc-link data-keywords="媒体库 标准库 普通库 文件夹库 只读资料库 增量扫描 全量扫描 新建媒体库 整理文件 清理缺失 删除媒体库 排除规则 自动归档">02 · 媒体库管理与四类库</a>
+          <div class="toc-sub">
+            <a class="toc-link" href="#four-library-types" data-toc-link data-keywords="标准影片库 只读资料库 普通媒体库 文件夹媒体库 Emby MDCX Kodi">四类媒体库对比</a>
+            <a class="toc-link" href="#library-actions" data-toc-link data-keywords="增量扫描 全量扫描 单库扫描 整理文件 自动归档 清理缺失 刷新本地资料 删除媒体库 残留记录">顶部与单库按钮详解</a>
+          </div>
+        </div>
+
+        <div class="toc-group" data-toc-group>
+          <a class="toc-link" href="#cloud-media-manual" data-toc-link data-keywords="网盘 OpenList WebDAV 115 防风控 多目录 强制刷新云端 低速截图 云端字幕 定时全量扫 远程连接">03 · 网盘媒体库（OpenList / 115）</a>
+          <div class="toc-sub">
+            <a class="toc-link" href="#cloud-connect" data-toc-link data-keywords="远程连接 OpenList WebDAV 一键纠正 /dav 多目录 测试连接 代理">连接管理与多目录绑定</a>
+            <a class="toc-link" href="#cloud-ops" data-toc-link data-keywords="防风控 115 单连接 强制刷新云端 低速截图 仅截封面 定时全量扫 云端字幕 删除网盘原文件">防风控、刷新、低速截图与删原片</a>
+          </div>
+        </div>
+
+        <div class="toc-group" data-toc-group>
+          <a class="toc-link" href="#media-wall-manual" data-toc-link data-keywords="影片墙 瀑布流 分页 显示 缩放 滑块 竖版 横屏 批量编辑 右键 聚合 裁切封面 文件夹合集 收藏 最近播放">04 · 影片墙、显示浮层与批量编辑</a>
+          <div class="toc-sub">
+            <a class="toc-link" href="#wall-display-filters" data-toc-link data-keywords="显示 浮层 竖版卡片 横屏大卡 瀑布流 分页 卡片大小 70% 150% AI智能搜索 筛选 排序 随机">显示浮层与多维筛选</a>
+            <a class="toc-link" href="#wall-batch-context" data-toc-link data-keywords="批量编辑 全选当前页 全选当前筛选 批量同步 批量评分 批量标签 批量截图 重命名 右键菜单 裁切封面 创建影片聚合">批量编辑栏与卡片右键</a>
+            <a class="toc-link" href="#collections-favorites" data-toc-link data-keywords="文件夹合集 播放首集 整夹重命名 整夹截图 更换合集封面 设为合集封面 收藏 最近播放 清空播放记录">合集、收藏与最近播放</a>
+          </div>
+        </div>
+
+        <div class="toc-group" data-toc-group>
+          <a class="toc-link" href="#movie-detail-playback" data-toc-link data-keywords="影片详情 剧照 截图 GIF 上传 大图查看器 更多操作 关联文件 悬浮影院 外置播放 m3u 飞牛播放器 PotPlayer VLC 字幕">05 · 影片详情页与播放器</a>
+          <div class="toc-sub">
+            <a class="toc-link" href="#detail-buttons" data-toc-link data-keywords="详情页 剧照 截图 GIF 大图查看器 复制番号 译为中文 资料状态 更多操作 导入字幕 打开目录 修改番号 重新识别 关联文件">详情页全区域与更多操作</a>
+            <a class="toc-link" href="#cinema-and-external" data-toc-link data-keywords="内置播放器 悬浮影院 置顶 截图 S键 锁定 GIF 3秒 5秒 8秒 10秒 字幕 倍速 外部打开 m3u 飞牛播放器 PotPlayer VLC IINA nPlayer Infuse">内置影院与外置播放</a>
+          </div>
+        </div>
+
+        <div class="toc-group" data-toc-group>
+          <a class="toc-link" href="#metadata-sync" data-toc-link data-keywords="同步元数据 重新同步 强制覆盖重同步 候选匹配 智能猜号 Amane MetaTube Javinizer JavBus 镜像 Cookie 代理 同步源调试">06 · 元数据同步与多源协作</a>
+          <div class="toc-sub">
+            <a class="toc-link" href="#sync-modes" data-toc-link data-keywords="自动多源同步 选择候选匹配 强制覆盖重同步 智能猜号 Amane MetaTube JavBus">同步菜单 5 项与候选匹配</a>
+            <a class="toc-link" href="#scraper-plugins" data-toc-link data-keywords="Amane MetaTube Javinizer-Go JavBus 镜像测速 站点Cookie 代理 同步源调试 失败3次暂停">多源配置、Cookie 与调试</a>
+          </div>
+        </div>
+
+        <div class="toc-group" data-toc-group>
+          <a class="toc-link" href="#editing-nfo" data-toc-link data-keywords="编辑元数据 NFO 表单 XML 读NFO 解析文件名 测时长 保护锁 手动锁 快捷特征 保存并下一部 另存 lmm.nfo MDCX Emby 导入">07 · 元数据编辑、保护锁与 NFO</a>
+        </div>
+
+        <div class="toc-group" data-toc-group>
+          <a class="toc-link" href="#actors-manual" data-toc-link data-keywords="演员 整理重复 识别推荐演员 补全全部演员 清理空演员 检查关系 自定义演员 补全关联 合并演员 补全缺失资料与头像 AI补全简介 从关联作品选封面 编辑资料 头像菜单 上传本地图片 重新联网拉取 4:5 裁剪">08 · 演员墙、详情与 4:5 裁剪</a>
+          <div class="toc-sub">
+            <a class="toc-link" href="#actors-toolbar" data-toc-link data-keywords="整理重复 识别推荐演员 AI识别去噪 补全全部演员 清理空演员 检查关系 标准卡 沉浸卡 全部 同步 收藏 自定义 新建演员 补全关联 合并演员">演员墙与自定义演员按钮</a>
+            <a class="toc-link" href="#actor-detail-crop" data-toc-link data-keywords="演员详情 收藏 补全缺失资料与头像 AI补全简介 别名 从关联作品选封面 编辑资料 头像菜单 上传本地图片 重新联网拉取 4:5 裁剪 选框大小 字段保护锁 批量编辑">详情栏、头像菜单与 4:5 裁切</a>
+          </div>
+        </div>
+
+        <div class="toc-group" data-toc-group>
+          <a class="toc-link" href="#tags-entities-manual" data-toc-link data-keywords="标签 新建标签 新建主分类 按文件名后缀补全标签 合并标签 刷新 字幕 无码 有码 AI-破解 导演 系列 厂商 行内新建">09 · 标签系统与 6 大分类</a>
+        </div>
+
+        <div class="toc-group" data-toc-group>
+          <a class="toc-link" href="#ai-assistant-manual" data-toc-link data-keywords="AI 智能助手 OpenAI Grok DeepSeek OpenRouter 拉取模型 思考程度 缺失资料AI补全 批量翻译 演员AI查重 视觉识图查番号 自然语言搜索 接管范围">10 · AI 智能助手</a>
+        </div>
+
+        <div class="toc-group" data-toc-group>
+          <a class="toc-link" href="#maintenance-safety" data-toc-link data-keywords="数据中心 智能整理 数据问题处理 规则查重 同片多文件排查 一键选删旧有码 视觉复核 误判分段 视觉查重 64帧 对比画面 孤立资源 批量修复标准番号 关联磁盘 重命名 自学习 安全删除 OpenList 仅删记录">11 · 数据中心、整理、查重与删除</a>
+          <div class="toc-sub">
+            <a class="toc-link" href="#datacenter-smartorg" data-toc-link data-keywords="数据中心 智能整理 一键扫描所有问题 重复影片 缺失文件 资料不完整 图片异常 孤立资源 深度同步 深度补全 工具菜单 批量修复标准番号">数据中心与智能整理 5 分类</a>
+            <a class="toc-link" href="#duplicates-rename-delete" data-toc-link data-keywords="规则查重 同片多文件排查 跨版本共存 一键选删旧有码 视觉查重 同点画面并排对比 重命名 干扰词 简称替换 安全删除 仅从软件移除记录">三模式查重、重命名与安全删除</a>
+          </div>
+        </div>
+
+        <div class="toc-group" data-toc-group>
+          <a class="toc-link" href="#tasks-ops-settings" data-toc-link data-keywords="任务中心 暂停排队 重试失败 清除终态 任务日志 自动化任务 定时计划 访问密码锁 密保 运行日志 清理日志 脱敏诊断包 数据服务器 备份 缓存 FFmpeg 自动检查更新">12 · 任务中心、自动化与全局设置</a>
+          <div class="toc-sub">
+            <a class="toc-link" href="#tasks-and-automation" data-toc-link data-keywords="任务中心 暂停 继续 重试 取消 查看日志 复制全部日志 自动化任务 内置计划 执行记录 立即执行">任务中心与定时自动化</a>
+            <a class="toc-link" href="#security-logs-settings" data-toc-link data-keywords="访问密码锁 忘记密码 30天 运行日志 普通 详细 清理日志 一键导出日志包 数据服务器 媒体资源 外挂字幕托管 备份 自动更新">密码锁、日志诊断与全局设置</a>
+          </div>
+        </div>
+      </nav>
+
+      <p class="toc-empty" id="tocEmpty" hidden>没有匹配的章节，试试搜「整理重复」「后缀补全」「4:5」「m3u」或「密码锁」。</p>
+    </aside>
+
+    <main class="guide-content" id="guideMain" tabindex="-1">
+      <header class="guide-hero">
+        <div class="guide-badges">
+          <span class="badge badge-brand">功能与操作全解 · v3.6.2</span>
+          <span class="badge">17 个页面逐按钮盘点</span>
+          <span class="badge">17 张动画风实机图文（点击放大）</span>
+        </div>
+        <h1>软件功能与<span class="grad-text">详细使用手册</span></h1>
+        <p class="guide-lead">这份手册直接对照 Local Media Manager <code>v3.6.2</code> 真实界面逐页编写，覆盖桌面端、飞牛 fnOS 与通用 NAS 网页端的所有工具栏按钮、下拉菜单、弹窗规则与快捷键。演示截图均采自隔离动画示例库，<strong>点击任意截图即可放大查看细节</strong>，按 <kbd>/</kbd> 可在左侧目录瞬间定位任意按钮说明。</p>
+
+        <div class="guide-quicklinks">
+          <a href="#libraries-manual">四类媒体库</a>
+          <a href="#cloud-media-manual">网盘与 115</a>
+          <a href="#media-wall-manual">影片墙与批量编辑</a>
+          <a href="#actors-manual">演员去重与 4:5 裁剪</a>
+          <a href="#tags-entities-manual">标签后缀补全与合并</a>
+          <a href="#maintenance-safety">三模式查重与安全删除</a>
+          <a href="#tasks-ops-settings">自动化、密码锁与日志</a>
+        </div>
+      </header>
+
+      <!-- ================================================================
+           01. 界面布局、首页与快捷键
+           ================================================================ -->
+      <section class="guide-section" id="workspace-overview" data-spy>
+        <div class="guide-section-head">
+          <span class="section-index">01</span>
+          <div>
+            <p class="eyebrow">WORKSPACE &amp; DASHBOARD</p>
+            <h2>界面布局、首页总览与全局快捷键</h2>
+            <p>桌面端与网页端共享一套 220px 左侧导航壳层，手机端自动切换为底部 5 项导航加侧抽屉；首页把影库总量、资料完整性、待处理问题与本地智能推荐集中到一屏。</p>
+          </div>
+        </div>
+
+        <h3 class="subheading" id="nav-and-home" data-spy>导航栏与首页按钮详解 <a class="anchor-link" href="#nav-and-home" aria-label="本节链接">#</a></h3>
+
+        <div class="manual-gallery">
+          <figure class="manual-figure">
+            <div class="manual-figure-bar">
+              <span class="manual-figure-title"><span class="manual-figure-dots" aria-hidden="true"><i></i><i></i><i></i></span>首页 · 媒体库总览与资料状态</span>
+              <span class="manual-figure-hint">点击放大</span>
+            </div>
+            <button type="button" class="manual-figure-media" data-lightbox data-caption="首页媒体库总览：左侧 220px 导航与全局搜索，右侧集中展示核心总览、资料状态（支持自定义 16 项检测规则）、需要处理与数据问题入口。">
+              <img src="assets/manual/01-home-dashboard.webp" alt="首页媒体库总览与健康指标卡片" width="1280" height="820" loading="eager">
+            </button>
+            <figcaption><strong>核心总览与资料状态：</strong>所有统计卡均可点击直达对应筛选视图；点击「资料状态」右上角图标可自定义 16 项缺项判定规则。</figcaption>
+          </figure>
+
+          <figure class="manual-figure">
+            <div class="manual-figure-bar">
+              <span class="manual-figure-title"><span class="manual-figure-dots" aria-hidden="true"><i></i><i></i><i></i></span>首页 · 「可能喜欢」本地智能推荐</span>
+              <span class="manual-figure-hint">点击放大</span>
+            </div>
+            <button type="button" class="manual-figure-media" data-lightbox data-caption="首页「可能喜欢」推荐区：完全基于本机评分、播放记录与标签/演员相似度推荐未看影片，右上角支持「换一批」与卡片「不感兴趣」屏蔽。">
+              <img src="assets/manual/01b-home-recommend.webp" alt="首页可能喜欢动画影片推荐卡片" width="1280" height="820" loading="lazy">
+            </button>
+            <figcaption><strong>纯本地个性化推荐：</strong>不联网不上传隐私，点 <span class="ui-btn">换一批</span> 刷新候选，点卡片右上角 <code>×</code> 标记 <span class="ui-btn ui-btn-subtle">不感兴趣</span> 并自动补位。</figcaption>
+          </figure>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>区域 / 控件</th>
+                <th>界面精确按钮 / 入口</th>
+                <th>作用与使用说明</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>左侧导航壳层</strong></td>
+                <td><span class="ui-btn ui-btn-subtle">全局搜索 ( / )</span> · <span class="ui-btn ui-btn-subtle">立即锁定</span> · <span class="ui-btn ui-btn-subtle">任务中心角标</span> · <span class="ui-btn ui-btn-subtle">发现新版本</span></td>
+                <td>开启密码锁后顶部品牌旁会出现锁头图标一键锁屏；活动任务自动在任务中心旁显示数字角标（上限 <code>999+</code>）；检测到新版时底部展示橙色版本徽章，点开弹窗支持「忽略此版本 / 稍后提醒 / 查看详情 / 前往下载」。</td>
+              </tr>
+              <tr>
+                <td><strong>首次空库引导</strong></td>
+                <td><span class="ui-btn">暂时隐藏</span> · <span class="ui-btn">立即授权媒体目录</span> · <span class="ui-btn">一键启动 Docker</span></td>
+                <td>首次尚无媒体库时显示「4 步快速上手」卡片（存储目录 → 网络同步 → 创建库 → 扫描入库）；Windows 桌面端检测到 Docker Desktop 未启动时，顶部会出现 <span class="ui-btn">一键启动 Docker</span> 按钮并自动轮询就绪。</td>
+              </tr>
+              <tr>
+                <td><strong>首页顶部栏</strong></td>
+                <td><span class="ui-btn ui-btn-subtle">刷新统计</span> · <span class="ui-btn">影片墙</span> · <span class="ui-btn">搜索</span></td>
+                <td>立即重算首页仪表盘与智能整理统计，或直接进入影片墙 / 全局搜索页。</td>
+              </tr>
+              <tr>
+                <td><strong>资料状态规则</strong></td>
+                <td><span class="ui-btn">检测项 N/16</span>（滑块图标）</td>
+                <td>打开「缺少信息检查项」弹窗，在默认 9 项核心字段（标准化番号、标题、发行日期、片商、演员、来源标签、封面、背景图、NFO 文件）与 7 项可选字段（导演、系列、剧情简介、时长、我的标签、剧照、视频截图）间自由勾选或点 <span class="ui-btn ui-btn-subtle">恢复默认 (9 项)</span>。</td>
+              </tr>
+              <tr>
+                <td><strong>状态与问题卡片</strong></td>
+                <td><code>已同步 / 缺少信息 / 未同步</code> · <code>重复影片 / 失败任务 / 孤立资源</code> · <code>缺失文件 / 资料不完整 / 图片异常</code></td>
+                <td>点击任一张数字卡片，直接带着对应筛选条件跳转到影片墙、任务中心或数据问题处理页（移动端折叠在底部「资料状态与问题处理」抽屉内）。</td>
+              </tr>
+              <tr>
+                <td><strong>可能喜欢</strong></td>
+                <td><span class="ui-btn">换一批</span> · <span class="ui-btn">浏览影片墙</span> · 卡片 <code>×</code>（<span class="ui-btn ui-btn-subtle">不感兴趣</span>）</td>
+                <td>根据你的收藏评分、播放次数与演员/标签偏好推荐尚未看过的影片；悬停卡片底部可查看推荐理由，点 <code>×</code> 永久跳过该推荐并从后端自动补齐新片。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 class="subheading" id="shortcuts-reference" data-spy>全站与播放器快捷键速查 <a class="anchor-link" href="#shortcuts-reference" aria-label="本节链接">#</a></h3>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>快捷键</th>
+                <th>生效范围</th>
+                <th>功能说明</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><kbd>/</kbd> · <kbd>Ctrl</kbd>+<kbd>K</kbd> · <kbd>Ctrl</kbd>+<kbd>F</kbd></td>
+                <td>全局（可在设置关闭全局快捷键）</td>
+                <td>瞬间聚焦并全选全局搜索框；在搜索框内按 <kbd>Esc</kbd> 先清空内容，再按失焦。</td>
+              </tr>
+              <tr>
+                <td><kbd>←</kbd> / <kbd>→</kbd> · <kbd>Ctrl</kbd>+<kbd>G</kbd></td>
+                <td>影片墙分页 / 详情页 / 大图查看器</td>
+                <td>影片墙翻上一页/下一页（<kbd>Ctrl</kbd>+<kbd>G</kbd> 直接跳页码）；详情页切换上一部/下一部；大图查看器切换上一张/下一张。</td>
+              </tr>
+              <tr>
+                <td><kbd>1</kbd>～<kbd>5</kbd> · <kbd>0</kbd> · <kbd>P</kbd> · <kbd>Esc</kbd></td>
+                <td>影片详情页</td>
+                <td>直接打 1–5 星自动收藏（重复按当前星级或按 <kbd>0</kbd> 清除评分）；<kbd>P</kbd> 立即播放影片；<kbd>Esc</kbd> 返回上一页。</td>
+              </tr>
+              <tr>
+                <td><kbd>Space</kbd> · <kbd>←</kbd>/<kbd>→</kbd> · <kbd>↑</kbd>/<kbd>↓</kbd> · <kbd>M</kbd> · <kbd>F</kbd> · <kbd>S</kbd></td>
+                <td>悬浮影院内置播放器</td>
+                <td>播放/暂停、按设置秒数快退/快进、音量 ±5%（亦支持滚轮）、静音、全屏（双击画面亦可），以及 <kbd>S</kbd> <strong>一键截取当前画面并置顶锁定</strong>。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ================================================================
+           02. 媒体库管理与四类库
+           ================================================================ -->
+      <section class="guide-section" id="libraries-manual" data-spy>
+        <div class="guide-section-head">
+          <span class="section-index">02</span>
+          <div>
+            <p class="eyebrow">MEDIA LIBRARIES</p>
+            <h2>媒体库管理与四类库选择</h2>
+            <p>不同目录里的影片结构千差万别，软件把媒体库拆成 4 种清晰模型，每种库匹配最适合的识别、刮削、封面与文件保护策略。</p>
+          </div>
+        </div>
+
+        <figure class="manual-figure">
+          <div class="manual-figure-bar">
+            <span class="manual-figure-title"><span class="manual-figure-dots" aria-hidden="true"><i></i><i></i><i></i></span>媒体库页 · 四类本地与 115 网盘媒体库卡片</span>
+            <span class="manual-figure-hint">点击放大</span>
+          </div>
+          <button type="button" class="manual-figure-media" data-lightbox data-caption="媒体库页：顶部提供全局增量扫描、全量扫描与新建媒体库；下方卡片展示四类库状态与文件可用率，远程网盘库卡片额外直接外露「强制刷新云端」与「低速截图」快捷按钮。">
+            <img src="assets/manual/02-libraries.webp" alt="媒体库管理页面展示四类媒体库与远程网盘库按钮" width="1280" height="820" loading="lazy">
+          </button>
+          <figcaption><strong>跨库身份自动重链：</strong>顶部 <span class="ui-btn">增量扫描</span> / <span class="ui-btn">全量扫描</span> 统一扫描所有已启用媒体库，把影片从一个文件夹移到另一个库也会在单次总扫描内自动重链指纹，保留评分、收藏、标签与播放历史。</figcaption>
+        </figure>
+
+        <h3 class="subheading" id="four-library-types" data-spy>四类媒体库对比与选型 <a class="anchor-link" href="#four-library-types" aria-label="本节链接">#</a></h3>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>媒体库类型</th>
+                <th>适用目录</th>
+                <th>核心行为</th>
+                <th>原文件保护</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>标准影片库</strong></td>
+                <td>带规范编号/番号的影片</td>
+                <td>自动提取标准编号，支持 Amane / MetaTube / Javinizer-Go / JavBus 多源刮削海报、背景图、剧照、演员与 NFO。</td>
+                <td><strong>默认不移动原片</strong>，所有图片与 NFO 集中保存在软件存储目录；仅显式开启「自动归档影片」才会按单片目录归档。</td>
+              </tr>
+              <tr>
+                <td><strong>只读资料库</strong><br><small>Emby / MDCX / Kodi</small></td>
+                <td>已用其他工具刮削好的成品库</td>
+                <td>只读扫描原目录已有的 <code>.nfo</code>、海报、背景图与 <code>extrafanart</code> 剧照，安全复制到软件存储目录中展示（仅本地磁盘可用）。</td>
+                <td><strong>严格只读</strong>：禁止移动、禁止重命名、禁止删除原片，绝不往原媒体目录写回任何文件。</td>
+              </tr>
+              <tr>
+                <td><strong>普通媒体库</strong></td>
+                <td>无固定编号的自拍、短片、旅拍与散片</td>
+                <td>跳过联网番号刮削，直接按文件名入库并由 FFmpeg 自动生成多帧候选截图（自动过滤黑屏、过暗、模糊与重复帧）及 GIF 动图。</td>
+                <td>绝不移动原片，也支持手动编辑元数据、挂载自定义演员与标签。</td>
+              </tr>
+              <tr>
+                <td><strong>文件夹媒体库</strong></td>
+                <td>按专题、作者、系列或分季打包的合集目录</td>
+                <td>按目录层级聚合成「文件夹合集卡片」，点进后支持子目录/分季筛选、指定任意分集作合集封面、整夹截图与整夹重命名。</td>
+                <td>完整保持原目录与分季结构，适合系列短片和套图视频合集。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 class="subheading" id="library-actions" data-spy>媒体库页面全部按钮与菜单说明 <a class="anchor-link" href="#library-actions" aria-label="本节链接">#</a></h3>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>入口位置</th>
+                <th>界面精确按钮</th>
+                <th>作用与注意事项</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>页面顶部栏</strong></td>
+                <td><span class="ui-btn">增量扫描</span> · <span class="ui-btn">全量扫描</span> · <span class="ui-btn ui-btn-primary">+ 新建媒体库</span> · <span class="ui-btn">刷新</span></td>
+                <td>「增量扫描」跳过未改动目录速度极快；「全量扫描」彻底复核全部文件存在性与重链；若有已删库残留记录，顶部会额外弹出 <span class="ui-btn">预览并清理残留记录</span> 提示条（仅删数据库残留，不动磁盘原文件）。</td>
+              </tr>
+              <tr>
+                <td><strong>媒体库卡片直达</strong></td>
+                <td><span class="ui-btn">查看影片</span> · <span class="ui-btn">强制刷新云端</span> · <span class="ui-btn">低速截图</span> · <span class="ui-btn">刷新本地资料</span> · <span class="ui-btn">清理缺失</span></td>
+                <td>「强制刷新云端」仅远程网盘库显示；「低速截图」在网盘挂载/远程网盘库显示；「刷新本地资料」仅只读资料库显示；当某库存在文件缺失时，底部「文件可用率」右侧出现 <span class="ui-btn">清理缺失</span>；扫描进行中则卡片内直接提供 <span class="ui-btn">继续扫描 / 停止扫描</span> 与 <span class="ui-btn">查看任务</span>。</td>
+              </tr>
+              <tr>
+                <td><strong>卡片 <code>⋮</code> 更多菜单</strong></td>
+                <td><span class="ui-btn">单库增量扫描</span> · <span class="ui-btn">单库全量扫描</span> · <span class="ui-btn">整理文件</span> · <span class="ui-btn">清理缺失记录</span> · <span class="ui-btn">编辑媒体库</span> · <span class="ui-btn ui-btn-danger">删除媒体库</span></td>
+                <td>「整理文件」仅本地标准库可见，打开整理预检弹窗支持在「自动归档影片（单片目录）」与「不移动原片（集中存储）」之间安全预演迁移（带跳过冲突选项）；「删除媒体库」自动预览并移除该库及独占影片数据库记录，<strong>绝不删除硬盘或网盘原文件</strong>。</td>
+              </tr>
+              <tr>
+                <td><strong>新建 / 编辑弹窗</strong></td>
+                <td><span class="ui-btn ui-btn-subtle">启用媒体库</span> · <span class="ui-btn">添加目录 (最多 5 个)</span> · <span class="ui-btn">应用内授权新目录</span> · <span class="ui-btn">目录格式</span> · <span class="ui-btn ui-btn-subtle">更多可选设置</span></td>
+                <td>单库最多绑定 5 个来源目录，每个目录可独立勾选「包含子目录」；若在本地路径检测到疑似网盘挂载点会提示 <span class="ui-btn">一键切为网盘挂载</span>；展开「更多可选设置」可填写备注说明与 glob <code>排除规则</code>（如 <code>sample*</code>、<code>*.txt</code>）。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ================================================================
+           03. 网盘媒体库（OpenList / WebDAV / 115）
+           ================================================================ -->
+      <section class="guide-section" id="cloud-media-manual" data-spy>
+        <div class="guide-section-head">
+          <span class="section-index">03</span>
+          <div>
+            <p class="eyebrow">CLOUD MEDIA LIBRARIES</p>
+            <h2>网盘媒体库（OpenList / WebDAV / 115）</h2>
+            <p>从底层按网盘风控特性专门设计：支持 OpenList 远程连接、WebDAV 与本地挂载网盘，完整打通多目录绑定、115 单连接在线播放、云端外挂字幕、低速可控截图与 OpenList 删原文件。</p>
+          </div>
+        </div>
+
+        <h3 class="subheading" id="cloud-connect" data-spy>远程连接管理与多目录绑定 <a class="anchor-link" href="#cloud-connect" aria-label="本节链接">#</a></h3>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>功能环节</th>
+                <th>界面按钮与控件</th>
+                <th>使用说明</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>连接配置管理</strong></td>
+                <td><span class="ui-btn">管理连接</span> → <span class="ui-btn">新建连接</span> / <span class="ui-btn">编辑连接</span> / <span class="ui-btn">测试连接</span> / <span class="ui-btn ui-btn-danger">删除连接</span></td>
+                <td>在新建/编辑媒体库选择来源类型「远程网盘」后点击管理连接。支持 <strong>OpenList（网盘推荐）</strong> 与 <strong>WebDAV（通用远程/NAS）</strong> 两种协议；若填错地址末尾 <code>/dav</code>，弹窗会直接给出 <span class="ui-btn">一键纠正</span> 按钮。</td>
+              </tr>
+              <tr>
+                <td><strong>远程目录浏览</strong></td>
+                <td><span class="ui-btn">添加目录 (最多 5 个)</span> · 面包屑路径 · <span class="ui-btn">上一级</span> · <span class="ui-btn">刷新</span> · <span class="ui-btn">加载更多</span> · <span class="ui-btn ui-btn-primary">选择当前目录</span></td>
+                <td>支持像本地一样浏览远端目录树（分页加载，每页 200 项）；右上角 <span class="ui-btn">刷新</span> 可强制绕过 OpenList 目录缓存直拉最新目录。单个网盘媒体库最多可绑定 <strong>5 个远程目录</strong>，也支持随时 <span class="ui-btn">更换</span> 或删除单条目录。</td>
+              </tr>
+              <tr>
+                <td><strong>网络与定时策略</strong></td>
+                <td><code>此库网络策略</code>（直连 / 走代理） · <code>定时全量扫</code>（仅手动 / 每天 / 每周）</td>
+                <td>展开媒体库「更多可选设置」可为 PikPak 等海外网盘单独设为「走代理（沿用来源网络代理）」，或为频繁更新的网盘目录开启每天/每周定时全量同步。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 class="subheading" id="cloud-ops" data-spy>防风控机制、强制刷新、低速截图与删除原文件 <a class="anchor-link" href="#cloud-ops" aria-label="本节链接">#</a></h3>
+        <ul class="check-list">
+          <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span><strong>默认防风控全开：</strong>网盘媒体库默认不自动生成截图、不读取远端 NFO、不做后端视频抽帧探测，避免短时间密集发起 Range 请求触发 115 / 阿里云盘等限流封禁。</span></li>
+          <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span><strong>115 单连接缓冲播放与云端外挂字幕：</strong>网页内置播放支持单连接顺序缓冲拉流，减少并发握手；同目录 <code>.srt / .vtt / .ass / .ssa</code> 字幕自动识别为「网盘字幕」，支持播放器挂轨或详情页点击 <span class="ui-btn">下载字幕</span>。</span></li>
+          <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span><strong><span class="ui-btn">强制刷新云端</span>：</strong>在网盘外部增删了文件但 OpenList 缓存尚未过期时，点卡片上的「强制刷新云端」直接绕过缓存向云端重拉最新清单并同步增删。</span></li>
+          <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span><strong><span class="ui-btn">低速截图</span> 弹窗：</strong>网盘普通库或文件夹库需要补封面时，点卡片「低速截图」可选 <code>仅截封面（推荐 · 每部 1 帧）</code> 或 <code>低速截图（每部最多 4 帧）</code>，每批限 <code>20 / 50 / 100 部</code>，全局严格单并发排队保护账号安全。</span></li>
+          <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span><strong>OpenList 删除网盘原文件（双安全阀）：</strong>通过 OpenList 连接的网盘影片，在删除弹窗里既可选 <span class="ui-btn">仅从软件移除记录（保留网盘文件）</span>，也可彻底删除网盘原文件；<strong>批量删除网盘原文件时强制勾选红色二次确认复选框</strong>，防止误删云端资料。</span></li>
+        </ul>
+      </section>
+
+      <!-- ================================================================
+           04. 影片墙、显示浮层、批量编辑与合集/收藏
+           ================================================================ -->
+      <section class="guide-section" id="media-wall-manual" data-spy>
+        <div class="guide-section-head">
+          <span class="section-index">04</span>
+          <div>
+            <p class="eyebrow">MEDIA WALL &amp; COLLECTIONS</p>
+            <h2>影片墙、显示浮层、批量编辑与合集/收藏</h2>
+            <p>影片墙是日常选片的主阵地，集成了实时预览「显示」浮层、多维筛选、AI 语义搜索、批量多选操作、丰富卡片右键菜单以及文件夹合集、收藏与播放历史。</p>
+          </div>
+        </div>
+
+        <div class="manual-gallery">
+          <figure class="manual-figure">
+            <div class="manual-figure-bar">
+              <span class="manual-figure-title"><span class="manual-figure-dots" aria-hidden="true"><i></i><i></i><i></i></span>影片墙 · 「显示」实时预览浮层</span>
+              <span class="manual-figure-hint">点击放大</span>
+            </div>
+            <button type="button" class="manual-figure-media" data-lightbox data-caption="影片墙顶部「显示」设置浮层：实时切换竖版卡片/横屏大卡、分页浏览/无限瀑布流、70%–150% 卡片缩放滑块以及展示墙/详情页图片来源，自动保存并同步到所有列表页。">
+              <img src="assets/manual/03-media-display.webp" alt="影片墙与顶部显示设置浮层截图" width="1280" height="820" loading="lazy">
+            </button>
+            <figcaption><strong>实时生效同步各页：</strong>拖动缩放滑块或切换竖版/横屏、分页/瀑布流瞬间预览，设置同时同步到影片墙、演员作品、最近播放与收藏页。</figcaption>
+          </figure>
+
+          <figure class="manual-figure">
+            <div class="manual-figure-bar">
+              <span class="manual-figure-title"><span class="manual-figure-dots" aria-hidden="true"><i></i><i></i><i></i></span>影片墙 · 点击「编辑」进入批量多选模式</span>
+              <span class="manual-figure-hint">点击放大</span>
+            </div>
+            <button type="button" class="manual-figure-media" data-lightbox data-caption="影片墙批量多选编辑栏：点击右上角「编辑」进入，支持全选当前页、全选当前筛选条件全部影片，以及批量同步、评分、标签、截图、重命名和安全删除。">
+              <img src="assets/manual/04-media-batch.webp" alt="影片墙批量多选编辑栏截图" width="1280" height="820" loading="lazy">
+            </button>
+            <figcaption><strong>跨页全选批量处理：</strong>支持 <span class="ui-btn">全选当前筛选</span> 直接选中当前筛选结果的全部影片（即使跨越多页），再一键发起同步、改标签、截图、重命名或删除。</figcaption>
+          </figure>
+        </div>
+
+        <h3 class="subheading" id="wall-display-filters" data-spy>显示浮层与多维筛选工具条 <a class="anchor-link" href="#wall-display-filters" aria-label="本节链接">#</a></h3>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>控件分组</th>
+                <th>界面精确选项 / 按钮</th>
+                <th>功能说明</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>搜索与 AI 语义</strong></td>
+                <td>搜索框 · <span class="ui-btn">AI 智能搜索</span> · <span class="ui-btn">改用原文搜索</span> · <span class="ui-btn">尝试 AI 语义搜索</span></td>
+                <td>支持按标题、番号、演员、标签检索；输入自然语言（如「2024 年以后的五星治愈片」）可点星光图标由 AI 转为结构化筛选条件，不满意可一键切回原文搜索。</td>
+              </tr>
+              <tr>
+                <td><strong>5 组筛选与排序</strong></td>
+                <td><code>收藏评分</code> · <code>资料状态</code>（已同步/缺少信息/未同步/仅看缺失文件/缺 NFO/缺演员/缺同步标签/缺简介） · <code>图片</code> · <code>媒体库</code> · <code>排序</code>（导入时间/番号或标题/发行日期/收藏评分/文件大小/文件数量）</td>
+                <td>再次点击当前排序字段即在<strong>正序 / 倒序</strong>间切换；切换到标准库或非标准库时自动联动番号/标题排序；筛选出缺失文件时，顶部会出现红色 <span class="ui-btn ui-btn-danger">一键清理缺失影片</span> 入口。顶部工具条底部把手支持 <span class="ui-btn ui-btn-subtle">收起筛选栏</span> 释放更多浏览视野。</td>
+              </tr>
+              <tr>
+                <td><strong>「显示」浮层</strong></td>
+                <td><code>封面方向</code>（竖版卡片 / 横屏大卡） · <code>浏览模式</code>（分页浏览 / 瀑布流） · <code>卡片大小</code>（小/中/大 + 70%–150% 滑块 + <span class="ui-btn ui-btn-subtle">恢复默认</span>） · <code>展示墙/详情页图片来源</code>（海报 / 缩略图 / 背景图）</td>
+                <td>竖版卡片默认推荐缩略图、横屏大卡默认推荐背景图；开启「瀑布流」后滚动触底自动续载并右下角出现「回到顶部」按钮；选择「分页浏览」则底部呈现悬浮分页胶囊（支持点击页码直跳与 <kbd>←</kbd>/<kbd>→</kbd> 翻页）。</td>
+              </tr>
+              <tr>
+                <td><strong>右上角快捷按钮</strong></td>
+                <td><span class="ui-btn">编辑</span> · <span class="ui-btn">随机</span> · <span class="ui-btn">刷新</span> · <span class="ui-btn ui-btn-subtle">清空</span></td>
+                <td><span class="ui-btn">随机</span> 在当前筛选条件内随机抽取一页影片，适合片库大了不知道看哪部时挑片；桌面卡片底部直接点 1–5 星即可评分自动加入收藏，再次点击当前星级清除评分。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 class="subheading" id="wall-batch-context" data-spy>批量编辑栏与卡片右键菜单 <a class="anchor-link" href="#wall-batch-context" aria-label="本节链接">#</a></h3>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>触发方式</th>
+                <th>界面精确按钮 / 菜单项</th>
+                <th>操作效果</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>批量编辑栏</strong><br><small>点顶部「编辑」开启</small></td>
+                <td><span class="ui-btn">全选当前页</span> / <span class="ui-btn">全选已加载</span> · <span class="ui-btn">全选当前筛选</span> · <span class="ui-btn ui-btn-subtle">清空选择</span> · <span class="ui-btn">同步</span> · <span class="ui-btn">评分</span> · <span class="ui-btn">标签</span> · <span class="ui-btn">截图</span> · <span class="ui-btn">重命名</span> · <span class="ui-btn ui-btn-danger">删除</span> · <span class="ui-btn ui-btn-primary">完成</span></td>
+                <td>「评分」弹窗支持 1–5 星或 <span class="ui-btn ui-btn-subtle">清除评分</span>；「标签」弹窗对每个标签提供 <code>+ 添加</code> 与 <code>− 移除</code> 双段操作，并在每组末尾提供 <code>+</code> 行内快速新建标签；按 <kbd>Esc</kbd> 或点「完成」退出多选。</td>
+              </tr>
+              <tr>
+                <td><strong>单卡右键菜单</strong><br><small>移动端为卡片右上 <code>⋮</code></small></td>
+                <td><code>同步信息</code> · <code>编辑元数据 / NFO</code> · <code>重命名</code> · <code>裁切封面 ▸</code>（智能识别 / 居左裁切 / 居中裁切 / 居右裁切） · <code>生成截图</code> · <code>生成 GIF</code> · <code>打开位置</code>（桌面） · <code>永久删除原始影片</code></td>
+                <td>无需进详情页即可快速单部同步、微调竖版封面焦点裁切方向、补截图/GIF、在资源管理器定位本地文件或触发安全删除。</td>
+              </tr>
+              <tr>
+                <td><strong>批量模式右键菜单</strong><br><small>已选 ≥1 部影片时</small></td>
+                <td><code>批量同步信息</code> · <code>批量评分</code> · <code>批量编辑标签</code> · <code>批量生成截图</code> · <code>批量生成 GIF</code> · <code>批量重命名</code> · <strong><code>创建影片聚合</code></strong> / <strong><code>追加到已有聚合</code></strong> / <strong><code>查看聚合成员</code></strong> · <code>永久删除原始影片</code></td>
+                <td>选中 2 部及以上相关影片（如上下部、多版本或同系列）可通过「创建影片聚合 / 追加到已有聚合」手动归入同一聚合组；选中单部已聚合影片可点「查看聚合成员」随时 <span class="ui-btn">解除</span> 成员关系（完全不动磁盘文件）。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 class="subheading" id="collections-favorites" data-spy>文件夹合集、我的收藏与最近播放 <a class="anchor-link" href="#collections-favorites" aria-label="本节链接">#</a></h3>
+        <ul class="check-list">
+          <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span><strong>文件夹合集页：</strong>从文件夹媒体库点进合集卡片后，顶部合集头卡提供 <span class="ui-btn ui-btn-primary">播放首集</span>、<span class="ui-btn">整夹重命名</span>、<span class="ui-btn">整夹截图</span>、<span class="ui-btn">更换合集封面</span> 与 <span class="ui-btn">恢复自动封面</span>；支持按子目录/分季 Chip 过滤分集、点顶部 <span class="ui-btn">编辑分集</span> 批量管理，并在任意分集卡片右键直接点 <code>设为合集封面</code>。</span></li>
+          <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span><strong>我的收藏（<code>/favorites</code>）：</strong>顶部切换 <span class="ui-btn">影片</span> / <span class="ui-btn">演员</span> / <span class="ui-btn">标签</span>（标签下可再细分 <code>全部 / 标签 / 厂商 / 导演 / 系列</code>）；影片 Tab 拥有与影片墙完全一致的筛选与批量编辑能力。</span></li>
+          <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span><strong>最近播放（<code>/history</code>）：</strong>按最后播放时间倒序列出所有观影记录并保留断点进度，右上角提供 <span class="ui-btn ui-btn-danger">清空播放记录</span>（二次确认，仅清除观看历史，绝不动收藏、评分、标签或视频文件）。</span></li>
+        </ul>
+      </section>
+
+      <!-- ================================================================
+           05. 影片详情页与播放器
+           ================================================================ -->
+      <section class="guide-section" id="movie-detail-playback" data-spy>
+        <div class="guide-section-head">
+          <span class="section-index">05</span>
+          <div>
+            <p class="eyebrow">MOVIE DETAIL &amp; CINEMA PLAYER</p>
+            <h2>影片详情页、内置影院与外置播放</h2>
+            <p>详情页把封面图册、演员标签、多文件管理、资料健康状态与播放/同步入口整合到一页，既能直接在软件内悬浮观影、一键截图与做 GIF，也能无缝交给外置硬解播放器。</p>
+          </div>
+        </div>
+
+        <figure class="manual-figure">
+          <div class="manual-figure-bar">
+            <span class="manual-figure-title"><span class="manual-figure-dots" aria-hidden="true"><i></i><i></i><i></i></span>影片详情页 · 高清主图、剧照轨与底部吸底操作栏</span>
+            <span class="manual-figure-hint">点击放大</span>
+          </div>
+          <button type="button" class="manual-figure-media" data-lightbox data-caption="影片详情页：左侧大图与剧照/截图/GIF 分类缩略图轨（支持上传、双击全屏查看器与右键设为封面），右侧展示演员轨、厂商/导演/系列/标签、收藏评分、我的标签以及吸底的播放、重新同步、上一部/下一部按钮。">
+            <img src="assets/manual/05-movie-detail.webp" alt="影片详情页展示动漫封面、剧照轨、演员轨与评分操作" width="1280" height="820" loading="lazy">
+          </button>
+          <figcaption><strong>交互细节：</strong>点击左侧主图打开 0.4x–4x 缩放全屏大图查看器；悬停缩略图可一键设为「影片墙封面」或「详情图」；下方滚动区还包含完整的「资料状态」徽章、文件路径、识别详情与外挂字幕管理。</figcaption>
+        </figure>
+
+        <h3 class="subheading" id="detail-buttons" data-spy>影片详情页全部区域与「更多操作」菜单 <a class="anchor-link" href="#detail-buttons" aria-label="本节链接">#</a></h3>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>页面区块</th>
+                <th>界面精确按钮 / 交互</th>
+                <th>功能说明</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>主图与图片轨</strong></td>
+                <td><code>剧照 / 截图 / GIF</code> 3 Tab · <span class="ui-btn ui-btn-subtle">返回封面</span> · 悬浮 <span class="ui-btn">影片墙</span> / <span class="ui-btn">详情图</span> · 末尾虚线 <span class="ui-btn">上传剧照 / 截图 / GIF</span> · 右键菜单</td>
+                <td>单击缩略图在主图区预览，双击或点主图进全屏大图查看器（带 <code>缩小 / 放大 / 适应窗口 / 全屏 / 设为影片墙封面 / 设为详情封面 / 设为剧照</code>）；缩略图右键还可选择 <code>同时设为影片墙与详情封面</code> 或 <code>删除图片</code>。</td>
+              </tr>
+              <tr>
+                <td><strong>头部与元信息区</strong></td>
+                <td><code>复制番号</code> · <code>复制片名</code> · <span class="ui-btn">译为中文</span> · 演员轨末尾 <span class="ui-btn">编辑</span> · 实体标签点选筛选/星标收藏 · <code>收藏评分</code> · 我的标签 <span class="ui-btn">+ 添加</span></td>
+                <td>外文标题/简介旁出现 <span class="ui-btn">译为中文</span>（需配置 AI，译后保留原片名）；点「编辑演员」支持搜索关联、推荐新建自定义演员；多视频文件时在「关联文件」区左键切换播放指定分段，右键可 <code>设为默认播放主版本 / 复制路径 / 删除此文件</code>。</td>
+              </tr>
+              <tr>
+                <td><strong>底部吸底主栏</strong></td>
+                <td><span class="ui-btn">返回</span> · <span class="ui-btn ui-btn-primary">播放影片</span> · <span class="ui-btn">重新同步 ▾</span> · <span class="ui-btn">上一部</span> · <span class="ui-btn">下一部</span></td>
+                <td>点击「重新同步」展开 5 项同步子菜单（详见第 06 章）；顶部若出现同步失败提示条，可直接点 <span class="ui-btn">查看技术详情</span>、<span class="ui-btn">选择候选</span>、<span class="ui-btn">网络代理 / 插件</span> 或 <span class="ui-btn">重试</span>。</td>
+              </tr>
+              <tr>
+                <td><strong>资料状态外露栏</strong></td>
+                <td>状态徽章（点击缺失演员/截图直达修复） · <span class="ui-btn">编辑 / NFO</span> · <span class="ui-btn">AI 补全</span> · <span class="ui-btn">生成截图</span> · <span class="ui-btn">重命名</span> · <span class="ui-btn">更多操作</span></td>
+                <td>只读资料库与网盘影片自动锁定禁用「重命名」防误操作；网盘影片点「生成截图」执行按需单部低频抽帧（最多 4 张，防风控）。</td>
+              </tr>
+              <tr>
+                <td><strong>「更多操作」菜单</strong></td>
+                <td><code>导入字幕</code> · <code>AI 识图查番号</code> · <code>复制直链</code>（远程网盘） · <code>打开目录</code>（桌面） · <code>打开图片目录</code>（桌面） · <code>重新识别</code> · <code>修改番号</code> · <span class="ui-btn ui-btn-danger">永久删除原始影片 / 仅从资料库移除 / 删除影片与网盘文件</span></td>
+                <td>「修改番号」仅修正数据库标准番号不改文件名；下方文件区支持 <span class="ui-btn ui-btn-subtle">识别详情</span> 查看正则规则与置信度，外挂字幕区展示 <code>托管 / 网盘 / 同目录</code> 状态并支持删除托管字幕或下载网盘字幕。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 class="subheading" id="cinema-and-external" data-spy>悬浮影院内置播放器与外置播放选项 <a class="anchor-link" href="#cinema-and-external" aria-label="本节链接">#</a></h3>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>区域 / 场景</th>
+                <th>界面精确按钮</th>
+                <th>作用与使用建议</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>悬浮窗顶栏</strong></td>
+                <td>分段徽章（<code>第 i / N 段</code>） · <span class="ui-btn">外部打开</span> · <span class="ui-btn ui-btn-subtle">置顶窗口</span> · <span class="ui-btn ui-btn-subtle">播放器设置</span> · <code>×</code> 关闭</td>
+                <td>可自由拖拽顶部栏移动窗口、拖拽右边框/底边/右下角缩放尺寸，并自动记忆窗口位置与大小；开启「置顶窗口」后切换页面不会关闭播放器。</td>
+              </tr>
+              <tr>
+                <td><strong>外置播放菜单</strong><br><small>解码受限时优先选用</small></td>
+                <td><strong>Windows 桌面端：</strong>直接拉起系统默认或自定义 <code>.exe</code>（PotPlayer / VLC / MPV 等）<br><strong>网页桌面端：</strong><span class="ui-btn">飞牛播放器</span>（飞牛宿主） · <span class="ui-btn ui-btn-primary">下载 .m3u 播放（推荐）</span> · <code>浏览器新窗口</code> · <code>PotPlayer / VLC / IINA</code> · <code>复制视频直链</code><br><strong>手机端：</strong><code>飞牛自带播放器</code> · <code>VLC / nPlayer / Infuse</code> · <code>防抖</code>（去隔行）</td>
+                <td>浏览器无法硬解老旧 AVI/WMV/MPEG-2 或特殊 HEVC 音轨时，内置播放器不会陷入无休止的慢速软件转码转圈，而是直接引导一键外置打开：<strong>电脑浏览器首推「下载 .m3u 播放」</strong>（双击直接交给本地 PotPlayer/VLC/迅雷影音直连播放），飞牛端可直接拉起「飞牛播放器」。</td>
+              </tr>
+              <tr>
+                <td><strong>底部播控栏</strong></td>
+                <td>进度条（悬停缩略图雪碧图预览） · <code>播放/暂停</code> · <code>上一段 / 下一段</code> · <span class="ui-btn">截图 (S)</span> · <span class="ui-btn">GIF</span> + 时长胶囊（<code>3秒 / 5秒 / 8秒 / 10秒</code>） · <span class="ui-btn">字幕</span> · <code>倍速 (0.5x–2x)</code> · <code>音量/静音</code> · <code>全屏</code></td>
+                <td>点击 <span class="ui-btn">截图</span> 或按 <kbd>S</kbd> 截取当前画面，自动写入影片截图并<strong>置顶锁定</strong>（后续重截不会覆盖）；点击 <span class="ui-btn">GIF</span> 从当前时间点截取所选秒数动图存入详情页；<span class="ui-btn">字幕</span> 菜单支持开关轨、切换托管/同目录字幕或当场点 <code>导入字幕…</code> 上传 <code>.srt/.ass/.ssa/.vtt</code>。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ================================================================
+           06. 元数据同步与多源协作
+           ================================================================ -->
+      <section class="guide-section" id="metadata-sync" data-spy>
+        <div class="guide-section-head">
+          <span class="section-index">06</span>
+          <div>
+            <p class="eyebrow">METADATA SYNC &amp; SCRAPERS</p>
+            <h2>元数据同步、多源协作与候选匹配</h2>
+            <p>内置 JavBus 直连并可零门槛接入 Amane、MetaTube 与 Javinizer-Go，多个来源按优先级聚合补全；同时严格区分「补缺同步」与「强制覆盖重同步」，保护所有手工资料。</p>
+          </div>
+        </div>
+
+        <figure class="manual-figure">
+          <div class="manual-figure-bar">
+            <span class="manual-figure-title"><span class="manual-figure-dots" aria-hidden="true"><i></i><i></i><i></i></span>设置 · 插件中心（多源同步、站点 Cookie 与网络代理）</span>
+            <span class="manual-figure-hint">点击放大</span>
+          </div>
+          <button type="button" class="manual-figure-media" data-lightbox data-caption="设置 → 插件中心：集中管理 Amane、MetaTube、Javinizer-Go 与内置 JavBus 开关、测连、站点 Cookie 同步、外网刮削代理与 Docker/NAS 独立部署模板。">
+            <img src="assets/manual/14-settings-plugins.webp" alt="设置插件中心页面展示四个外部同步服务与外网代理" width="1280" height="820" loading="lazy">
+          </button>
+          <figcaption><strong>一键部署与诊断：</strong>Windows 桌面端支持本机 Docker Desktop 一键拉起三件套，飞牛 fnOS 支持一键托管部署，通用 NAS 可直接复制/下载独立 <code>lmm-scraper</code> Compose 模板。</figcaption>
+        </figure>
+
+        <h3 class="subheading" id="sync-modes" data-spy>「重新同步」下拉菜单 5 项与候选匹配弹窗 <a class="anchor-link" href="#sync-modes" aria-label="本节链接">#</a></h3>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>菜单项 / 入口</th>
+                <th>具体行为</th>
+                <th>适用场景</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><span class="ui-btn">自动多源同步</span></td>
+                <td>只补全当前缺失的字段与缺失图片，不覆盖已有同步结果和手工锁定字段。</td>
+                <td>新入库影片首次刮削，或新增同步源后补充之前缺漏的演员/剧照/背景图。</td>
+              </tr>
+              <tr>
+                <td><span class="ui-btn">选择候选匹配…</span></td>
+                <td>打开 <code>MetadataCandidateDialog</code>：可手动改写搜索番号、在「全部搜索源 / 仅 MetaTube / 仅 JavBus / 仅 Amane」间切换、点击页面给出的 <strong>智能猜号 Chips</strong> 试搜，核对标题封面后点 <span class="ui-btn ui-btn-primary">选用此候选</span>（带「覆盖现有同步资料」开关，也支持底部 <span class="ui-btn">直接用 Amane 同步</span>）。</td>
+                <td>文件名番号有歧义、前缀缺失、重名撞车或自动同步未命中时手动精确纠偏。</td>
+              </tr>
+              <tr>
+                <td><span class="ui-btn">AI 智能补全与翻译…</span></td>
+                <td>打开 <code>AiMovieEnrichDialog</code>，由 AI 联网检索并预览缺项建议、中文翻译与候选图片。</td>
+                <td>常规刮削源查不到的冷门老片、无码作品或外语简介翻译。</td>
+              </tr>
+              <tr>
+                <td><span class="ui-btn">AI 视觉识图查番号…</span></td>
+                <td>手选 1–3 张本地截图交由视觉模型反查番号候选，确认后一键采纳并同步资料。</td>
+                <td>纯乱码文件名、无番号信息但画面清晰的影片。</td>
+              </tr>
+              <tr>
+                <td><span class="ui-btn ui-btn-danger">强制覆盖重同步</span></td>
+                <td>二次确认后强制全源深扫并覆写旧同步字段与未锁定图片（含用官方高清海报自动替换未锁定的兜底截图），仍<strong>绝对保留个人评分、自定义标签与手动锁定字段</strong>。</td>
+                <td>之前刮错了片、修正番号后重拉，或历史老数据缺字段想彻底刷新。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 class="subheading" id="scraper-plugins" data-spy>插件中心按钮、站点 Cookie 与调试面板 <a class="anchor-link" href="#scraper-plugins" aria-label="本节链接">#</a></h3>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>模块</th>
+                <th>核心按钮与设置项</th>
+                <th>说明</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>外部同步服务</strong></td>
+                <td><span class="ui-btn">站点 Cookie</span> · <span class="ui-btn">检测全部来源</span> · 每行 <code>开关 / 测试同步 / 设置</code> · 上游 <code>有新版本</code> 徽章</td>
+                <td><strong>Amane</strong> 支持配置地址、Token、<code>单次等待超时（秒）</code>、<code>最大同步并发数</code> 与 <code>打开 Amane 网页</code>；<strong>JavBus</strong> 支持 <code>测试新域名 / 测通并应用</code>、<code>镜像域名</code> 与 <code>批量测通镜像池</code>；<strong>Javinizer-Go</strong> 与 <strong>MetaTube</strong> 均支持独立测连。</td>
+              </tr>
+              <tr>
+                <td><strong>站点 Cookie 集中管理</strong></td>
+                <td><span class="ui-btn">测试全部 Cookie</span> · <span class="ui-btn">立即同步 Cookie 到 Amane</span> · 5 站卡片（JavDB / JavBus / JavLibrary / DMM / FC2）各带 <code>测试 / 明文查看 / 清空</code> · <span class="ui-btn ui-btn-primary">保存并同步</span></td>
+                <td>填写一次即可一键下发同步到 Amane 容器，JavBus 行还支持 <code>复用 JavBus 插件 Cookie</code>，解决 FC2、DMM 与绝版老片因站点登录墙导致的刮削空结果。</td>
+              </tr>
+              <tr>
+                <td><strong>网络代理与自动失败保护</strong></td>
+                <td><code>代理模式</code>（系统代理 / 直连 / 手动代理） · <code>直连排除域名</code> · 「媒体资源」里的 <code>扫描后自动同步</code> 与 <code>失败 3 次后暂停自动同步</code></td>
+                <td>外网刮削、封面下载与版本检查均按此处代理走，本机/局域网与网盘默认直连不误拦截；连续 3 次自动同步无结果的影片会自动暂停排队，防止反复刷无效请求（随时可手动同步解除）。</td>
+              </tr>
+              <tr>
+                <td><strong>同步源调试</strong></td>
+                <td><span class="ui-btn">展开调试</span> · <span class="ui-btn">清空缓存</span> · 输入番号 <span class="ui-btn">开始测试</span> · <code>原始响应 (JSON/HTML/XML) / 解析结果 / 合并预览 / 诊断日志</code></td>
+                <td>仅做只读在线排障测试、绝不写入数据库，方便定位某个番号在哪个同步源被拦截、返回空值或解析字段缺失。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ================================================================
+           07. 元数据编辑、手动锁与 NFO
+           ================================================================ -->
+      <section class="guide-section" id="editing-nfo" data-spy>
+        <div class="guide-section-head">
+          <span class="section-index">07</span>
+          <div>
+            <p class="eyebrow">METADATA EDITOR &amp; NFO</p>
+            <h2>元数据编辑器、逐字段保护锁与 NFO 导入导出</h2>
+            <p>所有手工修改都由「逐字段保护锁」守护——改过的字段自动加锁，以后无论怎么全库重同步、自动定时同步都不会被远端覆盖。</p>
+          </div>
+        </div>
+
+        <figure class="manual-figure">
+          <div class="manual-figure-bar">
+            <span class="manual-figure-title"><span class="manual-figure-dots" aria-hidden="true"><i></i><i></i><i></i></span>编辑元数据 / NFO 弹窗 · 表单、逐字段锁与快捷特征标签</span>
+            <span class="manual-figure-hint">点击放大</span>
+          </div>
+          <button type="button" class="manual-figure-media" data-lightbox data-caption="编辑元数据 / NFO 弹窗：支持表单与 XML 实时差异预览切换、解析文件名、测时长、逐字段防覆盖锁、快捷特征 Chips（字幕/无码/AI-破解/有码/4K/VR）、图片拖拽替换以及「保存并下一部」连续编辑。">
+            <img src="assets/manual/06-movie-editor.webp" alt="编辑元数据与 NFO 弹窗界面截图" width="1280" height="820" loading="lazy">
+          </button>
+          <figcaption><strong>连续高效精修：</strong>每个输入框右上角的小锁图标均可单独点按锁定/解锁；底部支持「写入 .nfo」同步落盘，批量精修时点 <span class="ui-btn ui-btn-primary">保存并下一部</span> 无缝衔接下一部影片。</figcaption>
+        </figure>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>编辑器区域</th>
+                <th>界面精确按钮 / 控件</th>
+                <th>说明</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>顶部工具栏</strong></td>
+                <td><code>表单 / XML (N 项改动)</code> Tab · <span class="ui-btn">读 NFO</span> · <span class="ui-btn">解析文件名</span> · <span class="ui-btn">测时长</span> · <span class="ui-btn ui-btn-subtle">解锁</span></td>
+                <td>「读 NFO」从磁盘读入草稿；「解析文件名」自动把文件名里的番号、日期与特征填进草稿；「测时长」调用 FFmpeg 读取精准时长；「解锁」一键解除全部字段锁；XML 视图支持实时差异查看与 <span class="ui-btn">复制</span>。</td>
+              </tr>
+              <tr>
+                <td><strong>表单与图片槽</strong></td>
+                <td>12 项可锁字段 · <code>+ 原名 / 收起原名</code> · 快捷特征 <code>字幕 / 无码 / AI-破解 / 有码 / 4K / VR</code> · <code>封面 / 详情图</code> 拖拽替换 · <code>剧照 / 截图 / GIF</code> 上传与 <code>设封面 / 设详情图 / 删除</code></td>
+                <td>修改任意非空字段自动加锁防覆盖，清空内容自动消锁；点击图片槽可放大预览，直接把本地图片拖进槽位即可完成上传替换。</td>
+              </tr>
+              <tr>
+                <td><strong>用户 NFO 保护与只读导入</strong></td>
+                <td>写入策略：<code>另存 .lmm.nfo</code> / <code>覆盖原文件</code> / <code>仅存库</code><br>数据中心入口：<span class="ui-btn">导入 MDCX/Emby 资料</span></td>
+                <td>检测到影片原目录存在非本软件生成的「用户 NFO」时，默认绝不擅自覆盖，保存前由你显式选择写入策略；若想批量导入已有 Emby/MDCX/Kodi 资料，可在数据中心打开「导入本地资料」勾选 NFO / 封面背景 / extrafanart，先 <span class="ui-btn">扫描目录预演</span> 再 <span class="ui-btn ui-btn-primary">确认只读导入</span>。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ================================================================
+           08. 演员墙、详情、去重推荐与 4:5 裁剪
+           ================================================================ -->
+      <section class="guide-section" id="actors-manual" data-spy>
+        <div class="guide-section-head">
+          <span class="section-index">08</span>
+          <div>
+            <p class="eyebrow">ACTORS WALL &amp; 4:5 PORTRAIT CROP</p>
+            <h2>演员墙、演员详情、去重推荐与 4:5 人像裁剪</h2>
+            <p>围绕「同步演员 + 自定义演员」打造完整人物档案库：支持重复合并、AI 马甲查重、无番号影片推荐建档、空演员清理、头像三入口切换与 4:5 人像交互式裁切。</p>
+          </div>
+        </div>
+
+        <h3 class="subheading" id="actors-toolbar" data-spy>演员墙与自定义演员顶部按钮详解 <a class="anchor-link" href="#actors-toolbar" aria-label="本节链接">#</a></h3>
+
+        <figure class="manual-figure">
+          <div class="manual-figure-bar">
+            <span class="manual-figure-title"><span class="manual-figure-dots" aria-hidden="true"><i></i><i></i><i></i></span>演员页 · 4 分类视图与顶部维护按钮栏</span>
+            <span class="manual-figure-hint">点击放大</span>
+          </div>
+          <button type="button" class="manual-figure-media" data-lightbox data-caption="演员墙页面：顶部提供媒体库筛选、排序、全部/同步/收藏/自定义四分类切换、标准卡/沉浸卡样式切换，以及「整理重复 (1)」「识别推荐演员」「补全全部演员」「更多（清理空演员/检查关系）」「刷新」完整维护栏。">
+            <img src="assets/manual/07-actors-wall.webp" alt="演员墙页面与整理重复、识别推荐演员、补全全部演员按钮栏" width="1280" height="820" loading="lazy">
+          </button>
+          <figcaption><strong>四分类精准管理：</strong>支持按 <code>全部 / 同步 / 收藏 / 自定义</code> 筛选演员，右侧图标按钮随时切换「标准卡（大图+下方文字）」或「沉浸卡（满卡人像+悬浮文字）」。</figcaption>
+        </figure>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>视图 / 入口</th>
+                <th>界面精确按钮</th>
+                <th>详细功能说明</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>筛选与卡片样式</strong></td>
+                <td><code>媒体库</code> · <code>排序</code>（收藏优先 / 作品数量 / 名称排序） · <span class="ui-btn ui-btn-primary">全部</span> / <span class="ui-btn ui-btn-subtle">同步</span> / <span class="ui-btn ui-btn-subtle">收藏</span> / <span class="ui-btn ui-btn-subtle">自定义</span> · <code>标准卡 / 沉浸卡</code> 图标切换</td>
+                <td><code>同步</code> 视图只看通过刮削同步来的演员；<code>自定义</code> 视图内嵌自定义演员看板；卡片右上角点星标或右键即可快速收藏/取消收藏，桌面悬停卡片右下角可点 <span class="ui-btn ui-btn-subtle">编辑</span> 快速改基础信息。</td>
+              </tr>
+              <tr>
+                <td><strong>整理重复</strong></td>
+                <td><span class="ui-btn">整理重复 (N)</span> → 弹窗内 <span class="ui-btn">仅合并此组</span> · <span class="ui-btn ui-btn-primary">合并已选分组 (N)</span> · <span class="ui-btn">AI 全库识别马甲/别名重复</span></td>
+                <td>括号数字显示当前按同名/别名规则检出的重复组数，每组可自定义「合并后主名称」并勾选合并（原名保留为别名、关联影片自动去重合并）；点击 <span class="ui-btn">AI 全库识别马甲/别名重复</span> 可由 AI 深度识别中日英译名与马甲重复（运行中可点 <span class="ui-btn ui-btn-subtle">停止</span>）。</td>
+              </tr>
+              <tr>
+                <td><strong>识别推荐演员</strong></td>
+                <td><span class="ui-btn">识别推荐演员</span> → 弹窗内 <code>识别来源</code>筛选 · <span class="ui-btn">AI 识别去噪</span> · <span class="ui-btn">归并关联 / 添加</span> · <span class="ui-btn">忽略</span> · <span class="ui-btn">恢复已忽略</span> · <span class="ui-btn ui-btn-primary">批量添加/归并已选</span></td>
+                <td>自动从普通库/文件夹库的无番号影片文件夹名、标题主角或欧美片名中提取候选演员；支持点 <span class="ui-btn">AI 识别去噪</span>（每批 25 条）踢出非人名词条并提取真实演员名与别名，下方折叠区支持 <span class="ui-btn">一键忽略已排除项</span> 或单条 <span class="ui-btn">恢复到候选</span>，采纳时可自动关联全部匹配影片。</td>
+              </tr>
+              <tr>
+                <td><strong>补全全部演员</strong></td>
+                <td><span class="ui-btn">补全全部演员</span></td>
+                <td>提交后台批量任务，按来源优先级自动为全库缺少资料或头像的演员补齐生日、身高、三围、简介、别名与人像头像（进度可在任务中心实时追踪）。</td>
+              </tr>
+              <tr>
+                <td><strong>顶部 <code>⋮ 更多</code> 菜单</strong></td>
+                <td><span class="ui-btn">清理空演员</span> · <span class="ui-btn">检查关系</span></td>
+                <td><strong>「清理空演员」</strong>预览并清理 0 部关联影片的空演员与孤立头像，默认安全保护自定义演员、手工编辑过资料的演员和已收藏演员（三项均有独立复选框与关键词过滤逐项反选）；<strong>「检查关系」</strong>专门扫描修复历史迁移遗留的 <code>ActorID=0</code> 损坏关联。</td>
+              </tr>
+              <tr>
+                <td><strong>「自定义」视图专用栏</strong></td>
+                <td><span class="ui-btn ui-btn-primary">新建演员</span> · <span class="ui-btn">库内识别推荐</span> · <span class="ui-btn">补全关联</span> · <span class="ui-btn">合并演员</span></td>
+                <td><strong>「新建演员」</strong>录入主名、别名（逗号/斜杠分隔）与简介，勾选「创建后自动扫描并关联库内匹配影片」；<strong>「补全关联」</strong>一键为所有自定义演员重扫全库建立影片关联；<strong>「合并演员」</strong>多选合并多位自定义演员；卡片悬浮垃圾桶删除前会安全预检，有关联影片须显式勾选「同时解除关联并删除」或先查看关联影片。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 class="subheading" id="actor-detail-crop" data-spy>演员详情操作栏、头像菜单与 4:5 人像裁切 <a class="anchor-link" href="#actor-detail-crop" aria-label="本节链接">#</a></h3>
+
+        <div class="manual-gallery">
+          <figure class="manual-figure">
+            <div class="manual-figure-bar">
+              <span class="manual-figure-title"><span class="manual-figure-dots" aria-hidden="true"><i></i><i></i><i></i></span>演员详情页 · 顶部按钮栏与点击头像 3 项菜单</span>
+              <span class="manual-figure-hint">点击放大</span>
+            </div>
+            <button type="button" class="manual-figure-media" data-lightbox data-caption="演员详情页：顶部包含返回、收藏、补全缺失资料与头像、AI 补全简介/别名、从关联作品选封面、编辑资料与更多菜单；点击头像或右下角相机图标弹出三项头像操作菜单。">
+              <img src="assets/manual/08-actor-detail-menu.webp" alt="演员详情页顶部工具栏与头像三项浮动菜单" width="1280" height="820" loading="lazy">
+            </button>
+            <figcaption><strong>点击头像直达三入口：</strong>点演员头像（或右下角相机图标）立即弹出 <code>上传本地图片…</code>、<code>从关联作品选封面</code> 与 <code>重新联网拉取</code> 菜单。</figcaption>
+          </figure>
+
+          <figure class="manual-figure">
+            <div class="manual-figure-bar">
+              <span class="manual-figure-title"><span class="manual-figure-dots" aria-hidden="true"><i></i><i></i><i></i></span>4:5 人像交互式裁切画布与实时预览</span>
+              <span class="manual-figure-hint">点击放大</span>
+            </div>
+            <button type="button" class="manual-figure-media" data-lightbox data-caption="4:5 人像交互裁切弹窗：支持拖拽移动选框、滚轮或底部 25%–100% 滑块调整框大小，右侧实时 1:1 预览演员卡片最终显示效果，并支持重置选框或重新选图。">
+              <img src="assets/manual/09-actor-crop.webp" alt="演员头像 4:5 交互裁切与实时预览弹窗" width="1280" height="820" loading="lazy">
+            </button>
+            <figcaption><strong>所见即所得 4:5 构图：</strong>上传本地图或从关联作品挑封面后都会进入此画布，确保人脸居中、不裁头顶，保存效果与卡片墙 1:1 一致。</figcaption>
+          </figure>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>位置</th>
+                <th>界面精确按钮</th>
+                <th>详细功能说明</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>详情页顶部操作栏</strong></td>
+                <td><span class="ui-btn">返回</span> · <span class="ui-btn">收藏 / 已收藏</span> · <span class="ui-btn ui-btn-primary">补全缺失资料与头像</span>（自定义演员此处为 <span class="ui-btn ui-btn-primary">上传头像</span>） · <span class="ui-btn">AI 补全简介/别名</span> · <span class="ui-btn">从关联作品选封面</span> · <span class="ui-btn">编辑资料</span></td>
+                <td>「补全缺失资料与头像」先检索来源：单候选直接补全，多候选弹出候选选择框由你确认，存在字段冲突时顶部提示条提供 <span class="ui-btn">编辑核对</span>；「AI 补全简介/别名」专门用 AI 扩充中文简介和常见别名；「从关联作品选封面」列出该演员关联影片海报网格，选图后进入 4:5 裁切。</td>
+              </tr>
+              <tr>
+                <td><strong>详情页 <code>⋮</code> 更多菜单</strong></td>
+                <td><code>上传头像</code> · <code>重新拉取头像</code> · <code>扫描关联匹配影片</code> · <code>联网补全日系资料</code>（自定义演员）</td>
+                <td>随时强制联网重拉头像、给当前演员单人触发全库影片匹配扫描，或为自定义演员也手动拉取外部日系档案。</td>
+              </tr>
+              <tr>
+                <td><strong>点击头像浮动菜单</strong></td>
+                <td><code>上传本地图片…</code> · <code>从关联作品选封面</code> · <code>重新联网拉取</code></td>
+                <td>前两项均进入 4:5 裁切弹窗，支持画布拖拽、滚轮缩放、底部 <code>选框大小</code> 滑块（25%–100%）、<span class="ui-btn ui-btn-subtle">重置选框</span>、<span class="ui-btn ui-btn-subtle">重新选图</span> 与 <span class="ui-btn ui-btn-primary">保存裁切头像</span>。</td>
+              </tr>
+              <tr>
+                <td><strong>「编辑演员资料」弹窗</strong></td>
+                <td>左栏：3 种头像入口 + <code>所属演员分类</code> + <span class="ui-btn">立即扫描关联影片</span><br>右栏 3 分段：基础身份（标签化增删别名）/ 个人档案（出生·出道·身高·罩杯·血型·三围·出生地·活动时期·来源主页）/ 简介（含 <span class="ui-btn ui-btn-subtle">清理多余空行</span>）<br>底栏：<span class="ui-btn ui-btn-subtle">还原</span> · <span class="ui-btn ui-btn-primary">保存资料</span></td>
+                <td><strong>每个档案字段右上角都带独立的字段保护锁徽章</strong>（<code>已手动锁定</code> / <code>来自某源 · 可更新</code> / <code>空字段 · 允许补全</code>），点击即可单独锁定或解锁防覆盖；关闭含未保存修改的弹窗时会二次确认防误丢编辑。</td>
+              </tr>
+              <tr>
+                <td><strong>演员作品墙批量操作</strong></td>
+                <td>作品栏右上角 <span class="ui-btn">编辑</span> → <code>同步 / 评分 / 标签 / 截图 / 重命名 / 删除 / 完成</code></td>
+                <td>演员详情页下方的作品列表完整支持筛选、排序、右键菜单与批量多选编辑/删除，方便整批整理某位演员的作品。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ================================================================
+           09. 标签系统与 6 大分类
+           ================================================================ -->
+      <section class="guide-section" id="tags-entities-manual" data-spy>
+        <div class="guide-section-head">
+          <span class="section-index">09</span>
+          <div>
+            <p class="eyebrow">TAGS &amp; 6 TAXONOMIES</p>
+            <h2>标签系统与 6 大分类索引</h2>
+            <p>「标签」页统一聚合全部元数据分类与你的自定义标签看板，既支持按导演、标签、系列、厂商浏览收藏，也支持按文件名后缀自动补标、多标签合并与随处行内新建。</p>
+          </div>
+        </div>
+
+        <figure class="manual-figure">
+          <div class="manual-figure-bar">
+            <span class="manual-figure-title"><span class="manual-figure-dots" aria-hidden="true"><i></i><i></i><i></i></span>标签页 · 「自定义」看板与顶部维护按钮栏</span>
+            <span class="manual-figure-hint">点击放大</span>
+          </div>
+          <button type="button" class="manual-figure-media" data-lightbox data-caption="标签与分类页「自定义」看板：顶部提供 全部/导演/标签/系列/厂商/自定义 六大切换，以及「+ 新建标签」「按文件名后缀补全标签」「合并标签」「刷新」全部维护按钮，下方按自定义主分类分组展示各标签及关联影片数。">
+            <img src="assets/manual/10-tags-custom.webp" alt="标签自定义看板与新建标签、按文件名后缀补全标签、合并标签按钮" width="1280" height="820" loading="lazy">
+          </button>
+          <figcaption><strong>分主分类清晰归档：</strong>可按「画质与规格 / 内容风格 / 马赛克 / 其他」等自定义大类管理私人标签，点击任意标签或厂商/导演/系列卡片即带条件跳转影片墙。</figcaption>
+        </figure>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>位置 / 功能</th>
+                <th>界面精确按钮 / 入口</th>
+                <th>详细说明</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>6 大分类切换与筛选</strong></td>
+                <td><span class="ui-btn ui-btn-subtle">全部</span> · <span class="ui-btn ui-btn-subtle">导演</span> · <span class="ui-btn ui-btn-subtle">标签</span> · <span class="ui-btn ui-btn-subtle">系列</span> · <span class="ui-btn ui-btn-subtle">厂商</span> · <span class="ui-btn ui-btn-primary">自定义</span> + <code>媒体库 / 排序 / 收藏</code>筛选</td>
+                <td>其中「标签」是同步来的影片来源标签，「自定义」是你自己建的私人标签；导演、来源标签、系列、厂商卡片右上角与右键均支持星标收藏，并在「我的收藏 → 标签」中集中访问。</td>
+              </tr>
+              <tr>
+                <td><strong>新建标签 / 主分类</strong></td>
+                <td><span class="ui-btn ui-btn-primary">+ 新建标签</span>（分类下拉里选 <code>＋ 新建主分类</code>）</td>
+                <td>创建新自定义标签并归入已有大类，或同时新建一个自定义主分类；在影片详情「选择我的标签」和批量编辑标签弹窗里，每个分组末尾也都有虚线 <span class="ui-btn ui-btn-subtle">+</span> 胶囊支持就地回车快建。</td>
+              </tr>
+              <tr>
+                <td><strong>按文件名后缀补全标签</strong></td>
+                <td><span class="ui-btn">按文件名后缀补全标签</span> → 弹窗 <span class="ui-btn ui-btn-primary">开始自动识别</span></td>
+                <td>全库扫描视频文件名后缀与同目录外挂字幕，自动识别并追加 4 个特征标签：<code>字幕</code>（归「其他」类，命中 <code>-C/-UC</code> 或外挂字幕）、<code>AI-破解</code>、<code>无码</code>、<code>有码</code>（归「马赛克」类）。<strong>只增不减，绝不删除或覆盖已有自定义标签</strong>；也可在「设置 → 自动化任务」开启每日定时补全。</td>
+              </tr>
+              <tr>
+                <td><strong>合并标签</strong></td>
+                <td><span class="ui-btn">合并标签</span> → 多选 ≥2 个标签 → <span class="ui-btn ui-btn-primary">合并所选 (N)</span> / <span class="ui-btn ui-btn-subtle">退出合并</span></td>
+                <td>在弹窗里输入「合并后的新名称」并选择「合并后所属分类」，一键把同义或重复的多个标签合而为一，所有影片关联自动去重保留。</td>
+              </tr>
+              <tr>
+                <td><strong>分类与单标签行内操作</strong></td>
+                <td>分类标题右上角：<code>+ 在此分类下新建标签</code> · <code>重命名分类</code> · <code>删除空分类</code><br>标签卡片右上角：<code>编辑标签</code> · <code>删除标签</code></td>
+                <td>删除标签时会先做关联预检：若该标签还绑定了影片，会明确拦截并提供 <span class="ui-btn">查看关联影片</span> 快捷跳转；无关联影片删除后 Toast 仍支持一键 <span class="ui-btn">撤销</span>。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ================================================================
+           10. AI 智能助手
+           ================================================================ -->
+      <section class="guide-section" id="ai-assistant-manual" data-spy>
+        <div class="guide-section-head">
+          <span class="section-index">10</span>
+          <div>
+            <p class="eyebrow">OPTIONAL AI ASSISTANT</p>
+            <h2>AI 智能助手（全选配，不配置零上传）</h2>
+            <p>AI 能力完全可选：不填 API Key 时软件一切核心管理功能照常离线运行，且零数据外传；配置任意 OpenAI 兼容或 Grok 模型后，可解锁 5 大智能提效工具。</p>
+          </div>
+        </div>
+
+        <figure class="manual-figure">
+          <div class="manual-figure-bar">
+            <span class="manual-figure-title"><span class="manual-figure-dots" aria-hidden="true"><i></i><i></i><i></i></span>AI 智能助手 · 用量统计与 5 大快捷智能工具</span>
+            <span class="manual-figure-hint">点击放大</span>
+          </div>
+          <button type="button" class="manual-figure-media" data-lightbox data-caption="AI 智能助手页：顶部提供测试连接与配置 AI 服务入口，中部展示今日与累计调用/Token/缓存命中统计，下方提供缺失资料 AI 补全、批量标题/简介翻译、演员 AI 查重、视觉识图查番号与自然语言搜索五大工具直达。">
+            <img src="assets/manual/12-ai-providers.webp" alt="AI 智能助手页面与五大快捷工具卡片" width="1280" height="820" loading="lazy">
+          </button>
+          <figcaption><strong>用量透明可控：</strong>内置缓存去重与今日/累计 Token、平均耗时统计面板，随时可点 <span class="ui-btn ui-btn-subtle">重置统计</span> 清零重计。</figcaption>
+        </figure>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>模块 / 快捷工具</th>
+                <th>界面精确按钮与配置项</th>
+                <th>能力说明</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>AI 服务配置弹窗</strong></td>
+                <td><span class="ui-btn ui-btn-primary">配置 AI 服务</span> · 预设：<code>xAI Grok / OpenAI / DeepSeek / OpenRouter</code> · <span class="ui-btn">拉取模型</span> · <span class="ui-btn">测试连接</span> · <code>协议模式</code>（Chat Completions / Responses API） · <code>思考程度</code> 5 档分级</td>
+                <td>支持官方地址或中转站；可分别开关 <code>启用联网搜索</code>、<code>跟随来源网络代理</code>、<code>允许视觉查番号（默认关闭）</code>，并精细控制 <strong>5 项 AI 接管范围</strong>（公开源未补齐时深度补全、整理重命名缩短过长无番号片名、正则低置信度番号提取兜底、演员资料补全优先 AI、多源撞车智能消歧）。</td>
+              </tr>
+              <tr>
+                <td><strong>缺失资料 AI 补全</strong></td>
+                <td><span class="ui-btn">前往问题中心发起</span> / 详情页 <span class="ui-btn">AI 补全</span> → <code>缺项 / 全部（NFO 视图）</code> · <code>参考来源</code> · <span class="ui-btn">重新联网查询</span> · <code>加入忽略名单</code> · <span class="ui-btn ui-btn-primary">应用 N 项更改</span></td>
+                <td>先预览后写入：可逐条勾选或微调 AI 给出的字段、演员、库内已有标签匹配与候选图片（已锁定图片受保护不可选）；确定补不到的影片可开启「加入忽略名单」，不再计入问题中心缺项。</td>
+              </tr>
+              <tr>
+                <td><strong>批量标题 / 简介翻译</strong></td>
+                <td><span class="ui-btn">打开批量翻译</span> → <code>媒体库 / 关键词筛选</code> · <span class="ui-btn">刷新候选</span> · <code>翻译标题 / 翻译简介</code> · <span class="ui-btn ui-btn-primary">开始批量翻译</span> · <span class="ui-btn ui-btn-subtle">停止后续批次</span></td>
+                <td>专门对外语片名和简介做轻量纯翻译（不额外联网省 Token），每批 10 部流式推进，自动把原外语片名保留到「原始标题」字段。</td>
+              </tr>
+              <tr>
+                <td><strong>演员 AI 查重与合并</strong></td>
+                <td><span class="ui-btn">前往演员页查重</span> → 演员整理重复弹窗 <span class="ui-btn">AI 全库识别马甲/别名重复</span></td>
+                <td>后台扫描识别同一演员的日文原名、繁简体译名与艺名马甲，按置信度分组并支持逐组改主名合并。</td>
+              </tr>
+              <tr>
+                <td><strong>视觉识图查番号</strong></td>
+                <td><span class="ui-btn">筛选未识别番号影片</span> / 详情页 <code>AI 识图查番号</code> → 选 1–3 张截图 → <span class="ui-btn ui-btn-primary">开始识图查番号</span> → <span class="ui-btn">采纳此番号</span> / <span class="ui-btn">采纳并同步资料</span></td>
+                <td>需在 AI 配置中主动打开「允许视觉查番号」开关才可用；仅上传你亲手勾选的 1–3 张压缩截图，支持先点 <code>来源核对</code> 验证再一键采纳并触发同步。</td>
+              </tr>
+              <tr>
+                <td><strong>自然语言搜索</strong></td>
+                <td><span class="ui-btn">打开搜索页</span> / 影片墙搜索框 <span class="ui-btn">AI 智能搜索</span></td>
+                <td>常见「五星以上 / 2022到2024年」类表达免 AI 本地秒解析，复杂语义描述点击图标由 AI 转为多维条件筛选。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ================================================================
+           11. 数据中心、智能整理、查重、重命名与安全删除
+           ================================================================ -->
+      <section class="guide-section" id="maintenance-safety" data-spy>
+        <div class="guide-section-head">
+          <span class="section-index">11</span>
+          <div>
+            <p class="eyebrow">SMART ORGANIZATION &amp; SAFETY</p>
+            <h2>数据中心、智能整理、三模式查重与安全删除</h2>
+            <p>所有维护与破坏性操作均坚持「先只读盘点 / 先干跑预演 / 再显式确认」原则，让你在万级片库里也能安心批量整理。</p>
+          </div>
+        </div>
+
+        <figure class="manual-figure">
+          <div class="manual-figure-bar">
+            <span class="manual-figure-title"><span class="manual-figure-dots" aria-hidden="true"><i></i><i></i><i></i></span>数据问题处理（智能整理） · 5 大问题分类与工具菜单</span>
+            <span class="manual-figure-hint">点击放大</span>
+          </div>
+          <button type="button" class="manual-figure-media" data-lightbox data-caption="数据问题处理（智能整理）页：顶部「一键扫描所有问题」并发执行健康检查与孤立资源扫描；5 张分类卡片直观切换重复影片、缺失文件、资料不完整、图片异常与孤立资源，并提供深度同步、AI 补全、忽略与工具下拉菜单。">
+            <img src="assets/manual/11-smart-org.webp" alt="数据问题处理智能整理页面与五大分类卡片" width="1280" height="820" loading="lazy">
+          </button>
+          <figcaption><strong>一站式问题闭环：</strong>所有缺失项、图片异常、重复影片、失联文件和孤立残留集中到此页，支持按子标签过滤、批量修复或加入忽略名单。</figcaption>
+        </figure>
+
+        <h3 class="subheading" id="datacenter-smartorg" data-spy>数据中心与智能整理 5 大分类 <a class="anchor-link" href="#datacenter-smartorg" aria-label="本节链接">#</a></h3>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>页面 / 分类</th>
+                <th>界面精确按钮与子筛选</th>
+                <th>功能说明</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>数据中心</strong><br><small><code>/data-center</code></small></td>
+                <td><code>概览 / 问题 / 重复影片</code> 3 Tab · <span class="ui-btn">导入 MDCX/Emby 资料</span> · 12 张资源统计卡 · 21 种问题类型下拉 · <span class="ui-btn">批量深度重新同步</span> · 单卡 <code>使用 JavBus 补充 / 补全演员资料 / 打开所在文件夹</code></td>
+                <td>可视化查看全库封面、背景图、剧照、截图、GIF、NFO、演员、导演、简介、标签、系列与厂商完整率；点任意统计卡直接筛出对应缺项并批量修复。</td>
+              </tr>
+              <tr>
+                <td><strong>智能整理顶部</strong><br><small><code>/smart-organization</code></small></td>
+                <td><span class="ui-btn ui-btn-primary">一键扫描所有问题</span> · <span class="ui-btn">刷新</span> · 5 分类卡片（<code>重复影片 / 缺失文件 / 资料不完整 / 图片异常 / 孤立资源</code>）</td>
+                <td>一次并发触发全库健康检查与孤立资源盘点；顶部 5 张卡片实时展示每一类待处理数量。</td>
+              </tr>
+              <tr>
+                <td><strong>缺失文件</strong></td>
+                <td><span class="ui-btn ui-btn-danger">一键清理缺失记录</span> · 「工具」→ <code>在影片墙中查看缺失影片</code></td>
+                <td>弹窗默认勾选「保护已评分 / 已收藏影片」与「同时清理现存影片下已失效的残留副文件记录」，只清理失联数据库记录，不动任何现存原文件。</td>
+              </tr>
+              <tr>
+                <td><strong>资料不完整 &amp; 图片异常</strong></td>
+                <td>子筛选 Chips（<code>未同步 / 缺核心资料 / 缺封面背景 / 缺剧照 / 缺截图 / 本地缺图 / 未 AI 补全 / 无番号 / 已忽略</code>） · <span class="ui-btn">深度同步</span> · <span class="ui-btn">深度补全</span> · <span class="ui-btn">AI 补全</span> · <span class="ui-btn">忽略 / 取消忽略</span> · <span class="ui-btn">工具 ▾</span></td>
+                <td><strong>「工具」菜单内藏 3 个高频批量神器：</strong><br>1. <code>批量修复标准番号</code>：预演规范标准库不规范番号并附带补标；<br>2. <code>补全后缀自定义标签</code>：启动后缀与字幕自动补标；<br>3. <code>关联磁盘已有图片/NFO</code>：不联网只读扫描磁盘已有图片/NFO 并安全关联修复。</td>
+              </tr>
+              <tr>
+                <td><strong>孤立资源</strong></td>
+                <td><span class="ui-btn">重新扫描</span> · <span class="ui-btn">停止</span> · <code>全选全部可清理资源</code> · <span class="ui-btn ui-btn-danger">清理所选 (N)</span> · <span class="ui-btn">任务中心</span></td>
+                <td>盘点已不再被任何影片引用的残余图片、海报、截图、缩略图、NFO 与缓存，显示预计释放空间，支持全选后逐项反选再确认永久清理。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 class="subheading" id="duplicates-rename-delete" data-spy>三模式查重、智能重命名与安全删除 <a class="anchor-link" href="#duplicates-rename-delete" aria-label="本节链接">#</a></h3>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>工具模块</th>
+                <th>界面精确按钮 / 模式</th>
+                <th>核心亮点与防误删设计</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>重复影片 · 3 大模式</strong></td>
+                <td>Tab 1：<span class="ui-btn">规则查重</span>（相同番号/文件指纹，每组自动保底留 1 份）<br>Tab 2：<span class="ui-btn">同片多文件排查</span>（按 <code>同版本疑似重复 / 跨版本共存 / 疑似误判分段</code>、版本与库筛选；含 <span class="ui-btn">视觉复核</span>、<code>更多</code> → <strong><code>一键选删旧有码（跨版本共存）</code></strong> 与 <strong><code>清除误判分段标记</code></strong>）<br>Tab 3：<span class="ui-btn">视觉查重（无番号 / 画质对比）</span>（<span class="ui-btn">开始视觉扫描</span> 64 帧 pHash 深度聚类）</td>
+                <td>每组卡片均提供 <span class="ui-btn">对比画面</span>（打开「同点画面并排对比」弹窗，同时间点并排看画质还能直接试播与勾选待删）及保留行铅笔图标 <span class="ui-btn ui-btn-subtle">修改保留文件名</span>；合并清理时自动将待删副本的评分、收藏、播放记录与标签汇总到保留影片上。</td>
+              </tr>
+              <tr>
+                <td><strong>重命名规则与预演</strong></td>
+                <td>设置页 <code>重命名</code>：分隔符（加号/减号/空格） · 有番号 11 字段拖拽排序 · 无番号规则（<code>跳过无番号 / 自动清理杂质 / 前置作者目录名 / 标题柔和截断 / 乱码自动编号</code>） · <code>本地学习词表与简称替换</code><br>预演弹窗：<span class="ui-btn">调整规则</span> · 分组（短视频编号/标题缩写/标准番号） · 点击目标名行内编辑 · 自学习 Chips · <span class="ui-btn">校验并重命名</span></td>
+                <td>绝不静默改名！每次批量或单部重命名都先干跑预演并标出冲突项；你在预演里手工精简了某段干扰词或简称后，底部还会弹出 <code>自动去掉「…」</code> / <code>记住简称：A → B</code> 自学习胶囊，勾选后下次自动套用；可选勾选「同步精简标题回影片资料」和「自动关联识别到的演员」。</td>
+              </tr>
+              <tr>
+                <td><strong>安全删除弹窗</strong></td>
+                <td><span class="ui-btn">仅从软件移除记录（保留硬盘/网盘源文件）</span> · <span class="ui-btn ui-btn-danger">确认移入系统回收站 / 确认永久删除 / 确认删除网盘原文件</span></td>
+                <td>删除前展示全部受影响视频、托管字幕与关联目录路径；即使原文件在受限目录或只想清库，也可点「仅从软件移除记录」安全移出；OpenList 批量删除网盘原文件强制额外勾选红色核对框。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ================================================================
+           12. 任务中心、定时自动化、密码锁与全局设置
+           ================================================================ -->
+      <section class="guide-section" id="tasks-ops-settings" data-spy>
+        <div class="guide-section-head">
+          <span class="section-index">12</span>
+          <div>
+            <p class="eyebrow">TASKS, AUTOMATION &amp; SETTINGS</p>
+            <h2>任务中心、定时自动化、密码锁与全局设置</h2>
+            <p>所有耗时操作异步排队不卡界面，内置全套无人值守自动化计划；同时具备独立加密访问密码锁、两档运行日志、脱敏诊断导出与事务化全局设置。</p>
+          </div>
+        </div>
+
+        <h3 class="subheading" id="tasks-and-automation" data-spy>任务中心与自动化定时计划 <a class="anchor-link" href="#tasks-and-automation" aria-label="本节链接">#</a></h3>
+
+        <figure class="manual-figure">
+          <div class="manual-figure-bar">
+            <span class="manual-figure-title"><span class="manual-figure-dots" aria-hidden="true"><i></i><i></i><i></i></span>任务中心 · 队列统计、状态筛选与批量控管栏</span>
+            <span class="manual-figure-hint">点击放大</span>
+          </div>
+          <button type="button" class="manual-figure-media" data-lightbox data-caption="任务中心：顶部 5 张统计卡实时展示总数、活动、已完成、部分完成与失败计数；下方支持按 8 种状态与 14 种类型筛选，以及暂停排队、重试失败、清除未开始、清除终态、清除全部与逐条日志排查。">
+            <img src="assets/manual/13-tasks.webp" alt="任务中心页面展示统计卡、批量操作按钮与任务列表" width="1280" height="820" loading="lazy">
+          </button>
+          <figcaption><strong>全异步任务追踪：</strong>点任务名中的影片链接直达详情页；点每行右侧「查看日志」可看实时滚动日志，支持 <span class="ui-btn">复制全部日志</span> 与 <span class="ui-btn">加载更早日志</span>。</figcaption>
+        </figure>
+
+        <div class="manual-gallery">
+          <figure class="manual-figure">
+            <div class="manual-figure-bar">
+              <span class="manual-figure-title"><span class="manual-figure-dots" aria-hidden="true"><i></i><i></i><i></i></span>设置 · 自动化任务内置定时计划表</span>
+              <span class="manual-figure-hint">点击放大</span>
+            </div>
+            <button type="button" class="manual-figure-media" data-lightbox data-caption="设置 → 自动化任务：一站式启停与配置媒体库增量/全量扫描、元数据自动同步、自动清理、增量/全量健康检查、演员资料自动补全、自定义标签自动补全与孤立资源自动扫描，均支持立即执行与执行记录追踪。">
+              <img src="assets/manual/15-settings-automation.webp" alt="设置自动化任务定时计划表截图" width="1280" height="820" loading="lazy">
+            </button>
+            <figcaption><strong>无人值守维护：</strong>每项计划开关即时生效，点 <span class="ui-btn">立即执行</span> 马上试跑，点 <span class="ui-btn">配置</span> 自定义每隔 N 小时 / 每天 / 每周执行时间，切到 <span class="ui-btn ui-btn-subtle">执行记录</span> 可按计划和成败翻看历史与关联任务。</figcaption>
+          </figure>
+
+          <figure class="manual-figure">
+            <div class="manual-figure-bar">
+              <span class="manual-figure-title"><span class="manual-figure-dots" aria-hidden="true"><i></i><i></i><i></i></span>设置 · 常规与外观 &amp; 独立访问密码锁</span>
+              <span class="manual-figure-hint">点击放大</span>
+            </div>
+            <button type="button" class="manual-figure-media" data-lightbox data-caption="设置 → 常规与外观：切换界面语言、浅色/深色主题与桌面托盘行为，下方一键开启或管理独立加密访问密码锁（含密保问题与忘记密码兜底指引）。">
+              <img src="assets/manual/16-settings-general.webp" alt="设置常规与外观以及访问密码锁卡片截图" width="1280" height="820" loading="lazy">
+            </button>
+            <figcaption><strong>多端统一门禁：</strong>开启访问密码锁后，桌面端、NAS 与网页端均须输入密码解锁（可选「在此设备记住 30 天」），侧边栏顶部还可一键立即锁屏。</figcaption>
+          </figure>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>页面</th>
+                <th>界面精确按钮 / 选项</th>
+                <th>功能说明</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>任务中心</strong></td>
+                <td>顶部 <span class="ui-btn">定时计划</span> · <span class="ui-btn">刷新</span> · 8 状态 × 14 类型筛选<br>批量栏：<span class="ui-btn">暂停排队</span> / <span class="ui-btn">继续暂停</span> · <span class="ui-btn">重试失败</span> · <span class="ui-btn">清除未开始</span> · <span class="ui-btn">清除终态 / 丢弃预演 / 清除执行中</span> · <span class="ui-btn ui-btn-danger">清除全部</span><br>单行：<code>暂停 / 继续 / 重试 / 取消 / 删除记录 / 查看日志</code></td>
+                <td>「重试失败」一键把当前类型下失败/无结果任务分批重新入队；「清除全部」自动保留正在运行的任务和带恢复依赖的记录，安全释放列表堆积。</td>
+              </tr>
+              <tr>
+                <td><strong>自动化任务</strong></td>
+                <td><code>内置计划 / 执行记录</code> 切换 · 每项计划 <code>开关 / 立即执行 / 配置</code></td>
+                <td>涵盖 <strong>媒体库自动扫描（增量/全量）</strong>、<strong>元数据自动同步</strong>、<strong>自动清理</strong>、<strong>媒体库健康检查（增量/全量）</strong>、<strong>演员资料与头像自动补全</strong>、<strong>自定义标签自动补全</strong>、<strong>孤立资源自动扫描</strong> 以及「数据与备份」中的 <strong>定时自动备份</strong>。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 class="subheading" id="security-logs-settings" data-spy>访问密码锁、运行日志诊断与全部设置分类 <a class="anchor-link" href="#security-logs-settings" aria-label="本节链接">#</a></h3>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>设置分类</th>
+                <th>核心按钮与选项</th>
+                <th>说明与保护机制</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>常规与外观 &amp; 访问密码锁</strong></td>
+                <td><code>应用语言</code> · <code>关闭主窗口时（退出 / 最小化到托盘）</code> · <code>启动后最小化到托盘</code> · <code>浅色 / 深色</code><br><span class="ui-btn ui-btn-primary">开启密码锁</span> / <span class="ui-btn">修改密码或密保</span> / <span class="ui-btn ui-btn-danger">关闭密码锁</span></td>
+                <td>密码与密保独立加密存储于数据目录 <code>access-lock.json</code>；锁屏页支持「记住 30 天」与 <span class="ui-btn ui-btn-subtle">忘记密码？</span> 密保重置；若连密保也忘记，直接删除数据目录 <code>access-lock.json</code> 或设置环境变量 <code>LMM_RESET_ACCESS_LOCK=1</code> 重启即可重置。</td>
+              </tr>
+              <tr>
+                <td><strong>数据服务器</strong><br><small>仅 Windows 桌面端</small></td>
+                <td><code>本机服务 / Docker · NAS Server</code> · <code>服务器地址</code> · <span class="ui-btn">测试连接</span> · <span class="ui-btn">下载 NAS 证书</span></td>
+                <td>随时把桌面端无缝切到连接家里的 NAS/Docker 服务，并一键下载 20 年私有 CA 根证书 <code>lmm-local-ca.crt</code>（详见 <a href="guide.html#desktop-connect">证书与连接教程</a>）。</td>
+              </tr>
+              <tr>
+                <td><strong>播放器 &amp; FFmpeg</strong></td>
+                <td><code>自定义播放器（桌面 .exe / Web 协议模板）</code> · <code>记住位置/大小/进度/音量</code> · <code>悬浮窗口/全屏</code> · <code>快进/快退秒数</code> · <code>自动连播 / 默认静音</code><br>FFmpeg：<span class="ui-btn">一键下载并配置 FFmpeg</span> · <code>跳过开头/结尾</code> · 5 项画质过滤（黑屏/过暗/模糊/重复/无人）</td>
+                <td>桌面端无需手动配置环境变量，点一键下载自动落盘 FFmpeg；NAS Docker 容器内已内置 FFmpeg 开箱即用。</td>
+              </tr>
+              <tr>
+                <td><strong>媒体资源与缓存</strong></td>
+                <td><code>最小影片文件大小 (MB)</code> · <code>扫描后自动同步</code> · <code>失败 3 次暂停</code> · <span class="ui-btn">更换文件夹 / 选择 NAS 目录</span> · <span class="ui-btn">目录结构</span> · 外挂字幕 <code>自动托管</code>（<code>复制托管 / 迁移托管</code>） · <span class="ui-btn">检查缓存</span> · <span class="ui-btn">清理缓存</span> · <span class="ui-btn">重建缩略图</span></td>
+                <td>Windows 更改媒体资源根目录保存时，若新目录不存在会弹窗确认创建并自动把已有海报/NFO/字幕迁过去；切换到「迁移托管」移除原字幕前有强二次确认；「清理缓存」只清可重建缩略图 <code>.lmm-cache</code>，绝不删任何海报或剧照原图。</td>
+              </tr>
+              <tr>
+                <td><strong>数据与备份</strong></td>
+                <td><code>退出时自动备份</code> · <code>定时自动备份</code> + <span class="ui-btn">配置</span> · <code>备份频率（每 1/3/7 天）</code> · <code>保留数量（5/10/20）</code> · <code>备份目录</code> · <span class="ui-btn ui-btn-primary">立即备份</span> · <span class="ui-btn">选择备份文件</span> · <span class="ui-btn ui-btn-danger">恢复备份</span></td>
+                <td>恢复备份须在危险确认框输入 <code>CONFIRM</code> 后生成重启恢复计划，下次启动自动安全回滚并先把当前库留档到 <code>pre-restore/</code> 防覆盖（详见 <a href="guide.html#backup">备份与无损恢复教程</a>）。</td>
+              </tr>
+              <tr>
+                <td><strong>系统诊断与运行日志</strong></td>
+                <td><span class="ui-btn">执行基础诊断</span> · <code>日志记录级别</code>（<span class="ui-btn">普通</span> / <span class="ui-btn">详细</span>） · <code>导出时隐藏媒体文件名</code>（默认开） · <span class="ui-btn">打开日志目录</span> · <span class="ui-btn ui-btn-danger">清理日志</span> · <span class="ui-btn ui-btn-primary">一键导出日志包</span></td>
+                <td>「普通」档常开体积 ≤15 MB，「详细」档含性能与 SQLite 锁追踪且 24 小时或重启后自动回退普通档；点「清理日志」一键彻底清零历史运行日志与临时包；点「一键导出日志包」自动脱敏隐藏 API Key、Token、Cookie 与影片文件名，可直接提交到 GitHub Issue 反馈。</td>
+              </tr>
+              <tr>
+                <td><strong>关于与自动更新</strong></td>
+                <td><span class="ui-btn">检查更新</span> · <span class="ui-btn">打开发布页面</span> · <code>启动后自动检查更新</code>（默认开启） · 全局底栏 <span class="ui-btn ui-btn-subtle">恢复默认</span> · <span class="ui-btn ui-btn-primary">保存设置</span></td>
+                <td>开关即时保存、输入项停顿自动保存，离开未保存草稿时触发 LeaveIntent 弹窗防丢失；保存走全局单事务原子生效；发现新版本自动弹出友好更新提示窗。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout callout-tip">
+          <span class="callout-icon"><svg class="icon" aria-hidden="true"><use href="#i-bulb"></use></svg></span>
+          <div>
+            <strong class="callout-title">遇到没写清楚的操作，或发现了新问题？</strong>
+            <p>可以先用右上角「设置 → 系统诊断 → 一键导出日志包」（默认已自动脱敏隐藏影片名与密钥），再前往 <a href="https://github.com/xiaoxuan19911030-commits/LocalMediaManager/issues" target="_blank" rel="noopener noreferrer">GitHub Issues</a> 附上日志与截图反馈，我们会持续补齐手册与修复问题。</p>
+          </div>
+        </div>
+      </section>
+
+      <div class="guide-cta">
+        <div class="guide-cta-brand">
+          <img src="assets/lmm-mark.svg" alt="" width="44" height="44">
+          <div>
+            <p class="eyebrow">下一步 · NEXT STEP</p>
+            <h2>还没安装，或者想配刮削与证书？</h2>
+            <p>配套的《安装与部署教程》手把手写了 Windows、飞牛 fnOS 与通用 NAS 的每一步安装、授权、代理与备份。</p>
+          </div>
+        </div>
+        <div class="guide-cta-actions">
+          <a class="btn btn-primary" href="guide.html">
+            <svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg>
+            打开安装教程
+          </a>
+          <a class="btn btn-secondary" href="https://github.com/xiaoxuan19911030-commits/LocalMediaManager/releases/latest" target="_blank" rel="noopener noreferrer">
+            <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
+            下载 v3.6.2
+          </a>
+        </div>
+      </div>
+
+      <footer class="guide-footer">
+        <span>Local Media Manager v3.6.2 · 软件功能与使用手册 · GPL-3.0</span>
+        <div>
+          <a href="index.html">返回首页</a>
+          <a href="guide.html">安装教程</a>
+          <a href="#guideMain">回到顶部</a>
+          <a href="https://github.com/xiaoxuan19911030-commits/LocalMediaManager/issues" target="_blank" rel="noopener noreferrer">问题反馈</a>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <button class="back-to-top" type="button" data-back-to-top aria-label="回到顶部" title="回到顶部">
+    <svg class="icon" aria-hidden="true"><use href="#i-arrow-up"></use></svg>
+  </button>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
