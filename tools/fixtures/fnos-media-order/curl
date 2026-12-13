@@ -1,7 +1,0 @@
-#!/bin/sh
-# Mock only the native fnOS authorization API, not Docker or the Server API.
-if [ -n "${TEST_AUTHORIZED_PATH:-}" ]; then
-  printf '{"code":0,"data":{"paths":["%s"]}}' "$TEST_AUTHORIZED_PATH"
-else
-  printf '{"code":0,"data":{"paths":[]}}'
-fi

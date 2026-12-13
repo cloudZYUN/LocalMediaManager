@@ -27,7 +27,7 @@ $builderMarkerPath = Join-Path $stateRoot 'lmm-test-builder.json'
 $logPath = Join-Path $stateRoot 'cleanup.jsonl'
 $composePath = [System.IO.Path]::GetFullPath((Join-Path $repoRoot 'docker\compose.test.yml'))
 
-foreach ($required in @((Join-Path $repoRoot 'VERSION'), (Join-Path $repoRoot '.git'), (Join-Path $repoRoot 'tools\lmm-docker-test.ps1'))) {
+foreach ($required in @((Join-Path $repoRoot 'VERSION'), (Join-Path $repoRoot '.git'), (Join-Path $repoRoot 'tools\build-release-all.ps1'))) {
   if (-not (Test-Path -LiteralPath $required)) { throw "Not an LMM worktree: missing $required" }
 }
 

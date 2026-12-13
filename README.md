@@ -8,14 +8,15 @@
   <a href="https://github.com/xiaoxuan19911030-commits/LocalMediaManager/releases"><img alt="Release" src="https://img.shields.io/github/v/release/xiaoxuan19911030-commits/LocalMediaManager?include_prereleases&style=flat-square&color=2563eb"></a>
   <a href="https://github.com/xiaoxuan19911030-commits/LocalMediaManager/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/xiaoxuan19911030-commits/LocalMediaManager/ci.yml?branch=main&style=flat-square&label=CI"></a>
   <img alt="Platform" src="https://img.shields.io/badge/平台-Windows%20%7C%20飞牛%20fnOS%20%7C%20Docker-0ea5e9?style=flat-square">
-  <a href="docs/USER_GUIDE.md"><img alt="User Guide" src="https://img.shields.io/badge/新手指南-详细图文教程-10b981?style=flat-square"></a>
+  <a href="https://xiaoxuan19911030-commits.github.io/LocalMediaManager/guide.html"><img alt="User Guide" src="https://img.shields.io/badge/新手指南-详细图文教程-10b981?style=flat-square"></a>
   <a href="LICENSE"><img alt="GPL-3.0-only" src="https://img.shields.io/badge/license-GPL--3.0--only-7c3aed?style=flat-square"></a>
 </p>
 
 <p align="center">
+  <a href="https://xiaoxuan19911030-commits.github.io/LocalMediaManager/">🌐 项目主页</a> ·
   <a href="#一30-秒看懂选择哪种方式">安装方式对比</a> ·
   <a href="#二三端快速开始">快速开始</a> ·
-  <a href="docs/USER_GUIDE.md">📖 完整使用与配置指南</a> ·
+  <a href="https://xiaoxuan19911030-commits.github.io/LocalMediaManager/guide.html">📖 完整使用与配置指南</a> ·
   <a href="deploy/docker/README.md">🐳 通用 Docker 部署说明</a> ·
   <a href="#四安全设计与开发构建">本地构建与架构</a>
 </p>
@@ -47,7 +48,7 @@
 | **3. 通用 NAS Docker Compose** | 群晖 / 绿联 / 威联通 / Unraid / Linux | 标准 `docker-compose.yml` 开箱即跑，已内置 FFmpeg，同时提供网页端 + 桌面远程连接接口 | [Docker 说明](deploy/docker/README.md) |
 
 > [!TIP]
-> 已经有了 NAS 端？你随时可以在 Windows 桌面端切换成 **「Docker / NAS Server」** 模式，直接享受桌面端流畅界面与本地播放器硬件解码体验，详情请看 [📖 完整使用指南](docs/USER_GUIDE.md)。
+> 已经有了 NAS 端？你随时可以在 Windows 桌面端切换成 **「Docker / NAS Server」** 模式，直接享受桌面端流畅界面与本地播放器硬件解码体验，详情请看 [📖 完整使用指南](https://xiaoxuan19911030-commits.github.io/LocalMediaManager/guide.html)。
 
 ---
 
@@ -138,10 +139,8 @@ docker compose -f deploy/docker/docker-compose.yml -f deploy/docker/docker-compo
 
 | 文档 | 内容说明 |
 |---|---|
-| [📖 安装与使用完整指南](docs/USER_GUIDE.md) | 面向普通用户的保姆级全流程说明（含刮削、目录授权、备份恢复与常见问题） |
+| [🌐 项目主页](https://xiaoxuan19911030-commits.github.io/LocalMediaManager/) · [📖 完整使用指南（网页版）](https://xiaoxuan19911030-commits.github.io/LocalMediaManager/guide.html) | 面向普通用户的全流程说明（含刮削、目录授权、备份恢复与常见问题，另有 [Markdown 版](docs/USER_GUIDE.md)） |
 | [🐳 通用 Docker 部署说明](deploy/docker/README.md) | 群晖 / 绿联 / 威联通 / Unraid 等通用 NAS Docker 部署细节 |
-| [📚 仓库知识库入口](INDEX.md) · [项目系统说明书](PROJECT.md) | 面向开发者的系统设计与模块说明 |
-| [⚖️ 架构决策日志](DECISION_LOG.md) · [开发规范](AGENTS.md) | 核心设计决策与编码约束 |
 | [🤝 贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md) | 贡献流程与漏洞反馈规范 |
 
 ## 开源协议

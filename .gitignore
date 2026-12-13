@@ -30,11 +30,12 @@ artifacts/
 fnos/app/docker/xray-egress/node.yaml
 fnos/app/docker/xray-egress/config.json
 
-# Local-only AI governance docs and local release ledgers; keep on disk but out of public Git.
+# Local-only AI governance docs, local release ledgers, and workstation deploy script; keep on disk but out of public Git.
 /AGENTS.md
 /PROJECT.md
 /DECISION_LOG.md
 /INDEX.md
 /.agents/
 /docs/releases/
+/scripts/deploy-local-release.ps1
 **/__pycache__/

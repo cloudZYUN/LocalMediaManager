@@ -1,6 +1,0 @@
-using Microsoft.Data.Sqlite;
-if (args.Length != 1) throw new ArgumentException("Usage: <database>");
-await using var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Path.GetFullPath(args[0]), Mode = SqliteOpenMode.ReadOnly }.ToString()); await c.OpenAsync();
-await using var q=c.CreateCommand(); q.CommandText="SELECT TaskType,Status,COUNT(*) FROM Tasks WHERE PayloadJson LIKE '%MultiWorker-20261024%' GROUP BY TaskType,Status ORDER BY TaskType,Status"; await using var r=await q.ExecuteReaderAsync(); while(await r.ReadAsync()) Console.WriteLine($"TEST_TASK {r.GetString(0)} {r.GetString(1)} {r.GetInt64(2)}");
-Console.WriteLine($"ACTORS {await Scalar("SELECT COUNT(*) FROM Actors")}"); Console.WriteLine($"ACTOR_AVATARS {await Scalar("SELECT COUNT(*) FROM Images WHERE ImageType='ActorAvatar' AND FilePath IS NOT NULL")}"); Console.WriteLine($"MOVIE_IMAGES {await Scalar("SELECT COUNT(*) FROM Images WHERE MovieId IS NOT NULL AND FilePath IS NOT NULL")}"); Console.WriteLine($"MEDIA_FILES {await Scalar("SELECT COUNT(*) FROM MediaFiles WHERE ExistsState<>'Missing'")}");
-async Task<long> Scalar(string sql){await using var x=c.CreateCommand();x.CommandText=sql;return Convert.ToInt64(await x.ExecuteScalarAsync());}

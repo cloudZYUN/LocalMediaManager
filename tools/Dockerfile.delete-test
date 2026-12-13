@@ -1,3 +1,0 @@
-FROM python:3.12-alpine
-COPY tools/test_delete_fixture.py /tests/test_delete_fixture.py
-ENTRYPOINT ["python3", "/tests/test_delete_fixture.py"]

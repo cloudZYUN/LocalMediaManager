@@ -3,7 +3,7 @@
 本目录提供不依赖飞牛（fnOS）应用中心、适用于任意支持 Docker Compose 的 NAS / Linux 主机（**群晖 Container Manager、绿联、威联通、Unraid、飞牛 Docker** 等）的标准部署方案。
 
 > [!TIP]
-> 如果你使用的是 **飞牛 fnOS**，优先推荐使用官方 FPK 安装包，可直接在应用内一键授权目录和一键部署刮削器；通用用户流程与常见问题详见 [📖 安装与使用完整指南](../../docs/USER_GUIDE.md)。
+> 如果你使用的是 **飞牛 fnOS**，优先推荐使用官方 FPK 安装包，可直接在应用内一键授权目录和一键部署刮削器；通用用户流程与常见问题详见 [📖 安装与使用完整指南（网页版）](https://xiaoxuan19911030-commits.github.io/LocalMediaManager/guide.html)（或 [Markdown 版](../../docs/USER_GUIDE.md)）。
 
 ---
 

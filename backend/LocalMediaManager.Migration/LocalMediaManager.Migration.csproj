@@ -11,6 +11,5 @@
   <ItemGroup>
     <Content Include="migrations\*.sql" CopyToOutputDirectory="PreserveNewest" />
     <InternalsVisibleTo Include="LocalMediaManager.Bridge.Tests" />
-    <InternalsVisibleTo Include="LocalMediaManager.PerformanceHarness" />
   </ItemGroup>
 </Project>

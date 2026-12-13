@@ -22,7 +22,5 @@
     <Content Include="models\PERSON_DETECTION_MODEL.md" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\LocalMediaManager.Migration\migrations\*.sql" Link="migrations\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Update="movie-number-rules.json" CopyToOutputDirectory="PreserveNewest" />
-    <InternalsVisibleTo Include="LocalMediaManager.PerformanceHarness" />
-    <InternalsVisibleTo Include="LocalMediaManager.PerformanceHarness.Tests" />
   </ItemGroup>
 </Project>
