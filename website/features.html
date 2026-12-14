@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>软件功能与详细使用手册 · Local Media Manager v3.6.2</title>
-  <meta name="description" content="Local Media Manager v3.6.2 全量图文使用手册：覆盖 17 个页面与全部工具栏按钮、四类本地与网盘媒体库、影片墙显示浮层与批量编辑、内置影院与外置播放、多源同步与逐字段保护锁、演员查重推荐与 4:5 裁剪、标签自动补全与合并、AI 智能助手、数据问题处理、任务中心、自动化定时计划与独立访问密码锁。">
+  <title>软件功能与详细使用手册 · Local Media Manager v3.6.5</title>
+  <meta name="description" content="Local Media Manager v3.6.5 全量图文使用手册：覆盖 17 个页面与全部工具栏按钮、四类本地与网盘媒体库、影片墙标签筛选与显示浮层、内置影院与外置播放、全自动代理与多源同步、演员手动合并与男优/脏词安全清理、4:5 裁剪、标签自动补全与合并、AI 智能助手、任务中心、桌面一键更新与独立访问密码锁。">
   <meta name="theme-color" content="#f6f8fc">
   <link rel="icon" href="assets/lmm-mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
@@ -197,12 +197,12 @@
     <main class="guide-content" id="guideMain" tabindex="-1">
       <header class="guide-hero">
         <div class="guide-badges">
-          <span class="badge badge-brand">功能与操作全解 · v3.6.2</span>
+          <span class="badge badge-brand">功能与操作全解 · v3.6.5</span>
           <span class="badge">17 个页面逐按钮盘点</span>
           <span class="badge">17 张动画风实机图文（点击放大）</span>
         </div>
         <h1>软件功能与<span class="grad-text">详细使用手册</span></h1>
-        <p class="guide-lead">这份手册直接对照 Local Media Manager <code>v3.6.2</code> 真实界面逐页编写，覆盖桌面端、飞牛 fnOS 与通用 NAS 网页端的所有工具栏按钮、下拉菜单、弹窗规则与快捷键。演示截图均采自隔离动画示例库，<strong>点击任意截图即可放大查看细节</strong>，按 <kbd>/</kbd> 可在左侧目录瞬间定位任意按钮说明。</p>
+        <p class="guide-lead">这份手册直接对照 Local Media Manager <code>v3.6.5</code> 真实界面逐页编写，覆盖桌面端、飞牛 fnOS 与通用 NAS 网页端的所有工具栏按钮、下拉菜单、弹窗规则与快捷键。演示截图均采自隔离动画示例库，<strong>点击任意截图即可放大查看细节</strong>，按 <kbd>/</kbd> 可在左侧目录瞬间定位任意按钮说明。</p>
 
         <div class="guide-quicklinks">
           <a href="#libraries-manual">四类媒体库</a>
@@ -426,8 +426,8 @@
               </tr>
               <tr>
                 <td><strong>新建 / 编辑弹窗</strong></td>
-                <td><span class="ui-btn ui-btn-subtle">启用媒体库</span> · <span class="ui-btn">添加目录 (最多 5 个)</span> · <span class="ui-btn">应用内授权新目录</span> · <span class="ui-btn">目录格式</span> · <span class="ui-btn ui-btn-subtle">更多可选设置</span></td>
-                <td>单库最多绑定 5 个来源目录，每个目录可独立勾选「包含子目录」；若在本地路径检测到疑似网盘挂载点会提示 <span class="ui-btn">一键切为网盘挂载</span>；展开「更多可选设置」可填写备注说明与 glob <code>排除规则</code>（如 <code>sample*</code>、<code>*.txt</code>）。</td>
+                <td><span class="ui-btn ui-btn-subtle">启用媒体库</span> · <span class="ui-btn">添加目录 (最多 5 个)</span> · <span class="ui-btn">应用内授权新目录</span> · <span class="ui-btn">目录格式</span> · <span class="ui-btn ui-btn-subtle">扫描时自动导入本地 NFO / 图片</span> · <span class="ui-btn ui-btn-subtle">更多可选设置</span></td>
+                <td>单库最多绑定 5 个来源目录，每个目录可独立勾选「包含子目录」；本地标准库可选开启「扫描时自动导入本地 NFO / 图片」，扫描发现同目录现成 NFO / 封面后自动导入减少重复联网刮削；若在本地路径检测到疑似网盘挂载点会提示 <span class="ui-btn">一键切为网盘挂载</span>；展开「更多可选设置」可填写备注说明与 glob <code>排除规则</code>（如 <code>sample*</code>、<code>*.txt</code>）。</td>
               </tr>
             </tbody>
           </table>
@@ -541,9 +541,9 @@
                 <td>支持按标题、番号、演员、标签检索；输入自然语言（如「2024 年以后的五星治愈片」）可点星光图标由 AI 转为结构化筛选条件，不满意可一键切回原文搜索。</td>
               </tr>
               <tr>
-                <td><strong>5 组筛选与排序</strong></td>
-                <td><code>收藏评分</code> · <code>资料状态</code>（已同步/缺少信息/未同步/仅看缺失文件/缺 NFO/缺演员/缺同步标签/缺简介） · <code>图片</code> · <code>媒体库</code> · <code>排序</code>（导入时间/番号或标题/发行日期/收藏评分/文件大小/文件数量）</td>
-                <td>再次点击当前排序字段即在<strong>正序 / 倒序</strong>间切换；切换到标准库或非标准库时自动联动番号/标题排序；筛选出缺失文件时，顶部会出现红色 <span class="ui-btn ui-btn-danger">一键清理缺失影片</span> 入口。顶部工具条底部把手支持 <span class="ui-btn ui-btn-subtle">收起筛选栏</span> 释放更多浏览视野。</td>
+                <td><strong>6 组筛选与排序</strong></td>
+                <td><code>收藏评分</code> · <code>资料状态</code>（已同步/缺少信息/未同步/仅看缺失文件/缺 NFO/缺演员/缺同步标签/缺简介） · <code>图片</code> · <code>标签</code>（支持搜索与切换「我的标签 / 同步标签」） · <code>媒体库</code> · <code>排序</code>（导入时间/番号或标题/发行日期/收藏评分/文件大小/文件数量）</td>
+                <td>再次点击当前排序字段即在<strong>正序 / 倒序</strong>间切换；支持在影片墙顶部直接按自定义标签或同步类型标签快速筛选；筛选出缺失文件时，顶部会出现红色 <span class="ui-btn ui-btn-danger">一键清理缺失影片</span> 入口；深浅双主题滚动条均采用高对比宽抓手便于瀑布流快速拖动，顶部工具条底部把手支持 <span class="ui-btn ui-btn-subtle">收起筛选栏</span>。</td>
               </tr>
               <tr>
                 <td><strong>「显示」浮层</strong></td>
@@ -768,9 +768,9 @@
             </thead>
             <tbody>
               <tr>
-                <td><strong>外部同步服务</strong></td>
+                <td><strong>外部同步服务与内置兜底</strong></td>
                 <td><span class="ui-btn">站点 Cookie</span> · <span class="ui-btn">检测全部来源</span> · 每行 <code>开关 / 测试同步 / 设置</code> · 上游 <code>有新版本</code> 徽章</td>
-                <td><strong>Amane</strong> 支持配置地址、Token、<code>单次等待超时（秒）</code>、<code>最大同步并发数</code> 与 <code>打开 Amane 网页</code>；<strong>JavBus</strong> 支持 <code>测试新域名 / 测通并应用</code>、<code>镜像域名</code> 与 <code>批量测通镜像池</code>；<strong>Javinizer-Go</strong> 与 <strong>MetaTube</strong> 均支持独立测连。</td>
+                <td>不部署任何 Docker 插件也可仅用内置 <strong>JavBus</strong>（支持 <code>镜像域名 / 批量测通镜像池</code>）与默认开启的 <strong>Wikipedia JP（日文维基百科演员兜底）</strong> 开箱即用；不想用的外部插件直接关闭该行开关并保存即可跳过。启用 <strong>Amane</strong> 可配置地址、Token、<code>单次等待超时（秒）</code>、<code>最大同步并发数</code> 与 <code>打开 Amane 网页</code>，并自动过滤男优；<strong>Javinizer-Go</strong> 与 <strong>MetaTube</strong> 均支持独立开关与测连。</td>
               </tr>
               <tr>
                 <td><strong>站点 Cookie 集中管理</strong></td>
@@ -778,9 +778,9 @@
                 <td>填写一次即可一键下发同步到 Amane 容器，JavBus 行还支持 <code>复用 JavBus 插件 Cookie</code>，解决 FC2、DMM 与绝版老片因站点登录墙导致的刮削空结果。</td>
               </tr>
               <tr>
-                <td><strong>网络代理与自动失败保护</strong></td>
-                <td><code>代理模式</code>（系统代理 / 直连 / 手动代理） · <code>直连排除域名</code> · 「媒体资源」里的 <code>扫描后自动同步</code> 与 <code>失败 3 次后暂停自动同步</code></td>
-                <td>外网刮削、封面下载与版本检查均按此处代理走，本机/局域网与网盘默认直连不误拦截；连续 3 次自动同步无结果的影片会自动暂停排队，防止反复刷无效请求（随时可手动同步解除）。</td>
+                <td><strong>全自动网络代理与 47839 统一中继</strong></td>
+                <td><code>代理模式</code>（自动（推荐）/ 仅直连 / 仅手动代理） · <code>备用 / 自动发现代理地址</code> · <span class="ui-btn">自动检测网络</span> · <code>直连排除域名</code> · 「媒体资源」里的 <code>扫描后自动同步</code> 与 <code>失败 3 次后暂停自动同步</code></td>
+                <td>默认「自动（推荐）」按 <strong>直连 → 系统代理 → 备用代理 → 自动发现本机/宿主机代理端口（34 个常用端口 + Windows 监听端口兜底）</strong> 逐级择优并自动填入，且经内建 <code>47839</code> 代理中继同步作用于所有插件容器（修改热生效）；4 步均不可达时状态条显示橙色 <strong>「未检测到代理」</strong> 并给出排查引导；连续 3 次自动同步无结果的影片自动暂停排队防空刷。</td>
               </tr>
               <tr>
                 <td><strong>同步源调试</strong></td>
@@ -900,12 +900,12 @@
               <tr>
                 <td><strong>补全全部演员</strong></td>
                 <td><span class="ui-btn">补全全部演员</span></td>
-                <td>提交后台批量任务，按来源优先级自动为全库缺少资料或头像的演员补齐生日、身高、三围、简介、别名与人像头像（进度可在任务中心实时追踪）。</td>
+                <td>提交后台批量任务，按来源优先级（Amane → MetaTube → 默认开启的日文维基百科兜底）自动补齐生日、身高、三围、罩杯、血型、出道时间、简介、别名与人像头像；自动拆解带括号复合名并择优 Amane 同名条目，同时自动跳过已识别男优、网页脏词、素人描述与 30 天内确认无新资料条目。</td>
               </tr>
               <tr>
                 <td><strong>顶部 <code>⋮ 更多</code> 菜单</strong></td>
                 <td><span class="ui-btn">清理空演员</span> · <span class="ui-btn">检查关系</span></td>
-                <td><strong>「清理空演员」</strong>预览并清理 0 部关联影片的空演员与孤立头像，默认安全保护自定义演员、手工编辑过资料的演员和已收藏演员（三项均有独立复选框与关键词过滤逐项反选）；<strong>「检查关系」</strong>专门扫描修复历史迁移遗留的 <code>ActorID=0</code> 损坏关联。</td>
+                <td><strong>「清理空演员」</strong>默认预览并清理 0 部关联影片的空演员与孤立头像，并新增两个<strong>默认不勾选</strong>的可选项——<strong>「同时清理已识别男优」</strong>与<strong>「同时清理网页脏词演员」</strong>（预览逐条标注 <code>男优 · N部</code> / <code>脏词 · N部</code>，确认后仅删演员记录与关联，绝不动任何影片与原文件；自定义、手工编辑和已收藏演员默认保护）；<strong>「检查关系」</strong>专门扫描修复历史迁移遗留的 <code>ActorID=0</code> 损坏关联。</td>
               </tr>
               <tr>
                 <td><strong>「自定义」视图专用栏</strong></td>
@@ -959,8 +959,8 @@
               </tr>
               <tr>
                 <td><strong>详情页 <code>⋮</code> 更多菜单</strong></td>
-                <td><code>上传头像</code> · <code>重新拉取头像</code> · <code>扫描关联匹配影片</code> · <code>联网补全日系资料</code>（自定义演员）</td>
-                <td>随时强制联网重拉头像、给当前演员单人触发全库影片匹配扫描，或为自定义演员也手动拉取外部日系档案。</td>
+                <td><code>合并到其他演员…</code> · <code>上传头像</code> · <code>重新拉取头像</code> · <code>扫描关联匹配影片</code> · <code>联网补全日系资料</code>（自定义演员）</td>
+                <td>随时把当前演员手动合并到另一位目标演员（关联影片与别名自动归并），或强制联网重拉头像、单人触发全库影片匹配扫描，以及为自定义演员手动拉取外部日系档案。</td>
               </tr>
               <tr>
                 <td><strong>点击头像浮动菜单</strong></td>
@@ -1313,7 +1313,7 @@
               <tr>
                 <td><strong>媒体资源与缓存</strong></td>
                 <td><code>最小影片文件大小 (MB)</code> · <code>扫描后自动同步</code> · <code>失败 3 次暂停</code> · <span class="ui-btn">更换文件夹 / 选择 NAS 目录</span> · <span class="ui-btn">目录结构</span> · 外挂字幕 <code>自动托管</code>（<code>复制托管 / 迁移托管</code>） · <span class="ui-btn">检查缓存</span> · <span class="ui-btn">清理缓存</span> · <span class="ui-btn">重建缩略图</span></td>
-                <td>Windows 更改媒体资源根目录保存时，若新目录不存在会弹窗确认创建并自动把已有海报/NFO/字幕迁过去；切换到「迁移托管」移除原字幕前有强二次确认；「清理缓存」只清可重建缩略图 <code>.lmm-cache</code>，绝不删任何海报或剧照原图。</td>
+                <td>Windows 与飞牛 fnOS 更改媒体资源根目录保存时，均会自动核验并把已有海报/NFO/字幕安全迁移到新目录（新目录不存在会弹窗确认创建）；切换到「迁移托管」移除原字幕前有强二次确认；「清理缓存」只清可重建缩略图 <code>.lmm-cache</code>，绝不删任何海报或剧照原图。</td>
               </tr>
               <tr>
                 <td><strong>数据与备份</strong></td>
@@ -1326,9 +1326,9 @@
                 <td>「普通」档常开体积 ≤15 MB，「详细」档含性能与 SQLite 锁追踪且 24 小时或重启后自动回退普通档；点「清理日志」一键彻底清零历史运行日志与临时包；点「一键导出日志包」自动脱敏隐藏 API Key、Token、Cookie 与影片文件名，可直接提交到 GitHub Issue 反馈。</td>
               </tr>
               <tr>
-                <td><strong>关于与自动更新</strong></td>
-                <td><span class="ui-btn">检查更新</span> · <span class="ui-btn">打开发布页面</span> · <code>启动后自动检查更新</code>（默认开启） · 全局底栏 <span class="ui-btn ui-btn-subtle">恢复默认</span> · <span class="ui-btn ui-btn-primary">保存设置</span></td>
-                <td>开关即时保存、输入项停顿自动保存，离开未保存草稿时触发 LeaveIntent 弹窗防丢失；保存走全局单事务原子生效；发现新版本自动弹出友好更新提示窗。</td>
+                <td><strong>关于、一键更新与问题反馈</strong></td>
+                <td><span class="ui-btn ui-btn-primary">一键更新</span>（Windows 桌面端） · <span class="ui-btn">检查更新</span> · <span class="ui-btn">打开发布页面</span> · <span class="ui-btn">去 GitHub 反馈问题</span> · <code>启动后自动检查更新</code>（默认开启） · 全局底栏 <span class="ui-btn ui-btn-subtle">恢复默认</span> · <span class="ui-btn ui-btn-primary">保存设置</span></td>
+                <td>发现新版本自动弹出友好更新提示窗，Windows 桌面本地模式支持「一键更新」（沿用当前代理下载官方安装程序 → 核对 SHA-256 → 自动拉起覆盖安装，NAS/Web 仍按镜像+FPK 指南升级）；侧边栏底栏、运行日志与关于页均提供快捷 GitHub Issues 反馈入口（自动带版本号与运行环境）；保存走全局单事务原子生效。</td>
               </tr>
             </tbody>
           </table>
@@ -1359,13 +1359,13 @@
           </a>
           <a class="btn btn-secondary" href="https://github.com/xiaoxuan19911030-commits/LocalMediaManager/releases/latest" target="_blank" rel="noopener noreferrer">
             <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
-            下载 v3.6.2
+            下载 v3.6.5
           </a>
         </div>
       </div>
 
       <footer class="guide-footer">
-        <span>Local Media Manager v3.6.2 · 软件功能与使用手册 · GPL-3.0</span>
+        <span>Local Media Manager v3.6.5 · 软件功能与使用手册 · GPL-3.0</span>
         <div>
           <a href="index.html">返回首页</a>
           <a href="guide.html">安装教程</a>

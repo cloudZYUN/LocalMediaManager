@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>安装与使用完整指南 · Local Media Manager v3.6.2</title>
-  <meta name="description" content="Local Media Manager v3.6.2 完整中文教程：Windows、飞牛 fnOS 与通用 NAS 安装，桌面端证书连接，媒体库选型，代理与 Amane / MetaTube / Javinizer-Go 刮削器部署，FFmpeg、AI 助手、备份恢复与 FAQ。">
+  <title>安装与使用完整指南 · Local Media Manager v3.6.5</title>
+  <meta name="description" content="Local Media Manager v3.6.5 完整中文教程：Windows、飞牛 fnOS 与通用 NAS 安装，桌面端证书连接，媒体库选型，全自动代理与 47839 统一中继、Amane / MetaTube / Javinizer-Go 刮削器部署，FFmpeg、AI 助手、备份恢复与 FAQ。">
   <meta name="theme-color" content="#f6f8fc">
   <link rel="icon" href="assets/lmm-mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
@@ -183,7 +183,7 @@
 
         <div class="toc-download">
           <span>当前版本</span>
-          <strong>v3.6.2</strong>
+          <strong>v3.6.5</strong>
           <a class="btn btn-primary btn-sm" href="https://github.com/xiaoxuan19911030-commits/LocalMediaManager/releases/latest" target="_blank" rel="noopener noreferrer">
             <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
             下载最新版
@@ -205,7 +205,7 @@
           <span aria-hidden="true">/</span>
           <span>安装与使用指南</span>
         </nav>
-        <div class="guide-hero-badge"><span class="live-dot" aria-hidden="true"></span>v3.6.2 · 完整安装与部署教程</div>
+        <div class="guide-hero-badge"><span class="live-dot" aria-hidden="true"></span>v3.6.5 · 完整安装与部署教程</div>
         <h1>从安装到精通的<br><span class="grad-text">每一步，都写清楚了。</span></h1>
         <p>覆盖 Windows 独立桌面端、飞牛 fnOS 原生应用与通用 NAS Docker。按你的设备选择对应章节，即可完成安装、授权目录、建库扫描、配置刮削与 FFmpeg、连接桌面端、设置 AI 助手，并安全备份或迁移整套数据。想看日常界面与每个功能怎么操作，可直接打开 <a href="features.html">软件功能与使用手册</a>。</p>
         <div class="guide-hero-actions">
@@ -222,7 +222,7 @@
           <li><svg class="icon" aria-hidden="true"><use href="#i-monitor"></use></svg>Windows</li>
           <li><svg class="icon" aria-hidden="true"><use href="#i-box"></use></svg>飞牛 fnOS</li>
           <li><svg class="icon" aria-hidden="true"><use href="#i-server"></use></svg>通用 NAS</li>
-          <li><svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg>完整覆盖 v3.6.2</li>
+          <li><svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg>完整覆盖 v3.6.5</li>
         </ul>
       </section>
 
@@ -528,7 +528,7 @@
                       </div>
                       <pre class="code-body" id="nasUp"><code>docker compose up -d</code></pre>
                     </div>
-                    <p>默认从 GHCR 拉取 <code>server</code> / <code>web</code> / <code>remote-edge</code> 三个同版本镜像。版本由 <code>LMM_VERSION</code> 控制，默认 <code>3.6.2</code>。</p>
+                    <p>默认从 GHCR 拉取 <code>server</code> / <code>web</code> / <code>remote-edge</code> 三个同版本镜像。版本由 <code>LMM_VERSION</code> 控制，默认 <code>3.6.5</code>。</p>
                   </div>
                 </li>
                 <li class="step">
@@ -760,42 +760,47 @@
           </div>
         </header>
 
-        <h3 class="subheading" id="proxy" data-spy>网络代理怎么填？<a class="anchor-link" href="#proxy" aria-label="链接到本节">#</a></h3>
+        <h3 class="subheading" id="proxy" data-spy>网络代理怎么填？（v3.6.5 全自动探测 + 统一中继）<a class="anchor-link" href="#proxy" aria-label="链接到本节">#</a></h3>
         <div class="table-wrap">
           <table class="data-table">
-            <thead><tr><th>使用端</th><th>推荐设置方式</th><th>注意事项</th></tr></thead>
+            <thead><tr><th>使用场景</th><th>推荐设置方式</th><th>注意事项</th></tr></thead>
             <tbody>
               <tr>
-                <td><strong>Windows 纯电脑单机</strong></td>
-                <td>代理软件开启系统代理后，在 LMM 选 <strong>「系统代理」</strong>；或选 <strong>「手动代理」</strong> 填本地 HTTP 地址（如 <code>http://127.0.0.1:7890</code>）</td>
-                <td>只填 <code>http://</code> 或 <code>https://</code>，<strong>不支持 <code>socks5://</code></strong></td>
+                <td><strong>默认开箱（推荐，无需手填）</strong></td>
+                <td>保持默认 <strong>「自动（推荐）」</strong>。软件自动按顺序探测：<strong>① 直连 → ② 系统/环境代理 → ③ 已填备用代理 → ④ 自动查找本机/宿主机运行中的代理端口（覆盖 Clash / Mihomo / v2rayN / NekoRay / Hiddify / Karing 等 34 个常用端口，Windows 额外兜底扫描自定义监听端口）</strong>并自动填入，可随时点 <strong>「自动检测网络」</strong> 刷新。</td>
+                <td>本机、局域网与国内主流网盘默认直连，不会被代理误拦截；如果直连与本机代理都不通，状态会标橙色 <strong>「未检测到代理」</strong> 提醒开启代理软件。</td>
               </tr>
               <tr>
-                <td><strong>NAS 端（飞牛 / Docker）</strong></td>
-                <td>在代理软件里开启 <strong>「允许局域网连接（Allow LAN）」</strong>；在 LMM 选 <strong>「手动代理」</strong>，填 <code>http://&lt;代理所在设备局域网IP&gt;:&lt;HTTP端口&gt;</code></td>
-                <td>同局域网的 <code>127.0.0.1</code>、<code>192.168.x.x</code>、<code>10.x.x.x</code> 会自动直连，不会被代理误拦截</td>
+                <td><strong>同步容器统一中继（47839 端口）</strong></td>
+                <td>设置页只保留唯一「外网刮削与更新代理」入口。一键部署的 Amane / MetaTube / Javinizer 容器默认通过软件内建代理中继（<code>http://host.docker.internal:47839</code>）联网。</td>
+                <td>修改或自动发现代理后<strong>容器立刻热生效</strong>，无需在电脑代理软件里开启局域网共享，也无需删容器重建。</td>
+              </tr>
+              <tr>
+                <td><strong>代理运行在局域网另一台设备上</strong></td>
+                <td>在代理所在设备开启 <strong>「允许局域网连接（Allow LAN）」</strong>；在 LMM「备用 / 自动发现代理地址」填入 <code>http://&lt;代理设备局域网IP&gt;:&lt;HTTP端口&gt;</code>（裸写 <code>IP:端口</code> 会自动补全 <code>http://</code>）。</td>
+                <td>只支持 <code>http://</code> 或 <code>https://</code>，<strong>不支持 <code>socks5://</code></strong>。</td>
               </tr>
             </tbody>
           </table>
         </div>
         <div class="callout callout-note">
           <span class="callout-icon"><svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg></span>
-          <div><strong class="callout-title">说明</strong><p>NAS 端如果代理只监听 <code>127.0.0.1</code>，容器无法访问。务必打开「允许局域网连接」，并填写代理设备的局域网 IP，而不是 NAS 自己的 <code>127.0.0.1</code>。</p></div>
+          <div><strong class="callout-title">飞牛 / Docker 旧容器提示</strong><p>从旧版本升级上来的用户，如果在插件中心看到旧容器代理提示，只需点一次同步容器卡片里的 <strong>「启动容器」</strong>（或「重新部署」），系统就会自动把旧 <code>.env</code> 升级到 <code>http://host.docker.internal:47839</code> 统一中继，原有数据完全保留。</p></div>
         </div>
 
-        <h3 class="subheading" id="javbus" data-spy>内置 JavBus 与演员资料源<a class="anchor-link" href="#javbus" aria-label="链接到本节">#</a></h3>
+        <h3 class="subheading" id="javbus" data-spy>内置 JavBus 与演员资料源（不部署插件也能用）<a class="anchor-link" href="#javbus" aria-label="链接到本节">#</a></h3>
         <div class="feature-split">
           <div class="mini-feature">
             <span class="mini-icon"><svg class="icon" aria-hidden="true"><use href="#i-radar"></use></svg></span>
-            <h4>JavBus：内置直连 + 镜像测速</h4>
-            <p>软件已内置直连与<strong>镜像测速</strong>，默认即可用。如果主域名连不上，点开设置里的 <strong>「批量测通镜像池」</strong> 一键测速并切换到最快的可用域名。</p>
-            <p>遇到人机验证提示时，按页面说明复制浏览器 Cookie 填入即可。</p>
+            <h4>JavBus：零 Docker 开箱即用</h4>
+            <p>不部署任何 Docker 刮削插件也能完整使用。软件已内置 JavBus 直连与<strong>镜像测速</strong>，默认开启；如果主域名连不上，点开设置里的 <strong>「批量测通镜像池」</strong> 一键切换最快可用域名。遇到验证时按提示粘贴 Cookie 即可。</p>
+            <p>不想使用某个外部插件时，直接在插件中心关闭该行开关并保存即可立即跳过，不会再报错。</p>
           </div>
           <div class="mini-feature">
             <span class="mini-icon"><svg class="icon" aria-hidden="true"><use href="#i-users"></use></svg></span>
-            <h4>演员资料源：按需补充档案</h4>
-            <p>需要补充演员头像、身高 / 罩杯等详细档案时，可按需开启 <strong>Minnano</strong> 或 <strong>Wikipedia JP</strong>；接入 Amane 后也可优先使用 Amane 缓存。</p>
-            <p>不需要这些资料时保持关闭即可，不影响标准刮削与播放。</p>
+            <h4>演员资料源：默认日文维基兜底 + 多源协作</h4>
+            <p><strong>Wikipedia JP（日文维基百科）</strong>现已默认作为内置兜底来源开启（排在 Amane / MetaTube 之后，可在插件中心单独开关），支持解析三围、身高、罩杯、血型、出道时间与旧艺名。</p>
+            <p>批量补全会自动拆解带括号复合名、择优 Amane 同名条目，并跳过已识别男优、网页脏词、素人描述与 30 天内确认无源条目。</p>
           </div>
         </div>
 
@@ -828,8 +833,8 @@
           <table class="data-table compact-table">
             <thead><tr><th>平台</th><th>一键部署能力</th><th>说明</th></tr></thead>
             <tbody>
-              <tr><td><strong>Windows 本机</strong></td><td>Amane + MetaTube</td><td>Javinizer-Go 需按场景 C 的模板手动部署，再在插件中心接入。</td></tr>
-              <tr><td><strong>飞牛 fnOS</strong></td><td>Amane + MetaTube + Javinizer-Go</td><td>统一放入独立的 <code>lmm-scraper</code> 项目，自动回填地址与 Token。</td></tr>
+              <tr><td><strong>Windows 本机</strong></td><td>Amane + MetaTube + Javinizer-Go</td><td>自动检测端口冲突并经 <code>47839</code> 统一中继联网，自动回填地址与 Token。</td></tr>
+              <tr><td><strong>飞牛 fnOS</strong></td><td>Amane + MetaTube + Javinizer-Go</td><td>统一放入独立的 <code>lmm-scraper</code> 项目，自动避让被占用宿主机端口并回填地址与 Token。</td></tr>
               <tr><td><strong>通用 NAS</strong></td><td>手动 Compose</td><td>使用下方完整模板新建独立项目，再手动填写地址与 Token。</td></tr>
             </tbody>
           </table>
@@ -852,19 +857,15 @@
           <li class="step">
             <div class="step-body">
               <h4>打开「设置 → 插件中心 → 本机同步服务部署」</h4>
-              <p>默认端口为 Amane <code>18086</code>、MetaTube <code>8080</code>。如本机端口被占用，可在卡片上修改可编辑的端口。</p>
-              <p>如需容器走代理，填入本机代理地址（如 <code>http://127.0.0.1:7890</code>）。软件会自动转换为容器可用的 <code>http://host.docker.internal:7890</code>。</p>
+              <p>默认端口为 Amane <code>18086</code>、MetaTube <code>8080</code>、Javinizer-Go <code>8765</code>。如本机端口被占用或落在 Windows 保留端口段内，软件会自动顺延到相邻可用端口并回填。</p>
+              <p>容器代理无需单独填写——软件自动将三个容器指向内建统一代理中继（<code>http://host.docker.internal:47839</code>），跟随上方「外网刮削与更新代理」热生效。</p>
             </div>
           </li>
           <li class="step">
             <div class="step-body">
               <h4>点击「一键安装并接入」</h4>
-              <p>软件会自动创建容器、读取 Amane Token 并等待接口就绪，回填 <code>http://127.0.0.1:&lt;端口&gt;/</code> 与 Token，并自动保存接入。</p>
-              <p>后续随时可在同一张卡片里 <strong>启动 / 停止 / 重启 / 更新镜像 / 移除容器</strong>，或导入 <code>.tar</code> 离线镜像。</p>
-              <div class="callout callout-note">
-                <span class="callout-icon"><svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg></span>
-                <div><strong class="callout-title">说明</strong><p>Windows 本机一键部署目前只创建 <strong>Amane + MetaTube</strong>。需要 Javinizer-Go 时，请按<a href="#scraper-compose">场景 C 的模板</a>手动部署，再回到插件中心接入。</p></div>
-              </div>
+              <p>软件会自动创建容器、初始化并读取 Amane / Javinizer Token 并等待接口就绪，回填 <code>http://127.0.0.1:&lt;端口&gt;/</code> 与 Token，并自动保存接入。</p>
+              <p>后续随时可在同一张卡片里 <strong>启动 / 停止 / 重启 / 更新镜像 / 移除容器</strong>，或导入 <code>.tar</code> 离线镜像；不想启用某个插件时直接关掉对应行的开关即可。</p>
             </div>
           </li>
         </ol>
@@ -879,8 +880,8 @@
           </li>
           <li class="step">
             <div class="step-body">
-              <h4>确认端口与代理</h4>
-              <p>默认端口为 Amane <code>18086</code>、MetaTube <code>8080</code>、Javinizer-Go <code>8765</code>。如需外网代理，填入局域网 HTTP 代理地址；<strong>不支持 <code>socks5://</code></strong>。</p>
+              <h4>确认端口（冲突自动顺延，代理统一走中继）</h4>
+              <p>默认端口为 Amane <code>18086</code>、MetaTube <code>8080</code>、Javinizer-Go <code>8765</code>。若某个宿主机端口已被 NAS 其他服务占用，部署与启动时会自动顺延到相邻可用端口并自动回填；容器外网代理默认走统一中继 <code>http://host.docker.internal:47839</code>，无需重复填写。</p>
             </div>
           </li>
           <li class="step">
@@ -1217,7 +1218,7 @@ services:
             </button>
             <div class="accordion-panel" id="faq-4" role="region" aria-labelledby="faq-4-trigger" hidden>
               <div class="accordion-body">
-                <p>检查「设置 → 插件中心 → 来源网络」里的代理地址是否填写正确（仅支持 <code>http://</code> / <code>https://</code>，不能填 <code>socks5://</code>）；NAS 端请务必打开代理软件的 <strong>「允许局域网连接」</strong>。</p>
+                <p>先打开「设置 → 插件中心 → 外网刮削与更新代理」，点 <strong>「自动检测网络」</strong> 查看 4 步探测结果：若状态显示橙色 <strong>「未检测到代理」</strong>，请先在本机或 NAS 启动代理软件（Clash / v2rayN 等），再点一次自动检测；若代理运行在局域网另一台设备上，请在代理软件里打开 <strong>「允许局域网连接」</strong> 并在「备用代理地址」填入 <code>http://&lt;局域网IP&gt;:&lt;HTTP端口&gt;</code>（不支持 <code>socks5://</code>）。</p>
               </div>
             </div>
           </div>
@@ -1260,7 +1261,7 @@ services:
         <div class="guide-cta-actions">
           <a class="btn btn-primary" href="https://github.com/xiaoxuan19911030-commits/LocalMediaManager/releases/latest" target="_blank" rel="noopener noreferrer">
             <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
-            下载 v3.6.2
+            下载 v3.6.5
           </a>
           <a class="btn btn-secondary" href="features.html">
             <svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg>
@@ -1270,7 +1271,7 @@ services:
       </section>
 
       <footer class="guide-footer">
-        <p>Local Media Manager v3.6.2 · 完整安装与部署教程 · GPL-3.0</p>
+        <p>Local Media Manager v3.6.5 · 完整安装与部署教程 · GPL-3.0</p>
         <p><a href="index.html">返回首页</a><span aria-hidden="true">·</span><a href="features.html">功能说明</a><span aria-hidden="true">·</span><a href="#guideMain">回到顶部</a><span aria-hidden="true">·</span><a href="https://github.com/xiaoxuan19911030-commits/LocalMediaManager/blob/main/docs/USER_GUIDE.md" target="_blank" rel="noopener noreferrer">原始用户指南</a></p>
       </footer>
     </main>
