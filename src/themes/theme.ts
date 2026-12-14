@@ -33,6 +33,27 @@ export function createLmmTheme(mode: PaletteMode) {
       button: { textTransform: 'none', fontWeight: 600, [mobileMq]: { fontSize: '0.8rem' } },
     },
     components: {
+      MuiCssBaseline: {
+        styleOverrides: {
+          '::-webkit-scrollbar': { width: 10, height: 10 },
+          '::-webkit-scrollbar-track': {
+            backgroundColor: dark ? 'rgba(255,255,255,.06)' : 'rgba(15,23,42,.06)',
+          },
+          '::-webkit-scrollbar-thumb': {
+            backgroundColor: dark ? 'rgba(148,163,184,.50)' : 'rgba(71,85,105,.48)',
+            borderRadius: 999,
+            border: '2px solid transparent',
+            backgroundClip: 'content-box',
+            minHeight: 36,
+          },
+          '::-webkit-scrollbar-thumb:hover': {
+            backgroundColor: dark ? 'rgba(203,213,225,.74)' : 'rgba(51,65,85,.72)',
+          },
+          '::-webkit-scrollbar-thumb:active': {
+            backgroundColor: dark ? 'rgba(226,232,240,.90)' : 'rgba(30,41,59,.88)',
+          },
+        },
+      },
       MuiButton: {
         defaultProps: { disableElevation: true },
         styleOverrides: {
