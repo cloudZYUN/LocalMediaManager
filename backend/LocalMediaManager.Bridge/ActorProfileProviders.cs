@@ -250,6 +250,8 @@ public sealed class ActorProfileProviderService(string databasePath, MetadataPro
                             }
                             if (preview.Warnings.Count == 0 && !existingState.HasExtendedChecked0043)
                                 await profiles.MarkExtendedProfileCheckedAsync(actor.Id, actorToken);
+                            if (preview.Warnings.Count == 0 && preview.AttemptedSources is { Count: > 0 })
+                                await profiles.MarkBatchNoMetadataCheckedAsync(actor.Id, actorToken);
                             if (skipAvatarInBatch) {
                                 if (onActorLog is not null) await onActorLog(actor, $"演员头像已记忆为「{existingState.AvatarFetchStatus}」，本次批量补全跳过重试。");
                                 Interlocked.Increment(ref skipped);
@@ -283,6 +285,8 @@ public sealed class ActorProfileProviderService(string databasePath, MetadataPro
                         }
                         if (preview.Warnings.Count == 0 && !existingState.HasExtendedChecked0043)
                             await profiles.MarkExtendedProfileCheckedAsync(actor.Id, actorToken);
+                        if (preview.Warnings.Count == 0 && updatedFields.Count == 0 && preview.AttemptedSources is { Count: > 0 })
+                            await profiles.MarkBatchNoMetadataCheckedAsync(actor.Id, actorToken);
                         if (updatedFields.Count > 0) Interlocked.Increment(ref updatedProfiles);
                         if (onActorLog is not null)
                             await onActorLog(actor, updatedFields.Count > 0
@@ -462,7 +466,7 @@ public sealed class ActorProfileProviderService(string databasePath, MetadataPro
             JavBus = javBusSettings,
             PreferredSource = "JavBus",
         };
-        HashSet<string> names = new[] { actorInfo.Name }.Concat(actorInfo.Aliases)
+        HashSet<string> names = ActorNameSanitizer.ExpandQueryNames(actorInfo.Name, actorInfo.Aliases)
             .Select(NormalizeActorName)
             .Where(value => value.Length > 0)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -589,8 +593,10 @@ public sealed class ActorProfileProviderService(string databasePath, MetadataPro
         await using var connection = await OpenReadOnlyAsync(cancellationToken);
         bool hasValidationCol = await HasImageValidationColumnAsync(connection, cancellationToken);
         bool hasAvatarStatusCol = await SqlitePriority.ColumnExistsAsync(connection, "Actors", "AvatarFetchStatus", cancellationToken);
-        bool hasExtended0043 = await SqlitePriority.ColumnExistsAsync(connection, "Actors", "Measurements", cancellationToken)
-            && await SqlitePriority.ColumnExistsAsync(connection, "Actors", "ProfileFieldSourcesJson", cancellationToken);
+        bool hasGenderCol = await SqlitePriority.ColumnExistsAsync(connection, "Actors", "Gender", cancellationToken);
+        bool hasSourcesCol = await SqlitePriority.ColumnExistsAsync(connection, "Actors", "ProfileFieldSourcesJson", cancellationToken);
+        bool hasExtended0043 = hasSourcesCol
+            && await SqlitePriority.ColumnExistsAsync(connection, "Actors", "Measurements", cancellationToken);
         var existsMemo = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         string? knownImageRoot = imageImporter?.ImageRoot;
         connection.CreateFunction("lmm_file_exists", (string? path) => {
@@ -598,8 +604,12 @@ public sealed class ActorProfileProviderService(string databasePath, MetadataPro
             if (!existsMemo.TryGetValue(path, out bool exists)) existsMemo[path] = exists = MediaStoragePathCompatibility.ResolveExistingPath(path, knownImageRoot) is not null;
             return exists ? 1L : 0L;
         });
+        connection.CreateFunction("lmm_skip_batch_actor", (string? actorName, object? gender, string? sourcesJson) =>
+            ShouldSkipInBatchCompletion(actorName, gender, sourcesJson) ? 1L : 0L);
+        string genderExpr = hasGenderCol ? "a.Gender" : "NULL";
+        string sourcesExpr = hasSourcesCol ? "a.ProfileFieldSourcesJson" : "NULL";
         await using var count = connection.CreateCommand();
-        count.CommandText = $"SELECT COUNT(*) FROM Actors a WHERE {BuildMissingActorPredicate(hasValidationCol, hasAvatarStatusCol, hasExtended0043)}";
+        count.CommandText = $"SELECT COUNT(*) FROM Actors a WHERE {BuildMissingActorPredicate(hasValidationCol, hasAvatarStatusCol, hasExtended0043)} AND lmm_skip_batch_actor(a.Name, {genderExpr}, {sourcesExpr})=0";
         count.Parameters.AddWithValueSafe("$search", search);
         count.Parameters.AddWithValueSafe("$like", $"%{EscapeLike(search)}%");
         int total = Convert.ToInt32(await count.ExecuteScalarAsync(cancellationToken));
@@ -636,8 +646,10 @@ public sealed class ActorProfileProviderService(string databasePath, MetadataPro
         await using var connection = await OpenReadOnlyAsync(cancellationToken);
         bool hasValidationCol = await HasImageValidationColumnAsync(connection, cancellationToken);
         bool hasAvatarStatusCol = await SqlitePriority.ColumnExistsAsync(connection, "Actors", "AvatarFetchStatus", cancellationToken);
-        bool hasExtended0043 = await SqlitePriority.ColumnExistsAsync(connection, "Actors", "Measurements", cancellationToken)
-            && await SqlitePriority.ColumnExistsAsync(connection, "Actors", "ProfileFieldSourcesJson", cancellationToken);
+        bool hasGenderCol = await SqlitePriority.ColumnExistsAsync(connection, "Actors", "Gender", cancellationToken);
+        bool hasSourcesCol = await SqlitePriority.ColumnExistsAsync(connection, "Actors", "ProfileFieldSourcesJson", cancellationToken);
+        bool hasExtended0043 = hasSourcesCol
+            && await SqlitePriority.ColumnExistsAsync(connection, "Actors", "Measurements", cancellationToken);
         var existsMemo = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         string? knownImageRoot = imageImporter?.ImageRoot;
         connection.CreateFunction("lmm_file_exists", (string? path) => {
@@ -645,11 +657,16 @@ public sealed class ActorProfileProviderService(string databasePath, MetadataPro
             if (!existsMemo.TryGetValue(path, out bool exists)) existsMemo[path] = exists = MediaStoragePathCompatibility.ResolveExistingPath(path, knownImageRoot) is not null;
             return exists ? 1L : 0L;
         });
+        connection.CreateFunction("lmm_skip_batch_actor", (string? actorName, object? gender, string? sourcesJson) =>
+            ShouldSkipInBatchCompletion(actorName, gender, sourcesJson) ? 1L : 0L);
+        string genderExpr = hasGenderCol ? "a.Gender" : "NULL";
+        string sourcesExpr = hasSourcesCol ? "a.ProfileFieldSourcesJson" : "NULL";
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
             SELECT a.Id,a.Name
               FROM Actors a
              WHERE {BuildMissingActorPredicate(hasValidationCol, hasAvatarStatusCol, hasExtended0043)}
+               AND lmm_skip_batch_actor(a.Name, {genderExpr}, {sourcesExpr})=0
              ORDER BY (
                     SELECT COUNT(*) FROM MovieActors ma WHERE ma.ActorId=a.Id
                ) DESC,a.Name
@@ -692,6 +709,12 @@ public sealed class ActorProfileProviderService(string databasePath, MetadataPro
     };
     private static string EscapeLike(string value) => value.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
     public sealed record ActorProfileTarget(long Id, string Name);
+    internal static bool ShouldSkipInBatchCompletion(string? actorName, object? gender, string? sourcesJson) =>
+        ActorNameSanitizer.IsMaleGenderValue(gender)
+        || ActorNameSanitizer.IsDirtyUiActorName(actorName)
+        || ActorNameSanitizer.IsAmateurPersonaName(actorName)
+        || ActorProfileService.IsBatchNoMetadataCooldownActive(sourcesJson);
+
     private static string NormalizeActorName(string value) => Regex.Replace(value ?? "", @"[\s・･·（）()]", "").ToUpperInvariant();
 }
 
@@ -715,19 +738,18 @@ public sealed class AmaneActorProfileProvider(IHttpClientFactory? clients = null
         deadline.CancelAfter(TimeSpan.FromSeconds(ActorTaskBudgetSeconds));
         Stopwatch total = Stopwatch.StartNew();
         string stage = "actor search";
-        var names = new[] { name }.Concat(aliases).Select(Normalize).Where(value => value.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        IReadOnlyList<string> expandedQueries = ActorNameSanitizer.ExpandQueryNames(name, aliases);
+        var names = expandedQueries.Select(Normalize).Where(value => value.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
         try {
-            IReadOnlyList<AmaneActorCandidate> matches = await api.SearchActorsAsync(name, deadline.Token);
-            matches = ExactMatches(matches, names);
-            if (matches.Count == 0) {
-                foreach (string alias in aliases.Where(value => !string.IsNullOrWhiteSpace(value))) {
-                    matches = ExactMatches(await api.SearchActorsAsync(alias, deadline.Token), names);
-                    if (matches.Count > 0) break;
-                }
+            IReadOnlyList<AmaneActorCandidate> matches = [];
+            foreach (string query in expandedQueries) {
+                matches = ExactMatches(await api.SearchActorsAsync(query, deadline.Token), names);
+                if (matches.Count > 0) break;
             }
             if (matches.Count == 0) return [];
-            if (matches.Count != 1) throw new InvalidOperationException($"Amane 演员搜索存在 {matches.Count} 个严格匹配结果，无法确认唯一身份；未提交任务。");
-            AmaneActorCandidate match = matches[0];
+            AmaneActorCandidate match = matches.Count == 1
+                ? matches[0]
+                : await SelectBestAmaneMatchAsync(api, matches, deadline.Token);
             string key = new Uri(settings.BaseUrl).GetLeftPart(UriPartial.Authority) + "/" + match.Id;
             SemaphoreSlim gate = actorGates.GetOrAdd(key, _ => new(1, 1));
             await gate.WaitAsync(deadline.Token);
@@ -943,6 +965,46 @@ public sealed class AmaneActorProfileProvider(IHttpClientFactory? clients = null
     private static IReadOnlyList<AmaneActorCandidate> ExactMatches(IReadOnlyList<AmaneActorCandidate> candidates, IReadOnlySet<string> names) =>
         candidates.Where(item => names.Contains(Normalize(item.Name)) || item.Aliases.Any(alias => names.Contains(Normalize(alias))))
             .DistinctBy(item => item.Id).ToArray();
+
+    private static async Task<AmaneActorCandidate> SelectBestAmaneMatchAsync(
+        AmaneApiClient api,
+        IReadOnlyList<AmaneActorCandidate> matches,
+        CancellationToken token)
+    {
+        // Only auto-disambiguate when every strict match shares the exact same normalized
+        // primary name (duplicate actor rows inside Amane's own DB, e.g. "水川スミレ" vs "水川 スミレ").
+        // If two distinct people collide via aliases (e.g. "架空花子" vs "花子"), refuse safely.
+        string[] distinctNames = matches
+            .Select(item => Normalize(item.Name))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (distinctNames.Length != 1)
+            throw new InvalidOperationException($"Amane 演员搜索存在 {matches.Count} 个严格匹配结果，无法确认唯一身份；未提交任务。");
+
+        AmaneActorCandidate best = matches[0];
+        int bestScore = int.MinValue;
+        foreach (AmaneActorCandidate candidate in matches.Take(3))
+        {
+            int score = Math.Min(candidate.Aliases.Count, 5);
+            try {
+                JsonElement detail = await api.ReadActorAsync(candidate.Id, token);
+                if (!string.IsNullOrWhiteSpace(Text(detail, "image_url")) || Strings(detail, "image_urls").Count > 0) score += 20;
+                if (!string.IsNullOrWhiteSpace(Text(detail, "birthday"))) score += 10;
+                if (Int(detail, "height") is >= 100 and <= 250) score += 8;
+                if (!string.IsNullOrWhiteSpace(Text(detail, "cup"))) score += 8;
+                if (Int(detail, "bust") is > 0 && Int(detail, "waist") is > 0 && Int(detail, "hip") is > 0) score += 10;
+                if (GenderCode(Text(detail, "gender")) == 2) score += 6;
+            } catch {
+                // Fall back to alias count / id ordering when detail read is unavailable
+            }
+            if (score > bestScore || (score == bestScore && candidate.Id < best.Id))
+            {
+                bestScore = score;
+                best = candidate;
+            }
+        }
+        return best;
+    }
     private static string? ResolveAvatar(string? value, string baseUrl) => string.IsNullOrWhiteSpace(value) ? null
         : Uri.TryCreate(value, UriKind.Absolute, out Uri? absolute) ? absolute.ToString() : new Uri(new Uri(baseUrl), value).ToString();
     private static string SummarizeActorOutcomes(JsonElement? result) => result is JsonElement value && value.ValueKind == JsonValueKind.Object
@@ -972,8 +1034,9 @@ public sealed class MetaTubeActorProfileProvider(IHttpClientFactory? clients = n
         if (!settings.Enabled || string.IsNullOrWhiteSpace(settings.BaseUrl)) return [];
         ProviderNetworkSettingsDto network = settingsService is null ? ProviderNetworkSettingsDto.Default : await settingsService.ReadNetworkAsync();
         using HttpClient client = CreateClient(settings, network);
-        var names = new[] { name }.Concat(aliases).Select(Normalize).Where(value => value.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var queryOrder = new[] { name }.Concat(aliases).Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.OrdinalIgnoreCase).Take(3).ToArray();
+        IReadOnlyList<string> expandedQueries = ActorNameSanitizer.ExpandQueryNames(name, aliases);
+        var names = expandedQueries.Select(Normalize).Where(value => value.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var queryOrder = expandedQueries.Take(4).ToArray();
         var rawMatches = new List<(string Provider, string Id, string Name, string? Homepage, string[] Images)>();
         foreach (string query in queryOrder) {
             Uri searchUri = new(new Uri(settings.BaseUrl), $"v1/actors/search?q={Uri.EscapeDataString(query.Trim())}&fallback=True");
@@ -1484,11 +1547,8 @@ public sealed class WikipediaJpActorProfileProvider(IHttpClientFactory? clients 
     {
         ProviderNetworkSettingsDto network = settingsService is null ? ProviderNetworkSettingsDto.Default : await settingsService.ReadNetworkAsync();
         using HttpClient client = MinnanoActorProfileProvider.ActorHttp(clients, Name, settings, network);
-        string[] searchTerms = new[] { name }.Concat(aliases)
-            .Select(term => term?.Trim() ?? "")
-            .Where(term => term.Length > 0)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Take(3)
+        string[] searchTerms = ActorNameSanitizer.ExpandQueryNames(name, aliases)
+            .Take(4)
             .ToArray();
         foreach (string term in searchTerms) {
             Uri uri = new(new Uri(settings.BaseUrl), $"w/api.php?action=query&generator=search&gsrsearch={Uri.EscapeDataString(term)}&gsrlimit=5&prop=extracts|info|revisions&exintro=1&explaintext=1&inprop=url&rvprop=content&rvsection=0&rvslots=main&format=json&formatversion=2");
@@ -1540,7 +1600,7 @@ internal static class WikipediaJpParser
     {
         using JsonDocument document = JsonDocument.Parse(json);
         if (!document.RootElement.TryGetProperty("query", out JsonElement query) || !query.TryGetProperty("pages", out JsonElement pages) || pages.ValueKind != JsonValueKind.Array) return [];
-        var names = new[] { name }.Concat(aliases).Select(Normalize).Where(n => n.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var names = ActorNameSanitizer.ExpandQueryNames(name, aliases).Select(Normalize).Where(n => n.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var results = new List<ActorProfileCandidate>();
         foreach (JsonElement page in pages.EnumerateArray()) {
             string title = page.TryGetProperty("title", out JsonElement titleValue) ? titleValue.GetString() ?? "" : "";

@@ -911,7 +911,7 @@ public sealed class MetadataWriteService(string databasePath)
         {
         if (!actorsManuallyLocked) {
             foreach (string actor in metadata.Actors) {
-                if (string.IsNullOrWhiteSpace(actor)) continue;
+                if (string.IsNullOrWhiteSpace(actor) || ActorNameSanitizer.IsDirtyUiActorName(actor)) continue;
                 long id = await EnsureActorAsync(connection, transaction, actor, metadata.Provider, existingMovieActorIds, cancellationToken);
                 if (await ExecuteCountAsync(connection, transaction, "INSERT OR IGNORE INTO MovieActors(MovieId,ActorId,RoleName,SortOrder) VALUES($movie,$id,'',999)", ("$movie", movie.Id), ("$id", id)) > 0)
                     actorsWritten++;

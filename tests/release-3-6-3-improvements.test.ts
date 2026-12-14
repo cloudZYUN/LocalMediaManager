@@ -49,3 +49,30 @@ test('MovieWall tag filter, standard auto-sidecar toggle, actor manual merge, fe
   assert.doesNotMatch(settings, /fnosProxyUrl/)
   assert.doesNotMatch(settings, /composeProxyUrl/)
 })
+
+test('auto-proxy amber warning, Wikipedia JP toggle, extended actor cleanup checkboxes, and fnOS compose parity are wired', () => {
+  const settings = read('src/pages/SettingsPage.tsx')
+  const entity = read('src/pages/EntityPage.tsx')
+  const bridge = read('src/services/bridge.ts')
+  const appCompose = read('fnos/app/docker/docker-compose.yaml')
+  const cmdCompose = read('fnos/cmd/media-auth.compose.yaml')
+
+  // 1) Auto-proxy allProbesFailed amber warning + Wikipedia JP switch + Desktop legacy .env alert + Compose toast
+  assert.match(settings, /allProbesFailed/)
+  assert.match(settings, /未检测到代理/)
+  assert.match(settings, /Wikipedia JP/)
+  assert.match(settings, /Amane \+ MetaTube \+ Javinizer/)
+
+  // 2) Extended empty-actor cleanup checkboxes (male + dirty UI) wired end-to-end
+  assert.match(entity, /includeMaleActors/)
+  assert.match(entity, /includeDirtyNames/)
+  assert.match(entity, /同时清理已识别男优/)
+  assert.match(entity, /同时清理网页脏词演员/)
+  assert.match(bridge, /includeMaleActors/)
+  assert.match(bridge, /includeDirtyNames/)
+
+  // 3) fnOS compose extra_hosts + pure LF + single-source byte identity
+  assert.match(appCompose, /host\.docker\.internal:host-gateway/)
+  assert.equal(appCompose.includes('\r'), false, 'fnos/app/docker/docker-compose.yaml must be pure LF')
+  assert.equal(appCompose, cmdCompose, 'fnos/app/docker/docker-compose.yaml and fnos/cmd/media-auth.compose.yaml must stay byte-identical')
+})

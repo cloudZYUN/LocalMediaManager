@@ -284,7 +284,7 @@ public sealed partial class FnosScraperDeployService
             throw new ArgumentException("Amane、MetaTube 与 Javinizer 端口不能相同。");
 
         string proxyUrl = ValidateProxyUrl(command.ProxyUrl);
-        if (string.IsNullOrWhiteSpace(proxyUrl) && action is "deploy" or "pull")
+        if (string.IsNullOrWhiteSpace(proxyUrl) && action is "deploy" or "pull" or "start")
             proxyUrl = LocalProxyRelayService.DefaultContainerRelayUrl;
         string requestId = Guid.NewGuid().ToString("N")[..16];
 

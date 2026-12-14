@@ -1333,7 +1333,7 @@ public static class SettingsDefaults
     public static AiProviderSettingsDto AiProvider => new();
     public static JavBusSettingsDto JavBus => new(true, 2, JavBusProvider.DefaultBaseUrl, 30, 1, "", true, true);
     public static WebMetadataSettingsDto Minnano => new(false, 1, MinnanoActorProfileProvider.DefaultBaseUrl, 30, 1, "", true, true);
-    public static WebMetadataSettingsDto WikipediaJp => new(false, 2, WikipediaJpActorProfileProvider.DefaultBaseUrl, 30, 1, "", false, true);
+    public static WebMetadataSettingsDto WikipediaJp => new(true, 5, WikipediaJpActorProfileProvider.DefaultBaseUrl, 30, 1, "", false, true);
     public static ProviderNetworkSettingsDto ProviderNetwork => ProviderNetworkSettingsDto.Default;
     public static MetadataHealthSettingsDto MetadataHealth => new(MetadataHealthRules.DefaultEnabledFields);
     public static UnifiedSettingsDto Unified => UnifiedForEnvironment(null, null);

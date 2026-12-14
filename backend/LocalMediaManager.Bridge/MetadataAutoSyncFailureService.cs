@@ -30,18 +30,27 @@ public static class MetadataSyncFailureCatalog
         if (ContainsAny(text, "407", "proxy authentication", "代理认证", "proxy connect", "代理连接"))
             return Make("ProxyError", "代理连接失败", "代理无法连接或认证失败（407）；请检查代理地址、账号密码与当前代理模式。");
 
+        bool noExternalProxyDetected = AutoProxyResolver.Shared.LastAllProbesFailed
+            && !ContainsAny(text, "127.0.0.1", "localhost", "192.168.", "10.", "172.");
+
         if (error is TaskCanceledException or TimeoutException
             || ContainsAny(text, "timeout", "timed out", "超时"))
-            return Make("Timeout", "网络或代理超时", $"请求超时（代理模式：{proxyMode ?? "未知"}），请检查网络连接、代理设置或来源服务是否繁忙。");
+            return noExternalProxyDetected
+                ? Make("Timeout", "未检测到可用外网代理", "当前直连外网受阻且未检测到运行中的代理软件（如 Clash / v2rayN）；请先开启代理软件，或前往「设置 → 插件中心」配置代理后重试。")
+                : Make("Timeout", "网络或代理超时", $"请求超时（代理模式：{proxyMode ?? "未知"}），请检查网络连接、代理设置或来源服务是否繁忙。");
 
         if (ContainsAny(text, "connection refused", "actively refused", "no connection could be made", "econnrefused", "连接被拒绝", "端口无监听"))
             return Make("ConnectionRefused", "连接被拒绝", "本地或远端服务未启动、端口未监听；请确认服务已运行且地址/端口正确。");
 
         if (ContainsAny(text, "no such host", "name or service not known", "nodename nor servname", "getaddrinfo", "temporary failure in name resolution", "dns"))
-            return Make("DnsError", "域名解析失败", "域名无法解析；请检查 DNS、代理模式与来源地址。");
+            return noExternalProxyDetected
+                ? Make("DnsError", "未检测到可用外网代理", "外网域名无法直连解析且未检测到本机代理软件；请先开启代理软件或在「设置 → 插件中心」配置代理。")
+                : Make("DnsError", "域名解析失败", "域名无法解析；请检查 DNS、代理模式与来源地址。");
 
         if (ContainsAny(text, "ssl", "tls", "certificate", "handshake", "证书", "握手"))
-            return Make("TlsError", "SSL/TLS 握手失败", "SSL/TLS 握手或证书校验失败；请检查代理、系统时间与目标站点证书。");
+            return noExternalProxyDetected
+                ? Make("TlsError", "未检测到可用外网代理", "外网 TLS 握手被中断且未检测到本机代理软件；请先开启代理软件或在「设置 → 插件中心」配置代理。")
+                : Make("TlsError", "SSL/TLS 握手失败", "SSL/TLS 握手或证书校验失败；请检查代理、系统时间与目标站点证书。");
 
         if (httpStatus is >= 500 and <= 599
             || ContainsAny(text, "bad gateway", "service unavailable", "gateway timeout", "internal server error"))

@@ -558,6 +558,7 @@ JsonSerializerOptions webJsonOptions = new(JsonSerializerDefaults.Web);
 app.UseCors();
 app.UseResponseCompression();
 app.Use(async (context, next) => {
+    AutoProxyResolver.Shared.RecordRequestHost(AmaneWebSessionHelper.ResolveRequestHost(context));
     await next();
     if (context.Response.StatusCode == StatusCodes.Status404NotFound
         && !context.Response.HasStarted
@@ -1028,7 +1029,8 @@ app.MapPut("/api/settings/metadata-health/rules", async (MetadataHealthSettingsD
     dashboards.Invalidate();
     return Results.Ok(saved);
 });
-app.MapGet("/api/settings/network/auto-status", async (bool? refresh, MetadataProviderSettingsService settingsService, CancellationToken token) => {
+app.MapGet("/api/settings/network/auto-status", async (HttpContext httpContext, bool? refresh, MetadataProviderSettingsService settingsService, CancellationToken token) => {
+    AutoProxyResolver.Shared.RecordRequestHost(AmaneWebSessionHelper.ResolveRequestHost(httpContext));
     ProviderNetworkSettingsDto current = await settingsService.ReadNetworkAsync();
     AutoProxyResolution resolved = await AutoProxyResolver.Shared.ResolveAsync(
         current,
@@ -1038,7 +1040,8 @@ app.MapGet("/api/settings/network/auto-status", async (bool? refresh, MetadataPr
         token);
     return Results.Ok(resolved.Status);
 });
-app.MapPost("/api/settings/network/auto-detect", async (AutoNetworkDetectCommand? command, MetadataProviderSettingsService settingsService, CancellationToken token) => {
+app.MapPost("/api/settings/network/auto-detect", async (HttpContext httpContext, AutoNetworkDetectCommand? command, MetadataProviderSettingsService settingsService, CancellationToken token) => {
+    AutoProxyResolver.Shared.RecordRequestHost(AmaneWebSessionHelper.ResolveRequestHost(httpContext));
     ProviderNetworkSettingsDto target = command?.Network is not null
         ? MetadataProviderSettingsService.NormalizeNetwork(command.Network)
         : await settingsService.ReadNetworkAsync();
@@ -1953,8 +1956,8 @@ app.MapGet("/api/actors/{actorId:long}/delete-preview", async (long actorId, Act
     Results.Ok(await catalog.PreviewDeleteAsync(actorId)));
 app.MapPost("/api/actors/{actorId:long}/delete", async (long actorId, ActorDeleteCommand command, ActorCatalogService catalog) =>
     Results.Ok(await catalog.DeleteAsync(actorId, command)));
-app.MapGet("/api/actors/empty-preview", async (bool? includeCustom, bool? includeUserEdited, bool? includeFavorites, ActorCatalogService catalog, CancellationToken token) =>
-    Results.Ok(await catalog.PreviewEmptyActorsCleanAsync(includeCustom ?? false, includeUserEdited ?? false, token, includeFavorites ?? false)));
+app.MapGet("/api/actors/empty-preview", async (bool? includeCustom, bool? includeUserEdited, bool? includeFavorites, bool? includeMaleActors, bool? includeDirtyNames, ActorCatalogService catalog, CancellationToken token) =>
+    Results.Ok(await catalog.PreviewEmptyActorsCleanAsync(includeCustom ?? false, includeUserEdited ?? false, token, includeFavorites ?? false, includeMaleActors ?? false, includeDirtyNames ?? false)));
 app.MapPost("/api/actors/empty-clean", async (EmptyActorCleanCommand command, ActorCatalogService catalog, CancellationToken token) =>
     Results.Ok(await catalog.CleanEmptyActorsAsync(command, token)));
 app.MapGet("/api/actors/recommendations", async (long? movieId, int? limit, ActorCatalogService catalog) =>

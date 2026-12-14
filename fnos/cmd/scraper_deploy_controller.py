@@ -36,6 +36,8 @@ GHCR_CN_MIRRORS = ('ghcr.nju.edu.cn', 'ghcr.m.daocloud.io')
 DEFAULT_AMANE_PORT = 18086
 DEFAULT_METATUBE_PORT = 8080
 DEFAULT_JAVINIZER_PORT = 8765
+DEFAULT_CONTAINER_RELAY_PROXY_URL = 'http://host.docker.internal:47839'
+RESERVED_LMM_CORE_PORTS = frozenset({47831, 47839, 47931})
 DEFAULT_JAVINIZER_TRUSTED_CIDRS = '127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,::1/128,fc00::/7,fe80::/10'
 ALLOWED_ACTIONS = {'deploy', 'start', 'stop', 'restart', 'pull', 'remove', 'status'}
 REQUEST_ID_RE = re.compile(r'^[0-9A-Za-z_-]{1,64}$')
@@ -382,6 +384,92 @@ def read_ports_from_compose(compose_path):
         elif target_port == '8765':
             javinizer_port = host_port
     return amane_port, meta_tube_port, javinizer_port
+
+
+def read_container_mapped_port(container, internal_port):
+    """Return host TCP port currently published by a managed container, or None."""
+    try:
+        res = run_docker(['port', container, f'{int(internal_port)}/tcp'], timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if res.returncode != 0:
+        return None
+    for line in (res.stdout or '').splitlines():
+        text = line.strip()
+        if not text:
+            continue
+        match = re.search(r':(\d+)$', text)
+        if match:
+            port = int(match.group(1))
+            if 1024 <= port <= 65535:
+                return port
+    return None
+
+
+def is_host_port_occupied(port):
+    """Check whether another process is actively listening on host TCP port."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if os.name == 'posix':
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(('0.0.0.0', int(port)))
+        return False
+    except OSError:
+        return True
+    finally:
+        sock.close()
+
+
+def resolve_available_scraper_ports(amane_port, meta_tube_port, javinizer_port):
+    """Auto-shift any requested scraper host port occupied by non-managed services."""
+    owned_ports = set()
+    for container, internal_port in (
+        (AMANE_CONTAINER, 8000),
+        (METATUBE_CONTAINER, 8080),
+        (JAVINIZER_CONTAINER, 8765),
+    ):
+        mapped = read_container_mapped_port(container, internal_port)
+        if mapped is not None:
+            owned_ports.add(mapped)
+
+    assigned = set()
+    switches = []
+    resolved = []
+
+    def can_use(port):
+        if port < 1024 or port > 65535:
+            return False
+        if port in assigned or port in RESERVED_LMM_CORE_PORTS:
+            return False
+        if port in owned_ports:
+            return True
+        return not is_host_port_occupied(port)
+
+    for label, requested in (
+        ('Amane', int(amane_port)),
+        ('MetaTube', int(meta_tube_port)),
+        ('Javinizer', int(javinizer_port)),
+    ):
+        if can_use(requested):
+            chosen = requested
+        else:
+            chosen = None
+            for offset in range(1, 61):
+                candidate = requested + offset
+                if can_use(candidate):
+                    chosen = candidate
+                    switches.append(f'{label} {requested}→{chosen}')
+                    break
+            if chosen is None:
+                upper = min(65535, requested + 60)
+                raise ScraperError(
+                    f'{label} 端口 {requested} 已被宿主机其他服务占用，且附近端口（{requested + 1}～{upper}）均不可用，'
+                    '请在插件中心手动修改同步容器端口后重试。'
+                )
+        assigned.add(chosen)
+        resolved.append(chosen)
+
+    return resolved[0], resolved[1], resolved[2], switches
 
 
 def trusted_file(path):
@@ -1180,13 +1268,19 @@ def process_request(pkgvar):
         compose_args = ['compose', '-p', SCRAPER_PROJECT, '-f', compose_path]
 
         if action in ('deploy', 'pull'):
-            report_progress('writing-config', '正在生成独立同步项目配置（lmm-scraper）…')
+            report_progress('writing-config', '正在检测可用端口并生成独立同步项目配置（lmm-scraper）…')
+            amane_port, meta_port, jav_port, port_switches = resolve_available_scraper_ports(
+                req['amanePort'], req['metaTubePort'], req['javinizerPort']
+            )
+            req['amanePort'] = amane_port
+            req['metaTubePort'] = meta_port
+            req['javinizerPort'] = jav_port
             os.makedirs(os.path.join(stack_dir, 'amane-data'), mode=0o755, exist_ok=True)
             os.makedirs(os.path.join(stack_dir, 'metatube-data'), mode=0o755, exist_ok=True)
             os.makedirs(os.path.join(stack_dir, 'javinizer-data'), mode=0o755, exist_ok=True)
             _atomic_write(
                 compose_path,
-                render_scraper_compose(req['amanePort'], req['metaTubePort'], req['javinizerPort'], detect_host_lan_ip()),
+                render_scraper_compose(amane_port, meta_port, jav_port, detect_host_lan_ip()),
                 mode=0o644,
             )
             _atomic_write(env_path, render_scraper_env(req['proxyUrl']), mode=0o600)
@@ -1242,14 +1336,15 @@ def process_request(pkgvar):
                 raise ScraperError('Javinizer 首次初始化或 API Token 生成失败；请查看服务诊断与容器日志。')
 
             token_ok = _sync_token_file(run_dir, token_path)
+            switch_note = f'（检测到端口占用，已自动顺延：{"、".join(port_switches)}）' if port_switches else ''
             done_msg = (
-                '已在 NAS 独立部署并启动 Amane、MetaTube 与 Javinizer，Token 与接口均已就绪，将自动回填保存。'
+                f'已在 NAS 独立部署并启动 Amane、MetaTube 与 Javinizer，Token 与接口均已就绪，将自动回填保存。{switch_note}'
                 if token_ok and jav_token_ok and amane_ready and meta_ready and jav_ready
-                else '容器已启动并读取到 Amane/Javinizer 令牌，服务仍在最后预热（若首次测通失败，稍候几秒再试即可）。'
+                else f'容器已启动并读取到 Amane/Javinizer 令牌，服务仍在最后预热（若首次测通失败，稍候几秒再试即可）。{switch_note}'
                 if token_ok and jav_token_ok
-                else '容器已启动（Amane 或 Javinizer Token 仍在初始化中，可数秒后点「刷新状态」或「同步地址与 Token」）。'
+                else f'容器已启动（Amane 或 Javinizer Token 仍在初始化中，可数秒后点「刷新状态」或「同步地址与 Token」）。{switch_note}'
                 if (token_ok or jav_token_ok)
-                else '容器已启动，正在初始化 API Token，请数秒后点击「刷新状态」。'
+                else f'容器已启动，正在初始化 API Token，请数秒后点击「刷新状态」。{switch_note}'
             )
             final_st = inspect_state(
                 pkgvar,
@@ -1267,18 +1362,21 @@ def process_request(pkgvar):
 
         if action == 'start':
             ap, mp, jp = read_ports_from_compose(compose_path)
+            ap, mp, jp, port_switches = resolve_available_scraper_ports(ap, mp, jp)
             os.makedirs(os.path.join(stack_dir, 'amane-data'), mode=0o755, exist_ok=True)
             os.makedirs(os.path.join(stack_dir, 'metatube-data'), mode=0o755, exist_ok=True)
             os.makedirs(os.path.join(stack_dir, 'javinizer-data'), mode=0o755, exist_ok=True)
-            # Always refresh the generated project from the single template. This
-            # adds Javinizer-Go healthchecks/labels to older deployments and
-            # prevents stale "created" containers from keeping an old port.
-            report_progress('writing-config', '正在刷新同步服务配置（含 Javinizer-Go 健康检查）…')
+            # Always refresh the generated project and .env from the single template.
+            # This adds Javinizer-Go healthchecks/labels and upgrades legacy .env
+            # SCRAPER_PROXY to the unified host relay (http://host.docker.internal:47839).
+            report_progress('writing-config', '正在刷新同步服务配置（含统一代理中继与健康检查）…')
             _atomic_write(
                 compose_path,
                 render_scraper_compose(ap, mp, jp, detect_host_lan_ip()),
                 mode=0o644,
             )
+            target_proxy = req.get('proxyUrl') or DEFAULT_CONTAINER_RELAY_PROXY_URL
+            _atomic_write(env_path, render_scraper_env(target_proxy), mode=0o600)
             report_progress('starting-containers', '正在启动 NAS 同步容器…')
             res = run_docker([*compose_args, 'up', '-d', '--force-recreate'], cwd=stack_dir, timeout=600)
             if res.returncode != 0:
@@ -1306,7 +1404,8 @@ def process_request(pkgvar):
             _, jav_token_ok = ensure_javinizer_auth_and_token(run_dir, stack_dir, jp)
             if not jav_token_ok:
                 raise ScraperError('Javinizer 首次初始化或 API Token 生成失败；请查看服务诊断与容器日志。')
-            msg = '已启动 Amane、MetaTube 与 Javinizer 容器，接口探活与 Token 就绪。'
+            switch_note = f'（检测到端口占用，已自动顺延：{"、".join(port_switches)}）' if port_switches else ''
+            msg = f'已启动 Amane、MetaTube 与 Javinizer 容器，接口探活与 Token 就绪。{switch_note}'
         elif action == 'stop':
             report_progress('stopping-containers', '正在停止 NAS 同步容器…')
             res = run_docker([*compose_args, 'stop'], cwd=stack_dir, timeout=60)

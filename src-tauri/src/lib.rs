@@ -4379,7 +4379,12 @@ async fn control_local_docker_scrapers(
                 compose_snapshot = snapshot_optional_file(&stack.join("docker-compose.yml"));
                 env_snapshot = snapshot_optional_file(&stack.join(".env"));
                 let write_result = (|| -> Result<(), String> {
-                    let proxy = normalize_container_proxy_url(&read_configured_proxy_from_env(&env_text))?;
+                    let existing_proxy = normalize_container_proxy_url(&read_configured_proxy_from_env(&env_text))?;
+                    let proxy = Some(
+                        existing_proxy
+                            .filter(|val| val == "http://host.docker.internal:47839")
+                            .unwrap_or_else(|| "http://host.docker.internal:47839".to_string()),
+                    );
                     fs::write(
                         stack.join("docker-compose.yml"),
                         render_local_scraper_compose_with_ports(a_port, m_port, j_port),

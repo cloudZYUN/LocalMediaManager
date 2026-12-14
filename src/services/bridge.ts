@@ -1016,11 +1016,13 @@ export const bridge = {
   linkAllCustomActorsMatchedMovies: () => request<ActorLinkAllMatchedResult>('/api/actors/link-matched-all', { method: 'POST' }, true, 60_000),
   previewDeleteActor: (actorId: number) => request<ImpactPreview>(`/api/actors/${actorId}/delete-preview`),
   deleteActor: (actorId: number, confirmationToken: string, unlinkMovies = false) => request<MutationResult>(`/api/actors/${actorId}/delete`, { method: 'POST', body: JSON.stringify({ confirmationToken, unlinkMovies }) }),
-  previewEmptyActorsClean: (includeCustom = false, includeUserEdited = false, includeFavorites = false) =>
+  previewEmptyActorsClean: (includeCustom = false, includeUserEdited = false, includeFavorites = false, includeMaleActors = false, includeDirtyNames = false) =>
     request<EmptyActorCleanPreview>(`/api/actors/empty-preview?${new URLSearchParams({
       includeCustom: String(includeCustom),
       includeUserEdited: String(includeUserEdited),
       ...(includeFavorites ? { includeFavorites: 'true' } : {}),
+      ...(includeMaleActors ? { includeMaleActors: 'true' } : {}),
+      ...(includeDirtyNames ? { includeDirtyNames: 'true' } : {}),
     })}`, undefined, true, 60_000, undefined, false),
   cleanEmptyActors: (command: EmptyActorCleanCommand) =>
     request<EmptyActorCleanResult>('/api/actors/empty-clean', { method: 'POST', body: JSON.stringify(command) }, true, 60_000, undefined, false),

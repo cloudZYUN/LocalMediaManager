@@ -506,6 +506,8 @@ public sealed class AmaneConfigSyncService(
 
         if (ProviderHttpClients.ResolveProxyUri(includeImageEnvFallbacks: true) is not null)
             return ("容器/系统代理", cleanNetwork, null);
+        if (!string.IsNullOrWhiteSpace(AutoProxyResolver.Shared.LastEffectiveProxyUrl))
+            return ($"LMM 自动代理（{AutoProxyResolver.Shared.LastEffectiveProxyUrl}）", cleanNetwork, null);
 
         if (!string.IsNullOrWhiteSpace(amaneProxyUrl)) {
             string normalized = amaneProxyUrl.StartsWith("socks5h://", StringComparison.OrdinalIgnoreCase)

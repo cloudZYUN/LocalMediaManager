@@ -60,7 +60,9 @@ public sealed record EmptyActorItemDto(
     bool HasUserEditedProfile,
     bool HasAvatar,
     string? CreatedAt,
-    bool IsFavorite = false);
+    bool IsFavorite = false,
+    string Reason = "Empty",
+    int MovieCount = 0);
 public sealed record EmptyActorCleanPreviewDto(
     int TotalEmpty,
     int EligibleCount,
@@ -74,7 +76,11 @@ public sealed record EmptyActorCleanPreviewDto(
     IReadOnlyList<EmptyActorItemDto> Items,
     bool Truncated,
     int FavoriteCount = 0,
-    bool IncludeFavorites = false);
+    bool IncludeFavorites = false,
+    int MaleActorCount = 0,
+    int DirtyNameCount = 0,
+    bool IncludeMaleActors = false,
+    bool IncludeDirtyNames = false);
 public sealed record EmptyActorCleanCommand(
     string ConfirmationToken,
     bool IncludeCustom = false,
@@ -82,7 +88,9 @@ public sealed record EmptyActorCleanCommand(
     IReadOnlyList<long>? ActorIds = null,
     IReadOnlyList<long>? ExcludedIds = null,
     bool AllMatching = false,
-    bool IncludeFavorites = false);
+    bool IncludeFavorites = false,
+    bool IncludeMaleActors = false,
+    bool IncludeDirtyNames = false);
 public sealed record EmptyActorCleanResultDto(
     int DeletedCount,
     int SkippedCount,
@@ -740,14 +748,18 @@ public sealed class ActorCatalogService(
         bool includeCustom = false,
         bool includeUserEdited = false,
         CancellationToken token = default,
-        bool includeFavorites = false)
+        bool includeFavorites = false,
+        bool includeMaleActors = false,
+        bool includeDirtyNames = false)
     {
         await using var connection = await OpenAsync(SqliteOpenMode.ReadOnly);
         bool hasSource = await ColumnExistsAsync(connection, "Actors", "Source");
+        bool hasGender = await ColumnExistsAsync(connection, "Actors", "Gender");
         bool hasSourcesJson = await ColumnExistsAsync(connection, "Actors", "ProfileFieldSourcesJson");
         bool hasImages = await SqlitePriority.TableExistsAsync(connection, "Images");
         bool hasFavorites = await SqlitePriority.TableExistsAsync(connection, "UserEntityFavorites");
         string sourceExpr = hasSource ? "COALESCE(a.Source,'Scraper')" : "'Scraper'";
+        string genderExpr = hasGender ? "a.Gender" : "NULL";
         string jsonExpr = hasSourcesJson ? "COALESCE(a.ProfileFieldSourcesJson,'')" : "''";
         string avatarExpr = hasImages
             ? "EXISTS(SELECT 1 FROM Images i WHERE i.ActorId=a.Id AND COALESCE(trim(i.FilePath),'')<>'')"
@@ -757,22 +769,22 @@ public sealed class ActorCatalogService(
             : "0";
 
         var allEmpty = new List<(EmptyActorItemDto Item, bool Eligible)>();
+        var extraItems = new List<(EmptyActorItemDto Item, bool Eligible)>();
         int systemCount = 0;
         int customCount = 0;
         int userEditedCount = 0;
         int favoriteCount = 0;
+        int maleActorCount = 0;
+        int dirtyNameCount = 0;
         var eligibleIds = new List<long>();
 
         await using (var cmd = connection.CreateCommand()) {
             cmd.CommandText = $"""
-                SELECT a.Id, a.Name, {sourceExpr}, a.Alias, {jsonExpr}, {avatarExpr}, COALESCE(a.CreatedAt,''), {favExpr}
+                SELECT a.Id, a.Name, {sourceExpr}, a.Alias, {jsonExpr}, {avatarExpr}, COALESCE(a.CreatedAt,''), {favExpr},
+                       {genderExpr},
+                       (SELECT COUNT(*) FROM MovieActors ma JOIN Movies m ON m.Id = ma.MovieId WHERE ma.ActorId = a.Id) AS MovieCnt
                   FROM Actors a
                  WHERE a.Id > 0
-                   AND NOT EXISTS (
-                       SELECT 1 FROM MovieActors ma
-                       JOIN Movies m ON m.Id = ma.MovieId
-                      WHERE ma.ActorId = a.Id
-                   )
                  ORDER BY a.Id DESC
                 """;
             await using var r = await cmd.ExecuteReaderAsync(token);
@@ -785,27 +797,59 @@ public sealed class ActorCatalogService(
                 bool hasAvatar = !r.IsDBNull(5) && r.GetInt64(5) == 1;
                 string? createdAt = r.IsDBNull(6) ? null : r.GetString(6);
                 bool isFavorite = !r.IsDBNull(7) && r.GetInt64(7) == 1;
+                object? genderVal = r.IsDBNull(8) ? null : r.GetValue(8);
+                int movieCount = r.IsDBNull(9) ? 0 : r.GetInt32(9);
 
+                bool isMale = ActorNameSanitizer.IsMaleGenderValue(genderVal);
+                bool isDirty = ActorNameSanitizer.IsDirtyUiActorName(name);
                 bool isCustom = string.Equals(source, "User", StringComparison.OrdinalIgnoreCase);
                 bool hasUserEdited = !isCustom && HasUserEditedProfileFields(sourcesJson);
-                if (isFavorite) favoriteCount++;
-                if (isCustom) customCount++;
-                else if (hasUserEdited) userEditedCount++;
-                else if (!isFavorite) systemCount++;
+                bool passesProtection = (!isCustom || includeCustom) && (!hasUserEdited || includeUserEdited) && (!isFavorite || includeFavorites);
 
-                bool eligible = (!isCustom || includeCustom) && (!hasUserEdited || includeUserEdited) && (!isFavorite || includeFavorites);
-                if (eligible) eligibleIds.Add(id);
+                if (movieCount == 0) {
+                    if (isFavorite) favoriteCount++;
+                    if (isCustom) customCount++;
+                    else if (hasUserEdited) userEditedCount++;
+                    else if (!isFavorite) systemCount++;
+                    if (isMale) maleActorCount++;
+                    if (isDirty) dirtyNameCount++;
 
-                allEmpty.Add((new(
-                    id,
-                    name,
-                    source,
-                    string.IsNullOrWhiteSpace(alias) ? null : alias,
-                    isCustom,
-                    hasUserEdited,
-                    hasAvatar,
-                    string.IsNullOrWhiteSpace(createdAt) ? null : createdAt,
-                    isFavorite), eligible));
+                    string reason = isDirty ? "DirtyName" : isMale ? "Male" : "Empty";
+                    if (passesProtection) eligibleIds.Add(id);
+                    allEmpty.Add((new(
+                        id,
+                        name,
+                        source,
+                        string.IsNullOrWhiteSpace(alias) ? null : alias,
+                        isCustom,
+                        hasUserEdited,
+                        hasAvatar,
+                        string.IsNullOrWhiteSpace(createdAt) ? null : createdAt,
+                        isFavorite,
+                        reason,
+                        0), passesProtection));
+                } else if (isDirty || isMale) {
+                    if (isDirty) dirtyNameCount++;
+                    else if (isMale) maleActorCount++;
+
+                    bool optedIn = (isDirty && includeDirtyNames) || (isMale && includeMaleActors);
+                    bool eligible = optedIn && passesProtection;
+                    if (eligible) eligibleIds.Add(id);
+                    if (optedIn) {
+                        extraItems.Add((new(
+                            id,
+                            name,
+                            source,
+                            string.IsNullOrWhiteSpace(alias) ? null : alias,
+                            isCustom,
+                            hasUserEdited,
+                            hasAvatar,
+                            string.IsNullOrWhiteSpace(createdAt) ? null : createdAt,
+                            isFavorite,
+                            isDirty ? "DirtyName" : "Male",
+                            movieCount), eligible));
+                    }
+                }
             }
         }
 
@@ -819,12 +863,14 @@ public sealed class ActorCatalogService(
             }
         }
 
-        List<EmptyActorItemDto> eligibleItems = allEmpty.Where(x => x.Eligible).Select(x => x.Item).ToList();
+        List<EmptyActorItemDto> eligibleItems = extraItems.Where(x => x.Eligible).Select(x => x.Item)
+            .Concat(allEmpty.Where(x => x.Eligible).Select(x => x.Item))
+            .ToList();
         const int MaxPreviewItems = 500;
         bool truncated = eligibleItems.Count > MaxPreviewItems;
         IReadOnlyList<EmptyActorItemDto> previewItems = truncated ? eligibleItems.Take(MaxPreviewItems).ToArray() : eligibleItems;
 
-        string confirmToken = GrantEmptyClean(includeCustom, includeUserEdited, includeFavorites);
+        string confirmToken = GrantEmptyClean(includeCustom, includeUserEdited, includeFavorites, includeMaleActors, includeDirtyNames);
         return new(
             TotalEmpty: allEmpty.Count,
             EligibleCount: eligibleItems.Count,
@@ -838,39 +884,45 @@ public sealed class ActorCatalogService(
             Items: previewItems,
             Truncated: truncated,
             FavoriteCount: favoriteCount,
-            IncludeFavorites: includeFavorites);
+            IncludeFavorites: includeFavorites,
+            MaleActorCount: maleActorCount,
+            DirtyNameCount: dirtyNameCount,
+            IncludeMaleActors: includeMaleActors,
+            IncludeDirtyNames: includeDirtyNames);
     }
 
     public async Task<EmptyActorCleanResultDto> CleanEmptyActorsAsync(EmptyActorCleanCommand command, CancellationToken token = default)
     {
-        ConsumeEmptyClean(command.ConfirmationToken, command.IncludeCustom, command.IncludeUserEdited, command.IncludeFavorites);
+        ConsumeEmptyClean(command.ConfirmationToken, command.IncludeCustom, command.IncludeUserEdited, command.IncludeFavorites, command.IncludeMaleActors, command.IncludeDirtyNames);
 
         await using var connection = await OpenAsync();
         await using var tx = (SqliteTransaction)await connection.BeginTransactionAsync(token);
 
         bool hasSource = await ColumnExistsAsync(connection, "Actors", "Source", tx);
+        bool hasGender = await ColumnExistsAsync(connection, "Actors", "Gender", tx);
         bool hasSourcesJson = await ColumnExistsAsync(connection, "Actors", "ProfileFieldSourcesJson", tx);
         bool hasFavorites = await SqlitePriority.TableExistsAsync(connection, "UserEntityFavorites", transaction: tx);
         string sourceExpr = hasSource ? "COALESCE(a.Source,'Scraper')" : "'Scraper'";
+        string genderExpr = hasGender ? "a.Gender" : "NULL";
         string jsonExpr = hasSourcesJson ? "COALESCE(a.ProfileFieldSourcesJson,'')" : "''";
         string favExpr = hasFavorites
             ? "EXISTS(SELECT 1 FROM UserEntityFavorites f WHERE f.EntityType='actor' AND f.EntityId=a.Id)"
             : "0";
 
-        var candidateRows = new List<(long Id, string Name, string Source, string SourcesJson, bool HasMovies, bool IsFavorite)>();
+        var candidateRows = new List<(long Id, string Name, string Source, string SourcesJson, bool HasMovies, bool IsFavorite, object? Gender)>();
         if (command.AllMatching) {
             long[] excluded = (command.ExcludedIds ?? []).Distinct().Where(id => id > 0).ToArray();
             await using var q = connection.CreateCommand();
             q.Transaction = tx;
+            string whereExtra = command.IncludeMaleActors || command.IncludeDirtyNames
+                ? ""
+                : " AND NOT EXISTS (SELECT 1 FROM MovieActors ma JOIN Movies m ON m.Id = ma.MovieId WHERE ma.ActorId = a.Id)";
             q.CommandText = $"""
-                SELECT a.Id, a.Name, {sourceExpr}, {jsonExpr}, 0, {favExpr}
+                SELECT a.Id, a.Name, {sourceExpr}, {jsonExpr},
+                       EXISTS (SELECT 1 FROM MovieActors ma JOIN Movies m ON m.Id = ma.MovieId WHERE ma.ActorId = a.Id),
+                       {favExpr}, {genderExpr}
                   FROM Actors a
-                 WHERE a.Id > 0
-                   AND NOT EXISTS (
-                       SELECT 1 FROM MovieActors ma
-                       JOIN Movies m ON m.Id = ma.MovieId
-                      WHERE ma.ActorId = a.Id
-                   )
+                 WHERE a.Id > 0{whereExtra}
                    AND a.Id NOT IN (SELECT value FROM json_each($excluded))
                  ORDER BY a.Id
                 """;
@@ -882,13 +934,14 @@ public sealed class ActorCatalogService(
                     r.GetString(1),
                     r.IsDBNull(2) ? "Scraper" : r.GetString(2),
                     r.IsDBNull(3) ? string.Empty : r.GetString(3),
-                    false,
-                    !r.IsDBNull(5) && r.GetInt64(5) == 1));
+                    !r.IsDBNull(4) && r.GetInt64(4) == 1,
+                    !r.IsDBNull(5) && r.GetInt64(5) == 1,
+                    r.IsDBNull(6) ? null : r.GetValue(6)));
             }
         } else {
             long[] ids = (command.ActorIds ?? []).Distinct().Where(id => id > 0).ToArray();
             if (ids.Length == 0)
-                throw new ArgumentException("请选择至少 1 位需要清理的空演员。");
+                throw new ArgumentException("请选择至少 1 位需要清理的演员。");
             foreach (long[] idChunk in ids.Chunk(400)) {
                 await using var q = connection.CreateCommand();
                 q.Transaction = tx;
@@ -899,7 +952,7 @@ public sealed class ActorCatalogService(
                                JOIN Movies m ON m.Id = ma.MovieId
                               WHERE ma.ActorId = a.Id
                            ),
-                           {favExpr}
+                           {favExpr}, {genderExpr}
                       FROM Actors a
                      WHERE a.Id > 0 AND a.Id IN (SELECT value FROM json_each($ids))
                     """;
@@ -912,7 +965,8 @@ public sealed class ActorCatalogService(
                         r.IsDBNull(2) ? "Scraper" : r.GetString(2),
                         r.IsDBNull(3) ? string.Empty : r.GetString(3),
                         !r.IsDBNull(4) && r.GetInt64(4) == 1,
-                        !r.IsDBNull(5) && r.GetInt64(5) == 1));
+                        !r.IsDBNull(5) && r.GetInt64(5) == 1,
+                        r.IsDBNull(6) ? null : r.GetValue(6)));
                 }
             }
         }
@@ -920,8 +974,11 @@ public sealed class ActorCatalogService(
         var eligible = new List<(long Id, string Name)>();
         int skipped = 0;
         foreach (var row in candidateRows) {
-            if (row.HasMovies) {
-                skipped++;
+            bool isMale = ActorNameSanitizer.IsMaleGenderValue(row.Gender);
+            bool isDirty = ActorNameSanitizer.IsDirtyUiActorName(row.Name);
+            bool allowWithMovies = (command.IncludeMaleActors && isMale) || (command.IncludeDirtyNames && isDirty);
+            if (row.HasMovies && !allowWithMovies) {
+                if (!command.AllMatching) skipped++;
                 continue;
             }
             bool isCustom = string.Equals(row.Source, "User", StringComparison.OrdinalIgnoreCase);
@@ -937,7 +994,7 @@ public sealed class ActorCatalogService(
             await tx.CommitAsync(token);
             string emptyMsg = skipped > 0
                 ? $"无可清理空演员（已跳过 {skipped} 位受保护或已重新关联影片的演员）。"
-                : "当前没有可清理的 0 影片演员。";
+                : "当前没有可清理的演员。";
             return new(0, skipped, 0, null, emptyMsg);
         }
 
@@ -989,9 +1046,10 @@ public sealed class ActorCatalogService(
                 : fallbackRetained > 0
                     ? $"；{fallbackRetained} 条头像已转入孤立资源兜底"
                     : string.Empty;
+        string scopeLabel = command.IncludeMaleActors || command.IncludeDirtyNames ? "演员" : "0 影片演员";
         string msg = skipped > 0
-            ? $"已清理 {eligible.Count} 位 0 影片演员（跳过 {skipped} 位{avatarNote}）。"
-            : $"已清理 {eligible.Count} 位 0 影片演员{avatarNote}。";
+            ? $"已清理 {eligible.Count} 位{scopeLabel}（跳过 {skipped} 位{avatarNote}）。"
+            : $"已清理 {eligible.Count} 位{scopeLabel}{avatarNote}。";
         return new(eligible.Count, skipped, fallbackRetained, audit, msg);
     }
 
@@ -2351,20 +2409,22 @@ public sealed class ActorCatalogService(
             throw new UnauthorizedAccessException("确认令牌无效或已过期，请重新获取删除预览。");
     }
 
-    private string GrantEmptyClean(bool includeCustom, bool includeUserEdited, bool includeFavorites = false)
+    private string GrantEmptyClean(bool includeCustom, bool includeUserEdited, bool includeFavorites = false, bool includeMaleActors = false, bool includeDirtyNames = false)
     {
         string token = Convert.ToHexString(Guid.NewGuid().ToByteArray());
-        emptyCleanGrants[token] = new(includeCustom, includeUserEdited, DateTimeOffset.UtcNow.AddMinutes(10), includeFavorites);
+        emptyCleanGrants[token] = new(includeCustom, includeUserEdited, DateTimeOffset.UtcNow.AddMinutes(10), includeFavorites, includeMaleActors, includeDirtyNames);
         return token;
     }
 
-    private void ConsumeEmptyClean(string token, bool includeCustom, bool includeUserEdited, bool includeFavorites = false)
+    private void ConsumeEmptyClean(string token, bool includeCustom, bool includeUserEdited, bool includeFavorites = false, bool includeMaleActors = false, bool includeDirtyNames = false)
     {
         if (string.IsNullOrWhiteSpace(token)
             || !emptyCleanGrants.TryRemove(token, out var grant)
             || grant.IncludeCustom != includeCustom
             || grant.IncludeUserEdited != includeUserEdited
             || grant.IncludeFavorites != includeFavorites
+            || grant.IncludeMaleActors != includeMaleActors
+            || grant.IncludeDirtyNames != includeDirtyNames
             || grant.ExpiresAt < DateTimeOffset.UtcNow) {
             throw new UnauthorizedAccessException("清理空演员确认令牌无效或已过期，请重新预览后再试。");
         }
@@ -2478,7 +2538,7 @@ public sealed class ActorCatalogService(
         HashSet<string> DirectAliasCanons,
         HashSet<string> ExpandedAliasCanons);
     private sealed record PreviewGrant(long ActorId, DateTimeOffset ExpiresAt);
-    private sealed record EmptyCleanGrant(bool IncludeCustom, bool IncludeUserEdited, DateTimeOffset ExpiresAt, bool IncludeFavorites = false);
+    private sealed record EmptyCleanGrant(bool IncludeCustom, bool IncludeUserEdited, DateTimeOffset ExpiresAt, bool IncludeFavorites = false, bool IncludeMaleActors = false, bool IncludeDirtyNames = false);
     private sealed record ExistingActorEntry(
         long Id,
         string Name,

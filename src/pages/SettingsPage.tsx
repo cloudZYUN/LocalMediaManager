@@ -98,7 +98,7 @@ import { serialPoll } from '@/services/serialPoll'
 import { getCachedUpdateCheckResult, LMM_UPDATE_CHECK_EVENT, openExternalUrl, openFeedbackPage, publishUpdateCheckResult } from '@/services/updateCheck'
 import { buildScraperComposeYaml } from '@/utils/scraperComposeTemplate'
 import type { BridgeHealth } from '@/types/media'
-import { type AmaneCookieTestStatus, type AmaneRemoteCookieStatus, type AmaneSettings, type AmaneSiteCookies, type AmaneSiteCookieTestItem, type AmaneToolStatus, type AutomationPlanRun, type AutoProxyStatus, type BackupValidation, type DataBackupSettings, type DataSafetyOverview, type DiagnosticCheck, type FfmpegPluginSettings, type FfmpegToolStatus, type FnosScraperDeployAction, type FnosScraperDeployStatus, type JavBusMirrorBatchTestResult, type JavBusSettings, type JavinizerSettings, type LocalDockerScraperLogs, type LocalDockerScrapersStatus, type ScraperPortCheckResult, type MediaStorageSettings, type MetaTubeSettings, type PersonDetectionStatus, type PlaybackSettings, type ProviderDiagnosticResult, type ProviderNetworkSettings, type RenameSettings, type RuntimeLogStatus, type RuntimeStorageInfo, type ScanSettings, type ScraperServiceVersion, type ScraperVersionsOverview, type SystemDiagnostic, type SystemSettings, type UnifiedSettings, type UpdateCheckResult } from '@/types/settings'
+import { type AmaneCookieTestStatus, type AmaneRemoteCookieStatus, type AmaneSettings, type AmaneSiteCookies, type AmaneSiteCookieTestItem, type AmaneToolStatus, type AutomationPlanRun, type AutoProxyStatus, type BackupValidation, type DataBackupSettings, type DataSafetyOverview, type DiagnosticCheck, type FfmpegPluginSettings, type FfmpegToolStatus, type FnosScraperDeployAction, type FnosScraperDeployStatus, type JavBusMirrorBatchTestResult, type JavBusSettings, type JavinizerSettings, type LocalDockerScraperLogs, type LocalDockerScrapersStatus, type ScraperPortCheckResult, type MediaStorageSettings, type MetaTubeSettings, type PersonDetectionStatus, type PlaybackSettings, type ProviderDiagnosticResult, type ProviderNetworkSettings, type RenameSettings, type RuntimeLogStatus, type RuntimeStorageInfo, type ScanSettings, type ScraperServiceVersion, type ScraperVersionsOverview, type SystemDiagnostic, type SystemSettings, type UnifiedSettings, type UpdateCheckResult, type WebMetadataSettings } from '@/types/settings'
 import type { ImageCachePreview } from '@/types/media'
 import type { MediaDirectoryListing } from '@/types/settings'
 
@@ -1000,7 +1000,7 @@ export default function SettingsPage() {
           return { ...current, providerNetwork: { ...prevNet, proxyUrl: detectedUrl } }
         })
       }
-    }} javBus={draft.javBus} setJavBus={(value) => updateDraft('javBus', value)} setNotice={setNotice} onSave={() => saveAll()} onReloadSettings={load} onSaveAmane={(nextAmane) => saveAll(false, { amane: nextAmane })} onApplyScraperPreset={(nextAmane, nextMetaTube, nextJavinizer) => saveAll(false, { amane: nextAmane, metaTube: nextMetaTube, ...(nextJavinizer ? { javinizer: nextJavinizer } : {}) })} initialConfigureKey={initialConfigureKey} onInitialConfigureHandled={clearInitialPluginParam}/>}
+    }} javBus={draft.javBus} setJavBus={(value) => updateDraft('javBus', value)} wikipediaJp={draft.wikipediaJp} setWikipediaJp={(value) => updateDraft('wikipediaJp', value)} setNotice={setNotice} onSave={() => saveAll()} onReloadSettings={load} onSaveAmane={(nextAmane) => saveAll(false, { amane: nextAmane })} onApplyScraperPreset={(nextAmane, nextMetaTube, nextJavinizer) => saveAll(false, { amane: nextAmane, metaTube: nextMetaTube, ...(nextJavinizer ? { javinizer: nextJavinizer } : {}) })} initialConfigureKey={initialConfigureKey} onInitialConfigureHandled={clearInitialPluginParam}/>}
     {category === 'rename' && <RenameSettingsSection value={draft.rename} setValue={(value) => updateDraft('rename', value)}/>}
     {category === 'mediaStorage' && <Stack spacing={2}>
       <MediaStorageSection metaTube={draft.metaTube} setMetaTube={(value) => updateDraft('metaTube', value)} scan={draft.scan} setScan={(value) => updateDraft('scan', value)} mediaStorage={draft.mediaStorage} defaults={defaults.mediaStorage} runtimeStorage={runtimeStorage} setMediaStorage={(value) => updateDraft('mediaStorage', value)} setNotice={setNotice}/>
@@ -1268,7 +1268,7 @@ function normalizeAmaneCookiesDraft(value?: Partial<AmaneSiteCookies>): AmaneSit
   }
 }
 
-function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, setJavinizer, providerNetwork, setProviderNetwork, onSyncAutoDetectedProxyUrl, javBus, setJavBus, setNotice, onSave, onReloadSettings, onSaveAmane, onApplyScraperPreset, initialConfigureKey, onInitialConfigureHandled }: {
+function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, setJavinizer, providerNetwork, setProviderNetwork, onSyncAutoDetectedProxyUrl, javBus, setJavBus, wikipediaJp, setWikipediaJp, setNotice, onSave, onReloadSettings, onSaveAmane, onApplyScraperPreset, initialConfigureKey, onInitialConfigureHandled }: {
   amane: AmaneSettings
   setAmane: (value: AmaneSettings) => void
   metaTube: MetaTubeSettings
@@ -1280,6 +1280,8 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
   onSyncAutoDetectedProxyUrl?: (detectedUrl: string, autoSaved: boolean) => void
   javBus: JavBusSettings
   setJavBus: (value: JavBusSettings) => void
+  wikipediaJp?: WebMetadataSettings
+  setWikipediaJp?: (value: WebMetadataSettings) => void
   setNotice: (value: string, severity?: NoticeSeverity) => void
   onSave: () => Promise<boolean>
   onReloadSettings: () => Promise<void>
@@ -1771,7 +1773,7 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
   const normalizedComposeDataDir = (composeDataDir.trim().replace(/[\\/]+$/, '') || './scraper-data').replace(/^\.[\\/]/, '')
   const copyScraperCompose = async () => {
     if (await copyTextToClipboard(composeYamlText)) {
-      setNotice('已复制 AM + MU Docker Compose 模板到剪贴板。')
+      setNotice('已复制 Amane + MetaTube + Javinizer Docker Compose 模板到剪贴板。')
     } else {
       setComposePreviewOpen(true)
       setNotice('无法直接访问剪贴板，已展开下方模板请全选复制。')
@@ -2322,6 +2324,11 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
           <Alert severity="info">
             容器网络已自动接入 LMM 统一代理中继（<code>{UNIFIED_CONTAINER_PROXY_RELAY_URL}</code>），自动跟随下方「外网刮削与更新代理」设置并实时热生效，无需单独填容器代理或开启代理软件的「允许局域网」。
           </Alert>
+          {dockerStatus?.composeExists && (dockerStatus.configuredProxy || '').trim() !== UNIFIED_CONTAINER_PROXY_RELAY_URL && (
+            <Alert severity="warning">
+              检测到当前本机同步容器仍使用旧版独立代理配置（{dockerStatus.configuredProxy || '未配置/直连'}）；建议点击下方「应用配置并重新部署」（或「启动」）切换为 LMM 统一代理中继，后续改代理无需再重建容器。
+            </Alert>
+          )}
           {(() => {
             const dockerDeployed = Boolean(dockerStatus?.composeExists)
             const dockerAnyRunning = Boolean(dockerStatus?.amaneRunning || dockerStatus?.metaTubeRunning || dockerStatus?.javinizerRunning)
@@ -2889,6 +2896,21 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
             <Button size="small" variant="outlined" onClick={() => openExternalLink(javBus.baseUrl || 'https://www.javbus.com/')}>打开网站</Button>
           </Stack>
         </PluginRow>
+        {wikipediaJp && setWikipediaJp && (
+          <PluginRow
+            showSettingsButton={false}
+            title="Wikipedia JP 日文维基百科（演员资料兜底）"
+            description="内置直连兜底：当 Amane / MetaTube 未补齐演员生日、身高、罩杯、三围或简介时自动补充。"
+            status={wikipediaJp.enabled ? '已启用（兜底）' : '未启用'}
+            tone={wikipediaJp.enabled ? 'success' : 'neutral'}
+            enabled={wikipediaJp.enabled}
+            onEnabledChange={enabled => setWikipediaJp({ ...wikipediaJp, enabled })}
+            expanded={false}
+            onToggle={() => undefined}
+          >
+            <></>
+          </PluginRow>
+        )}
       </Stack>
     </SurfaceSection>
     <Dialog open={cookieDialogOpen} onClose={() => setCookieDialogOpen(false)} fullWidth maxWidth="md">
@@ -3057,18 +3079,20 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'center' }, justifyContent: 'space-between' }}>
               <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
                 <StatusBadge
-                  tone={autoNetworkBusy ? 'info' : autoNetworkError ? 'warning' : autoNetworkStatus ? 'success' : 'neutral'}
+                  tone={autoNetworkBusy ? 'info' : (autoNetworkError || autoNetworkStatus?.allProbesFailed) ? 'warning' : autoNetworkStatus ? 'success' : 'neutral'}
                   label={autoNetworkBusy
                     ? '检测中…'
-                    : autoNetworkStatus?.effectiveChannel === 'DetectedLocalPort'
-                      ? '自动发现端口'
-                      : autoNetworkStatus?.effectiveChannel === 'SystemProxy'
-                        ? '系统代理'
-                        : autoNetworkStatus?.effectiveChannel === 'SavedManual' || autoNetworkStatus?.effectiveChannel === 'ManualProxy'
-                          ? '已填代理'
-                          : autoNetworkStatus?.effectiveChannel === 'Direct'
-                            ? '直连'
-                            : '未检测'}
+                    : autoNetworkStatus?.allProbesFailed
+                      ? '未检测到代理'
+                      : autoNetworkStatus?.effectiveChannel === 'DetectedLocalPort'
+                        ? '自动发现端口'
+                        : autoNetworkStatus?.effectiveChannel === 'SystemProxy'
+                          ? '系统代理'
+                          : autoNetworkStatus?.effectiveChannel === 'SavedManual' || autoNetworkStatus?.effectiveChannel === 'ManualProxy'
+                            ? '已填代理'
+                            : autoNetworkStatus?.effectiveChannel === 'Direct'
+                              ? '直连'
+                              : '未检测'}
                 />
                 <Typography variant="caption" color="text.secondary">
                   {autoNetworkError || autoNetworkStatus?.summary || '打开页面后自动探测外网通道，也可点击右侧立即重新检测。'}

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
@@ -17,6 +18,8 @@ public sealed record ActorProfileMergeResult(long ActorId, IReadOnlyList<string>
 public sealed class ActorProfileService(string databasePath)
 {
     internal const string ExtendedProfileChecked0043Marker = "_extendedChecked0043";
+    internal const string BatchNoMetadataCheckedMarker = "_batchNoMetadataChecked";
+    internal static readonly TimeSpan BatchNoMetadataCooldown = TimeSpan.FromDays(30);
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     public async Task<ActorProfileMergeResult> MergeAsync(long actorId, ActorProfileCandidate candidate, CancellationToken cancellationToken)
@@ -138,6 +141,48 @@ public sealed class ActorProfileService(string databasePath)
             }, ct);
             await transaction.CommitAsync(ct);
         }, cancellationToken, maxAttempts: 4);
+    }
+
+    /// <summary>
+    /// Records a lightweight 30-day cooldown marker in ProfileFieldSourcesJson (zero DB migration)
+    /// when a clean batch run found no new metadata across all enabled sources.
+    /// </summary>
+    public async Task MarkBatchNoMetadataCheckedAsync(long actorId, CancellationToken cancellationToken = default)
+    {
+        if (actorId <= 0) return;
+        await SqliteBusyRetry.ExecuteAsync(async ct => {
+            await using var connection = await OpenAsync();
+            await using var transaction = await connection.BeginTransactionAsync(ct);
+            if (!await SqlitePriority.ColumnExistsAsync(connection, "Actors", "ProfileFieldSourcesJson", ct, (SqliteTransaction)transaction))
+                return;
+            await using var read = connection.CreateCommand();
+            read.Transaction = (SqliteTransaction)transaction;
+            read.CommandText = "SELECT ProfileFieldSourcesJson FROM Actors WHERE Id=$id AND Id>0";
+            read.Parameters.AddWithValueSafe("$id", actorId);
+            object? raw = await read.ExecuteScalarAsync(ct);
+            if (raw is null) return;
+            Dictionary<string, ActorProfileFieldSource> sources = ParseSources(raw is DBNull ? null : Convert.ToString(raw));
+            string now = DateTimeOffset.UtcNow.ToString("O");
+            sources[BatchNoMetadataCheckedMarker] = new("System", now, false);
+            await UpdateAsync(connection, (SqliteTransaction)transaction, actorId, new Dictionary<string, object?> {
+                ["ProfileFieldSourcesJson"] = JsonSerializer.Serialize(sources, JsonOptions),
+                ["UpdatedAt"] = now,
+            }, ct);
+            await transaction.CommitAsync(ct);
+        }, cancellationToken, maxAttempts: 4);
+    }
+
+    internal static bool IsBatchNoMetadataCooldownActive(string? sourcesJson, DateTimeOffset? nowUtc = null)
+    {
+        if (string.IsNullOrWhiteSpace(sourcesJson)
+            || !sourcesJson.Contains($"\"{BatchNoMetadataCheckedMarker}\"", StringComparison.Ordinal))
+            return false;
+        Dictionary<string, ActorProfileFieldSource> sources = ParseSources(sourcesJson);
+        if (!sources.TryGetValue(BatchNoMetadataCheckedMarker, out ActorProfileFieldSource? entry))
+            return false;
+        if (!DateTimeOffset.TryParse(entry.UpdatedAt, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset checkedAt))
+            return false;
+        return (nowUtc ?? DateTimeOffset.UtcNow) - checkedAt < BatchNoMetadataCooldown;
     }
 
     private static async Task UpdateAsync(SqliteConnection connection, SqliteTransaction transaction, long actorId,

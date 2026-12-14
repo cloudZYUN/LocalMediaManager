@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 
 namespace LocalMediaManager.Bridge;
@@ -20,7 +22,8 @@ public sealed record AutoProxyStatusDto(
     string? DetectedLocalProxyUrl,
     bool AutoSavedToSettings,
     string CheckedAtUtc,
-    IReadOnlyList<AutoProxyProbeStepDto> Steps);
+    IReadOnlyList<AutoProxyProbeStepDto> Steps,
+    bool AllProbesFailed = false);
 
 internal sealed record AutoProxyResolution(
     string EffectiveChannel,
@@ -36,7 +39,8 @@ internal sealed record AutoProxyProbeOutcome(bool Success, long ElapsedMs, strin
 /// <summary>
 /// Unified 4-step automatic outbound network resolver for ProxyMode = "System" (自动):
 /// 1) Direct reachability -> 2) OS / Env system proxy -> 3) Saved fallback proxy URL
-/// -> 4) Scan local/host well-known proxy ports and auto-fill working port.
+/// -> 4) Scan local/host proxy ports (Layer 1: 34 well-known proxy ports; Layer 2 on Windows:
+/// active loopback TCP listeners via IPGlobalProperties) and auto-fill working port.
 /// Never returns the destination URI as a proxy (prevents .NET SocketsHttpHandler HTTP 400 tunnel bug).
 /// </summary>
 internal sealed class AutoProxyResolver
@@ -48,28 +52,44 @@ internal sealed class AutoProxyResolver
 
     internal static readonly int[] WellKnownProxyPorts =
     [
-        7897, 7890, 7891, 10809, 10808, 20171, 20172, 1081, 8889, 7892, 1080, 8118, 8081,
+        7897, 7890, 7891, 7892, 7893, 7898, 7899, 17890,
+        10809, 10808, 10810, 10811, 2080, 2081, 12334, 20171, 20172, 20170, 3067,
+        1080, 1081, 1082, 10800, 10801, 3128, 8118, 6152, 6153, 8888, 8889, 8081, 8080, 9910, 10080,
+    ];
+
+    private static readonly HashSet<int> NonProxyExcludedPorts =
+    [
+        135, 139, 445, 1433, 3306, 3389, 5432, 5666, 5667, 5985, 6379, 8765, 9090, 18086, 27017, 47831, 47839, 47931,
     ];
 
     private static readonly TimeSpan SuccessCacheTtl = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan FallbackCacheTtl = TimeSpan.FromSeconds(45);
-    private static readonly TimeSpan ProbeTimeout = TimeSpan.FromMilliseconds(2200);
+    private static readonly TimeSpan DirectProbeTimeout = TimeSpan.FromMilliseconds(2500);
+    private static readonly TimeSpan ProxyProbeTimeout = TimeSpan.FromMilliseconds(4500);
+    private static readonly TimeSpan SecondaryProbeTimeout = TimeSpan.FromMilliseconds(2200);
     private static readonly TimeSpan TcpScanTimeout = TimeSpan.FromMilliseconds(250);
 
     private readonly Func<CancellationToken, Task<AutoProxyProbeOutcome>> probeDirectAsync;
     private readonly Func<bool, Uri?> readSystemProxy;
     private readonly Func<Uri, ICredentials?, CancellationToken, Task<AutoProxyProbeOutcome>> probeViaProxyAsync;
     private readonly Func<IReadOnlySet<string>, CancellationToken, Task<IReadOnlyList<Uri>>> scanListeningPortsAsync;
+    private readonly Func<IReadOnlySet<string>, CancellationToken, Task<IReadOnlyList<Uri>>> scanExtraNativePortsAsync;
 
     private readonly ConcurrentDictionary<string, CacheEntry> cache = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim singleFlight = new(1, 1);
+    private volatile string? lastRequestLanIp;
+    private volatile bool lastAllProbesFailed;
+    private volatile string? lastEffectiveProxyUrl;
 
     private sealed record CacheEntry(AutoProxyResolution Resolution, DateTimeOffset ExpiresAtUtc);
 
     public Func<string, CancellationToken, Task<bool>>? OnLocalProxyDetectedAsync { get; set; }
 
+    public bool LastAllProbesFailed => lastAllProbesFailed;
+    public string? LastEffectiveProxyUrl => lastEffectiveProxyUrl;
+
     public AutoProxyResolver()
-        : this(null, null, null, null)
+        : this(null, null, null, null, null)
     {
     }
 
@@ -77,15 +97,33 @@ internal sealed class AutoProxyResolver
         Func<CancellationToken, Task<AutoProxyProbeOutcome>>? probeDirectAsync = null,
         Func<bool, Uri?>? readSystemProxy = null,
         Func<Uri, ICredentials?, CancellationToken, Task<AutoProxyProbeOutcome>>? probeViaProxyAsync = null,
-        Func<IReadOnlySet<string>, CancellationToken, Task<IReadOnlyList<Uri>>>? scanListeningPortsAsync = null)
+        Func<IReadOnlySet<string>, CancellationToken, Task<IReadOnlyList<Uri>>>? scanListeningPortsAsync = null,
+        Func<IReadOnlySet<string>, CancellationToken, Task<IReadOnlyList<Uri>>>? scanExtraNativePortsAsync = null)
     {
         this.probeDirectAsync = probeDirectAsync ?? DefaultProbeDirectAsync;
         this.readSystemProxy = readSystemProxy ?? DefaultReadSystemProxy;
         this.probeViaProxyAsync = probeViaProxyAsync ?? DefaultProbeViaProxyAsync;
         this.scanListeningPortsAsync = scanListeningPortsAsync ?? DefaultScanListeningPortsAsync;
+        this.scanExtraNativePortsAsync = scanExtraNativePortsAsync ?? DefaultScanExtraNativePortsAsync;
     }
 
-    public void Invalidate() => cache.Clear();
+    public void Invalidate()
+    {
+        cache.Clear();
+        lastAllProbesFailed = false;
+        lastEffectiveProxyUrl = null;
+    }
+
+    /// <summary>
+    /// Records the NAS/server's own private IPv4 address observed from incoming HTTP Host / X-Forwarded-Host
+    /// headers (never public IPs or loopback) so container mode can discover a proxy running on the same NAS host.
+    /// </summary>
+    public void RecordRequestHost(string? host)
+    {
+        string trimmed = (host ?? "").Trim().Trim('[', ']');
+        if (IsUsablePrivateLanIpv4(trimmed))
+            lastRequestLanIp = trimmed;
+    }
 
     public AutoProxyResolution ResolveSync(
         ProviderNetworkSettingsDto network,
@@ -101,14 +139,14 @@ internal sealed class AutoProxyResolver
             return hit.Resolution;
 
         try {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             return Task.Run(() => ResolveAsync(clean, includeImageEnvFallbacks, forceRefresh: false, allowAutoSave: true, cts.Token), cts.Token)
                 .GetAwaiter()
                 .GetResult();
         } catch {
             return BuildFallbackDirect(clean, [
-                new("Direct", "直连", "selected", "自动检测超时，已安全回退直连"),
-            ], "自动网络探测超时，已安全回退直连");
+                new("Direct", "直连", "failed", "自动检测超时，已安全回退直连"),
+            ], "当前无法直连外网，也未检测到本机代理软件（Clash / v2rayN 等）。请先开启代理软件后点击「自动检测网络」，或在上方填写局域网代理地址。");
         }
     }
 
@@ -121,7 +159,11 @@ internal sealed class AutoProxyResolver
     {
         ProviderNetworkSettingsDto clean = NormalizeSafe(network);
         if (TryResolveNonAuto(clean, out AutoProxyResolution? nonAuto))
-            return nonAuto!;
+        {
+            lastAllProbesFailed = false;
+            lastEffectiveProxyUrl = nonAuto!.ProxyUri is null ? null : FormatProxyDisplay(nonAuto.ProxyUri);
+            return nonAuto;
+        }
 
         string key = CacheKey(clean, includeImageEnvFallbacks);
         if (!forceRefresh && cache.TryGetValue(key, out CacheEntry? cached) && cached.ExpiresAtUtc > DateTimeOffset.UtcNow)
@@ -133,6 +175,8 @@ internal sealed class AutoProxyResolver
                 return secondCheck.Resolution;
 
             AutoProxyResolution result = await RunAutoCascadeAsync(clean, includeImageEnvFallbacks, allowAutoSave, token).ConfigureAwait(false);
+            lastAllProbesFailed = result.AllProbesFailed;
+            lastEffectiveProxyUrl = result.ProxyUri is null ? null : FormatProxyDisplay(result.ProxyUri);
             TimeSpan ttl = result.AllProbesFailed ? FallbackCacheTtl : SuccessCacheTtl;
             DateTimeOffset expiresAt = DateTimeOffset.UtcNow.Add(ttl);
             var entry = new CacheEntry(result, expiresAt);
@@ -180,8 +224,6 @@ internal sealed class AutoProxyResolver
         if (savedManualUri is not null)
             testedAuthorities.Add(AuthorityKey(savedManualUri));
 
-        // Launch Steps 1, 2, 3 concurrently so cold-start latency stays bounded by ~2.5s,
-        // while still honoring strict priority order: 1) Direct -> 2) System -> 3) SavedManual -> 4) LocalPortScan.
         using var fallbackCts = CancellationTokenSource.CreateLinkedTokenSource(token);
 
         Task<AutoProxyProbeOutcome> directTask = SafeProbeAsync(ct => probeDirectAsync(ct), token);
@@ -248,50 +290,82 @@ internal sealed class AutoProxyResolver
             steps.Add(new("SavedManual", "已填代理", "skipped", "尚未填写备用代理地址"));
         }
 
-        // Step 4: Scan well-known local / host proxy ports and verify real HTTPS proxy reachability
+        // Step 4: Two-layer local/host proxy port discovery
+        // Layer 1: expanded well-known proxy ports; Layer 2 (Windows native): active local listening TCP ports
+        var allTriedPorts = new List<int>();
+        AutoProxyResolution? layer1 = await ProbeCandidateBatchAsync(
+            clean, scanListeningPortsAsync, testedAuthorities, allTriedPorts, allowAutoSave, steps, token).ConfigureAwait(false);
+        if (layer1 is not null)
+            return layer1;
+
+        AutoProxyResolution? layer2 = await ProbeCandidateBatchAsync(
+            clean, scanExtraNativePortsAsync, testedAuthorities, allTriedPorts, allowAutoSave, steps, token).ConfigureAwait(false);
+        if (layer2 is not null)
+            return layer2;
+
+        if (allTriedPorts.Count > 0)
+        {
+            string triedSummary = string.Join(", ", allTriedPorts.Distinct().Take(12));
+            steps.Add(new("LocalPortScan", "自动查找端口", "failed", $"已检测监听端口（{triedSummary}），均非可用外网 HTTP 代理"));
+        }
+        else
+        {
+            steps.Add(new("LocalPortScan", "自动查找端口", "failed", "未发现运行中的本机/宿主机 HTTP 代理端口"));
+        }
+
+        return BuildFallbackDirect(clean, steps,
+            "当前无法直连外网，也未检测到本机代理软件（Clash / v2rayN 等）。请先开启代理软件后点击「自动检测网络」，或在上方填写局域网代理地址。");
+    }
+
+    private async Task<AutoProxyResolution?> ProbeCandidateBatchAsync(
+        ProviderNetworkSettingsDto clean,
+        Func<IReadOnlySet<string>, CancellationToken, Task<IReadOnlyList<Uri>>> scanner,
+        HashSet<string> testedAuthorities,
+        List<int> allTriedPorts,
+        bool allowAutoSave,
+        List<AutoProxyProbeStepDto> steps,
+        CancellationToken token)
+    {
         IReadOnlyList<Uri> listeningCandidates = [];
         try {
-            listeningCandidates = await scanListeningPortsAsync(testedAuthorities, token).ConfigureAwait(false);
+            listeningCandidates = await scanner(testedAuthorities, token).ConfigureAwait(false);
         } catch {
             listeningCandidates = [];
         }
 
-        if (listeningCandidates.Count > 0)
-        {
-            Task<(Uri Candidate, AutoProxyProbeOutcome Outcome)>[] verifyTasks = listeningCandidates
-                .Select(async candidate => (candidate, await SafeProbeAsync(ct => probeViaProxyAsync(candidate, null, ct), token).ConfigureAwait(false)))
-                .ToArray();
-            (Uri Candidate, AutoProxyProbeOutcome Outcome)[] verified = await Task.WhenAll(verifyTasks).ConfigureAwait(false);
+        if (listeningCandidates.Count == 0)
+            return null;
 
-            (Uri Candidate, AutoProxyProbeOutcome Outcome) winner = verified.FirstOrDefault(item => item.Outcome.Success);
-            if (winner.Candidate is not null)
-            {
-                string detectedUrl = FormatProxyDisplay(winner.Candidate);
-                bool autoSaved = false;
-                if (allowAutoSave && OnLocalProxyDetectedAsync is not null)
-                {
-                    try {
-                        autoSaved = await OnLocalProxyDetectedAsync(detectedUrl, token).ConfigureAwait(false);
-                    } catch {
-                        autoSaved = false;
-                    }
-                }
-                string saveHint = autoSaved ? "，已自动填入设置" : "";
-                steps.Add(new("LocalPortScan", "自动查找端口", "selected",
-                    $"发现可用本机代理 {detectedUrl}（{winner.Outcome.ElapsedMs} ms）{saveHint}", detectedUrl));
-                return BuildResolution(clean, "DetectedLocalPort", winner.Candidate, null, detectedUrl, autoSaved, false, steps,
-                    $"当前自动使用：本机代理 {detectedUrl}（自动发现{saveHint}，{winner.Outcome.ElapsedMs} ms）");
+        foreach (Uri candidate in listeningCandidates)
+        {
+            testedAuthorities.Add(AuthorityKey(candidate));
+            allTriedPorts.Add(candidate.Port);
+        }
+
+        Task<(Uri Candidate, AutoProxyProbeOutcome Outcome)>[] verifyTasks = listeningCandidates
+            .Select(async candidate => (candidate, await SafeProbeAsync(ct => probeViaProxyAsync(candidate, null, ct), token).ConfigureAwait(false)))
+            .ToArray();
+        (Uri Candidate, AutoProxyProbeOutcome Outcome)[] verified = await Task.WhenAll(verifyTasks).ConfigureAwait(false);
+
+        (Uri Candidate, AutoProxyProbeOutcome Outcome) winner = verified.FirstOrDefault(item => item.Outcome.Success);
+        if (winner.Candidate is null)
+            return null;
+
+        string detectedUrl = FormatProxyDisplay(winner.Candidate);
+        bool autoSaved = false;
+        if (allowAutoSave && OnLocalProxyDetectedAsync is not null)
+        {
+            try {
+                autoSaved = await OnLocalProxyDetectedAsync(detectedUrl, token).ConfigureAwait(false);
+            } catch {
+                autoSaved = false;
             }
-
-            string triedPorts = string.Join(", ", listeningCandidates.Select(uri => uri.Port));
-            steps.Add(new("LocalPortScan", "自动查找端口", "failed", $"已检测监听端口（{triedPorts}），均非可用外网 HTTP 代理"));
         }
-        else
-        {
-            steps.Add(new("LocalPortScan", "自动查找端口", "failed", "未发现监听中的常见本机 HTTP 代理端口"));
-        }
-
-        return BuildFallbackDirect(clean, steps, "直连与本地代理均暂未联通外网，已安全回退直连（如代理在局域网其他设备，请填写代理地址）");
+        string saveHint = autoSaved ? "，已自动填入设置" : "";
+        steps.Add(new("LocalPortScan", "自动查找端口", "selected",
+            $"发现可用代理 {detectedUrl}（{winner.Outcome.ElapsedMs} ms）{saveHint}", detectedUrl));
+        return BuildResolution(clean, "DetectedLocalPort", winner.Candidate, null, detectedUrl, autoSaved, false, steps,
+            $"当前自动使用：代理 {detectedUrl}（自动发现{saveHint}，{winner.Outcome.ElapsedMs} ms）");
     }
 
     private static bool TryResolveNonAuto(ProviderNetworkSettingsDto clean, out AutoProxyResolution? result)
@@ -351,62 +425,78 @@ internal sealed class AutoProxyResolver
             detectedLocalProxyUrl,
             autoSaved,
             DateTimeOffset.UtcNow.ToString("O"),
-            steps);
+            steps,
+            allProbesFailed);
         return new AutoProxyResolution(effectiveChannel, proxyUri, credentials, detectedLocalProxyUrl, autoSaved, allProbesFailed, status);
     }
 
     private static async Task<AutoProxyProbeOutcome> DefaultProbeDirectAsync(CancellationToken token) =>
-        await ProbeHttpReachabilityAsync(proxyUri: null, credentials: null, token).ConfigureAwait(false);
+        await ProbeHttpReachabilityAsync(proxyUri: null, credentials: null, DirectProbeTimeout, token).ConfigureAwait(false);
 
     private static async Task<AutoProxyProbeOutcome> DefaultProbeViaProxyAsync(
         Uri proxyUri, ICredentials? credentials, CancellationToken token) =>
-        await ProbeHttpReachabilityAsync(proxyUri, credentials, token).ConfigureAwait(false);
+        await ProbeHttpReachabilityAsync(proxyUri, credentials, ProxyProbeTimeout, token).ConfigureAwait(false);
 
     private static async Task<AutoProxyProbeOutcome> ProbeHttpReachabilityAsync(
-        Uri? proxyUri, ICredentials? credentials, CancellationToken token)
+        Uri? proxyUri, ICredentials? credentials, TimeSpan primaryTimeout, CancellationToken token)
     {
         var watch = Stopwatch.StartNew();
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
-        cts.CancelAfter(ProbeTimeout);
+        using var handler = new SocketsHttpHandler {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            ConnectTimeout = proxyUri is null ? TimeSpan.FromMilliseconds(2000) : TimeSpan.FromMilliseconds(3000),
+            UseProxy = proxyUri is not null,
+            Proxy = proxyUri is not null
+                ? new PublicResourceProxy(proxyUri) { Credentials = credentials }
+                : null,
+        };
+        using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd($"LocalMediaManager/{ProductVersion.Current}");
+
+        string primaryFailure = "连接超时";
+        bool shouldTrySecondary = false;
         try
         {
-            using var handler = new SocketsHttpHandler {
-                AllowAutoRedirect = false,
-                UseCookies = false,
-                ConnectTimeout = TimeSpan.FromMilliseconds(1800),
-                UseProxy = proxyUri is not null,
-                Proxy = proxyUri is not null
-                    ? new PublicResourceProxy(proxyUri) { Credentials = credentials }
-                    : null,
-            };
-            using var client = new HttpClient(handler) { Timeout = ProbeTimeout };
-            client.DefaultRequestHeaders.UserAgent.ParseAdd($"LocalMediaManager/{ProductVersion.Current}");
-
-            using (var req = new HttpRequestMessage(HttpMethod.Get, PrimaryProbeUri))
-            {
-                using HttpResponseMessage resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
-                if (resp.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.OK)
-                    return new(true, watch.ElapsedMilliseconds, $"HTTP {(int)resp.StatusCode}");
-            }
-
-            // Secondary probe if primary returned an unexpected status (e.g. proxy blocks Google specifically)
-            using (var fallbackReq = new HttpRequestMessage(HttpMethod.Head, SecondaryProbeUri))
-            {
-                using HttpResponseMessage resp = await client.SendAsync(fallbackReq, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
-                if ((int)resp.StatusCode < 500 && resp.Headers.Contains("X-GitHub-Request-Id"))
-                    return new(true, watch.ElapsedMilliseconds, $"HTTP {(int)resp.StatusCode}");
-                return new(false, watch.ElapsedMilliseconds, $"返回非预期状态 HTTP {(int)resp.StatusCode}");
-            }
+            using var primaryCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+            primaryCts.CancelAfter(primaryTimeout);
+            using var req = new HttpRequestMessage(HttpMethod.Get, PrimaryProbeUri);
+            using HttpResponseMessage resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, primaryCts.Token).ConfigureAwait(false);
+            if (resp.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.OK)
+                return new(true, watch.ElapsedMilliseconds, $"HTTP {(int)resp.StatusCode}");
+            primaryFailure = $"返回非预期状态 HTTP {(int)resp.StatusCode}";
+            shouldTrySecondary = true;
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
-            return new(false, watch.ElapsedMilliseconds, "连接超时");
+            primaryFailure = "连接超时";
+            shouldTrySecondary = proxyUri is not null;
         }
         catch (Exception error) when (error is HttpRequestException or SocketException or IOException)
         {
             string shortMsg = error.InnerException?.Message ?? error.Message;
             if (shortMsg.Length > 80) shortMsg = shortMsg[..80] + "…";
-            return new(false, watch.ElapsedMilliseconds, shortMsg);
+            primaryFailure = shortMsg;
+            // Only retry secondary over a configured proxy (e.g. node blocks Google specifically), not on local refused connections
+            shouldTrySecondary = proxyUri is not null && error is not SocketException { SocketErrorCode: SocketError.ConnectionRefused };
+        }
+
+        if (!shouldTrySecondary || token.IsCancellationRequested)
+            return new(false, watch.ElapsedMilliseconds, primaryFailure);
+
+        // Independent timeout budget for secondary probe (GitHub API) so a slow or Google-blocked proxy still verifies
+        try
+        {
+            using var secondaryCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+            secondaryCts.CancelAfter(SecondaryProbeTimeout);
+            using var fallbackReq = new HttpRequestMessage(HttpMethod.Head, SecondaryProbeUri);
+            using HttpResponseMessage resp = await client.SendAsync(fallbackReq, HttpCompletionOption.ResponseHeadersRead, secondaryCts.Token).ConfigureAwait(false);
+            if ((int)resp.StatusCode < 500 && resp.Headers.Contains("X-GitHub-Request-Id"))
+                return new(true, watch.ElapsedMilliseconds, $"HTTP {(int)resp.StatusCode}");
+            return new(false, watch.ElapsedMilliseconds, $"返回非预期状态 HTTP {(int)resp.StatusCode}");
+        }
+        catch
+        {
+            return new(false, watch.ElapsedMilliseconds, primaryFailure);
         }
     }
 
@@ -432,12 +522,29 @@ internal sealed class AutoProxyResolver
         }
     }
 
-    private static async Task<IReadOnlyList<Uri>> DefaultScanListeningPortsAsync(
+    private async Task<IReadOnlyList<Uri>> DefaultScanListeningPortsAsync(
         IReadOnlySet<string> excludedAuthorities, CancellationToken token)
     {
         var hosts = new List<string> { "127.0.0.1" };
-        if (IsContainerEnvironment() && await CanResolveHostAsync("host.docker.internal", token).ConfigureAwait(false))
-            hosts.Add("host.docker.internal");
+        var seenResolvedIps = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "127.0.0.1" };
+
+        if (IsContainerEnvironment())
+        {
+            // 1. NAS host's own private LAN IP (observed from incoming HTTP Host / X-Forwarded-Host)
+            string? lanIp = lastRequestLanIp;
+            if (!string.IsNullOrWhiteSpace(lanIp) && seenResolvedIps.Add(lanIp))
+                hosts.Add(lanIp);
+
+            // 2. host.docker.internal (resolved via extra_hosts: host-gateway)
+            string? dockerHostIp = await TryResolveFirstIpv4Async("host.docker.internal", token).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(dockerHostIp) && seenResolvedIps.Add(dockerHostIp))
+                hosts.Add("host.docker.internal");
+
+            // 3. Container Linux default gateway IP from /proc/net/route (Docker host bridge IP)
+            string? gatewayIp = ReadLinuxDefaultGatewayIp();
+            if (!string.IsNullOrWhiteSpace(gatewayIp) && seenResolvedIps.Add(gatewayIp))
+                hosts.Add(gatewayIp);
+        }
 
         int relayPort = LocalProxyRelayService.ActiveListeningPort;
         var candidates = new List<Uri>();
@@ -461,6 +568,72 @@ internal sealed class AutoProxyResolver
         return results.Where(item => item.Open).Select(item => item.Uri).ToArray();
     }
 
+    private static Task<IReadOnlyList<Uri>> DefaultScanExtraNativePortsAsync(
+        IReadOnlySet<string> excludedAuthorities, CancellationToken token)
+    {
+        if (!OperatingSystem.IsWindows() || IsContainerEnvironment())
+            return Task.FromResult<IReadOnlyList<Uri>>([]);
+
+        int relayPort = LocalProxyRelayService.ActiveListeningPort;
+        var extra = new List<Uri>();
+        try
+        {
+            IPEndPoint[] listeners = IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners();
+            foreach (int port in listeners
+                .Where(ep => ep.AddressFamily == AddressFamily.InterNetwork
+                    && (IPAddress.IsLoopback(ep.Address) || ep.Address.Equals(IPAddress.Any))
+                    && ep.Port is >= 1024 and < 49152)
+                .Select(ep => ep.Port)
+                .Distinct()
+                .OrderBy(p => p))
+            {
+                if (NonProxyExcludedPorts.Contains(port) || (relayPort > 0 && port == relayPort))
+                    continue;
+                var uri = new Uri($"http://127.0.0.1:{port}", UriKind.Absolute);
+                if (excludedAuthorities.Contains(AuthorityKey(uri)))
+                    continue;
+                extra.Add(uri);
+                if (extra.Count >= 12) break;
+            }
+        }
+        catch { }
+        return Task.FromResult<IReadOnlyList<Uri>>(extra);
+    }
+
+    internal static string? ReadLinuxDefaultGatewayIp(string routePath = "/proc/net/route")
+    {
+        try
+        {
+            if (!File.Exists(routePath)) return null;
+            foreach (string line in File.ReadLines(routePath).Skip(1))
+            {
+                string[] cols = line.Split(['\t', ' '], StringSplitOptions.RemoveEmptyEntries);
+                if (cols.Length < 3) continue;
+                if (!string.Equals(cols[1], "00000000", StringComparison.OrdinalIgnoreCase)) continue;
+                if (uint.TryParse(cols[2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint raw) && raw != 0)
+                {
+                    var ip = new IPAddress(BitConverter.GetBytes(raw));
+                    string text = ip.ToString();
+                    if (IsUsablePrivateLanIpv4(text)) return text;
+                }
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    internal static bool IsUsablePrivateLanIpv4(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return false;
+        if (!IPAddress.TryParse(value.Trim(), out IPAddress? ip) || ip.AddressFamily != AddressFamily.InterNetwork)
+            return false;
+        byte[] b = ip.GetAddressBytes();
+        if (b[0] == 10) return true;
+        if (b[0] == 172 && b[1] is >= 16 and <= 31) return true;
+        if (b[0] == 192 && b[1] == 168) return true;
+        return false;
+    }
+
     private static async Task<bool> IsTcpPortOpenAsync(string host, int port, CancellationToken token)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -477,18 +650,18 @@ internal sealed class AutoProxyResolver
         }
     }
 
-    private static async Task<bool> CanResolveHostAsync(string host, CancellationToken token)
+    private static async Task<string?> TryResolveFirstIpv4Async(string host, CancellationToken token)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
         cts.CancelAfter(TimeSpan.FromMilliseconds(200));
         try
         {
             IPAddress[] ips = await Dns.GetHostAddressesAsync(host, cts.Token).ConfigureAwait(false);
-            return ips.Length > 0;
+            return ips.FirstOrDefault(ip => ip.AddressFamily == AddressFamily.InterNetwork)?.ToString();
         }
         catch
         {
-            return false;
+            return null;
         }
     }
 

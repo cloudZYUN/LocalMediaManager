@@ -852,6 +852,8 @@ export default function EntityPage({ type }: { type: EntityPageType }) {
   const [emptyCleanIncludeCustom, setEmptyCleanIncludeCustom] = useState(false)
   const [emptyCleanIncludeUserEdited, setEmptyCleanIncludeUserEdited] = useState(false)
   const [emptyCleanIncludeFavorites, setEmptyCleanIncludeFavorites] = useState(false)
+  const [emptyCleanIncludeMaleActors, setEmptyCleanIncludeMaleActors] = useState(false)
+  const [emptyCleanIncludeDirtyNames, setEmptyCleanIncludeDirtyNames] = useState(false)
   const [emptyCleanExcludedIds, setEmptyCleanExcludedIds] = useState<number[]>([])
   const [emptyCleanFilter, setEmptyCleanFilter] = useState('')
   const [emptyCleanError, setEmptyCleanError] = useState('')
@@ -1008,10 +1010,16 @@ export default function EntityPage({ type }: { type: EntityPageType }) {
       .finally(() => setProfileCompleting(false))
   }
 
-  const loadEmptyActorsPreview = (includeCustom: boolean, includeUserEdited: boolean, includeFavorites = emptyCleanIncludeFavorites) => {
+  const loadEmptyActorsPreview = (
+    includeCustom: boolean,
+    includeUserEdited: boolean,
+    includeFavorites = emptyCleanIncludeFavorites,
+    includeMaleActors = emptyCleanIncludeMaleActors,
+    includeDirtyNames = emptyCleanIncludeDirtyNames,
+  ) => {
     setEmptyCleanLoading(true)
     setEmptyCleanError('')
-    bridge.previewEmptyActorsClean(includeCustom, includeUserEdited, includeFavorites)
+    bridge.previewEmptyActorsClean(includeCustom, includeUserEdited, includeFavorites, includeMaleActors, includeDirtyNames)
       .then((preview) => {
         setEmptyCleanPreview(preview)
         setEmptyCleanExcludedIds([])
@@ -1025,9 +1033,11 @@ export default function EntityPage({ type }: { type: EntityPageType }) {
     setEmptyCleanIncludeCustom(false)
     setEmptyCleanIncludeUserEdited(false)
     setEmptyCleanIncludeFavorites(false)
+    setEmptyCleanIncludeMaleActors(false)
+    setEmptyCleanIncludeDirtyNames(false)
     setEmptyCleanFilter('')
     setEmptyCleanExcludedIds([])
-    loadEmptyActorsPreview(false, false, false)
+    loadEmptyActorsPreview(false, false, false, false, false)
   }
 
   const confirmEmptyActorsClean = () => {
@@ -1045,6 +1055,8 @@ export default function EntityPage({ type }: { type: EntityPageType }) {
             includeCustom: emptyCleanIncludeCustom,
             includeUserEdited: emptyCleanIncludeUserEdited,
             includeFavorites: emptyCleanIncludeFavorites,
+            includeMaleActors: emptyCleanIncludeMaleActors,
+            includeDirtyNames: emptyCleanIncludeDirtyNames,
             allMatching: true,
             excludedIds: emptyCleanExcludedIds,
           }
@@ -1053,6 +1065,8 @@ export default function EntityPage({ type }: { type: EntityPageType }) {
             includeCustom: emptyCleanIncludeCustom,
             includeUserEdited: emptyCleanIncludeUserEdited,
             includeFavorites: emptyCleanIncludeFavorites,
+            includeMaleActors: emptyCleanIncludeMaleActors,
+            includeDirtyNames: emptyCleanIncludeDirtyNames,
             actorIds: emptyCleanPreview.items.filter(item => !excludedSet.has(item.id)).map(item => item.id),
           },
     )
@@ -1439,24 +1453,34 @@ export default function EntityPage({ type }: { type: EntityPageType }) {
                 <Chip size="small" variant="outlined" label={`已保护自定义 ${emptyCleanPreview.customCount} 位`}/>
                 <Chip size="small" variant="outlined" label={`已保护手工编辑资料 ${emptyCleanPreview.userEditedCount} 位`}/>
                 <Chip size="small" variant="outlined" color="warning" label={`已保护收藏 ${emptyCleanPreview.favoriteCount ?? 0} 位`}/>
+                {(emptyCleanPreview.maleActorCount ?? 0) > 0 && <Chip size="small" variant="outlined" color="secondary" label={`已识别男优 ${emptyCleanPreview.maleActorCount} 位`}/>}
+                {(emptyCleanPreview.dirtyNameCount ?? 0) > 0 && <Chip size="small" variant="outlined" color="error" label={`网页脏词 ${emptyCleanPreview.dirtyNameCount} 条`}/>}
                 {emptyCleanPreview.avatarFileCount > 0 && <Chip size="small" variant="outlined" color="info" label={`同步清理头像 ${emptyCleanPreview.avatarFileCount} 个`}/>}
               </Stack>
               <Stack direction="column" spacing={0.25}>
                 <FormControlLabel
-                  control={<Checkbox size="small" checked={emptyCleanIncludeCustom} disabled={emptyCleanLoading || emptyCleanBusy} onChange={(e) => { const next = e.target.checked; setEmptyCleanIncludeCustom(next); loadEmptyActorsPreview(next, emptyCleanIncludeUserEdited, emptyCleanIncludeFavorites) }}/>}
+                  control={<Checkbox size="small" checked={emptyCleanIncludeCustom} disabled={emptyCleanLoading || emptyCleanBusy} onChange={(e) => { const next = e.target.checked; setEmptyCleanIncludeCustom(next); loadEmptyActorsPreview(next, emptyCleanIncludeUserEdited, emptyCleanIncludeFavorites, emptyCleanIncludeMaleActors, emptyCleanIncludeDirtyNames) }}/>}
                   label={`同时包含 0 影片的自定义演员 (${emptyCleanPreview.customCount})`}
                 />
                 <FormControlLabel
-                  control={<Checkbox size="small" checked={emptyCleanIncludeUserEdited} disabled={emptyCleanLoading || emptyCleanBusy} onChange={(e) => { const next = e.target.checked; setEmptyCleanIncludeUserEdited(next); loadEmptyActorsPreview(emptyCleanIncludeCustom, next, emptyCleanIncludeFavorites) }}/>}
+                  control={<Checkbox size="small" checked={emptyCleanIncludeUserEdited} disabled={emptyCleanLoading || emptyCleanBusy} onChange={(e) => { const next = e.target.checked; setEmptyCleanIncludeUserEdited(next); loadEmptyActorsPreview(emptyCleanIncludeCustom, next, emptyCleanIncludeFavorites, emptyCleanIncludeMaleActors, emptyCleanIncludeDirtyNames) }}/>}
                   label={`同时包含已手工编辑资料的演员 (${emptyCleanPreview.userEditedCount})`}
                 />
                 <FormControlLabel
-                  control={<Checkbox size="small" checked={emptyCleanIncludeFavorites} disabled={emptyCleanLoading || emptyCleanBusy} onChange={(e) => { const next = e.target.checked; setEmptyCleanIncludeFavorites(next); loadEmptyActorsPreview(emptyCleanIncludeCustom, emptyCleanIncludeUserEdited, next) }}/>}
+                  control={<Checkbox size="small" checked={emptyCleanIncludeFavorites} disabled={emptyCleanLoading || emptyCleanBusy} onChange={(e) => { const next = e.target.checked; setEmptyCleanIncludeFavorites(next); loadEmptyActorsPreview(emptyCleanIncludeCustom, emptyCleanIncludeUserEdited, next, emptyCleanIncludeMaleActors, emptyCleanIncludeDirtyNames) }}/>}
                   label={`同时包含已收藏的演员 (${emptyCleanPreview.favoriteCount ?? 0})`}
+                />
+                <FormControlLabel
+                  control={<Checkbox size="small" checked={emptyCleanIncludeMaleActors} disabled={emptyCleanLoading || emptyCleanBusy} onChange={(e) => { const next = e.target.checked; setEmptyCleanIncludeMaleActors(next); loadEmptyActorsPreview(emptyCleanIncludeCustom, emptyCleanIncludeUserEdited, emptyCleanIncludeFavorites, next, emptyCleanIncludeDirtyNames) }}/>}
+                  label={`同时清理已识别男优（仅移除男优记录与关联，不动影片文件）(${emptyCleanPreview.maleActorCount ?? 0})`}
+                />
+                <FormControlLabel
+                  control={<Checkbox size="small" checked={emptyCleanIncludeDirtyNames} disabled={emptyCleanLoading || emptyCleanBusy} onChange={(e) => { const next = e.target.checked; setEmptyCleanIncludeDirtyNames(next); loadEmptyActorsPreview(emptyCleanIncludeCustom, emptyCleanIncludeUserEdited, emptyCleanIncludeFavorites, emptyCleanIncludeMaleActors, next) }}/>}
+                  label={`同时清理网页脏词演员（如 ▼すべて表示する，不动影片文件）(${emptyCleanPreview.dirtyNameCount ?? 0})`}
                 />
               </Stack>
               {emptyCleanPreview.eligibleCount === 0 ? (
-                <Typography variant="body2" color="text.secondary" sx={{ py: 1 }}>当前没有符合条件的 0 部影片空演员。</Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ py: 1 }}>当前没有符合勾选条件的待清理演员。</Typography>
               ) : (
                 <>
                   <TextField
@@ -1489,6 +1513,8 @@ export default function EntityPage({ type }: { type: EntityPageType }) {
                             />
                             <Typography variant="body2" sx={{ fontWeight: 700, minWidth: 0, flex: '1 1 auto' }} noWrap>{readable(item.name)}</Typography>
                             {item.alias && <Typography variant="caption" color="text.secondary" noWrap sx={{ maxWidth: 160 }}>{item.alias}</Typography>}
+                            {item.reason === 'Male' && <Chip size="small" variant="outlined" color="secondary" label={`男优${(item.movieCount ?? 0) > 0 ? ` · ${item.movieCount}部` : ''}`}/>}
+                            {item.reason === 'DirtyName' && <Chip size="small" variant="outlined" color="error" label={`脏词${(item.movieCount ?? 0) > 0 ? ` · ${item.movieCount}部` : ''}`}/>}
                             {item.isCustom && <Chip size="small" variant="outlined" label="自定义"/>}
                             {item.hasUserEditedProfile && <Chip size="small" variant="outlined" color="info" label="已编辑"/>}
                             {item.isFavorite && <Chip size="small" variant="outlined" color="warning" label="已收藏"/>}

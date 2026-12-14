@@ -180,6 +180,7 @@ class ScraperDeployExecutionTests(unittest.TestCase):
         }), encoding='utf-8')
 
         with (patch.object(s, 'run_docker', side_effect=fake_docker),
+              patch.object(s, 'is_host_port_occupied', return_value=False),
               patch.object(s, '_http_json_request', side_effect=fake_http),
               patch.object(s, 'wait_http_ready', return_value=True),
               patch.object(s, 'detect_host_lan_ip', return_value='192.168.1.88')):
@@ -267,6 +268,7 @@ class ScraperDeployExecutionTests(unittest.TestCase):
             'requestId': 'start-upgrade',
         }), encoding='utf-8')
         with (patch.object(s, 'run_docker', side_effect=legacy_docker),
+              patch.object(s, 'is_host_port_occupied', return_value=False),
               patch.object(s, 'wait_http_ready', return_value=True),
               patch.object(s, 'wait_container_http_ready', return_value=True),
               patch.object(s, '_http_json_request', return_value=(200, None, {'initialized': False})),
@@ -392,6 +394,60 @@ class ScraperDeployExecutionTests(unittest.TestCase):
             ['tag', 'ghcr.nju.edu.cn/javinizer/javinizer-go:latest', s.JAVINIZER_IMAGE],
             ['rmi', 'ghcr.nju.edu.cn/javinizer/javinizer-go:latest'],
         ])
+
+    def test_start_upgrades_legacy_env_to_unified_relay(self):
+        stack_dir = self.pkgvar / 'scraper'
+        stack_dir.mkdir(parents=True, exist_ok=True)
+        (stack_dir / 'docker-compose.yml').write_text(
+            s.render_scraper_compose(18086, 8080, 8765), encoding='utf-8'
+        )
+        (stack_dir / '.env').write_text('SCRAPER_PROXY=http://192.168.10.21:7890\n', encoding='utf-8')
+
+        def ok_docker(args, cwd=None, timeout=30):
+            if args[:1] == ['--version']:
+                return subprocess.CompletedProcess(args, 0, stdout='Docker version 27.0.0\n', stderr='')
+            if args[:1] == ['info']:
+                return subprocess.CompletedProcess(args, 0, stdout='27.0.0\n', stderr='')
+            if args[:2] == ['compose', 'version']:
+                return subprocess.CompletedProcess(args, 0, stdout='Docker Compose v2.29.0\n', stderr='')
+            if args[:1] == ['inspect']:
+                return subprocess.CompletedProcess(args, 0, stdout='true|running\n', stderr='')
+            return subprocess.CompletedProcess(args, 0, stdout='', stderr='')
+
+        (self.pkgvar / 'run' / 'scraper-deploy-request.json').write_text(json.dumps({
+            'action': 'start',
+            'requestId': 'start-relay-upgrade',
+        }), encoding='utf-8')
+
+        with (patch.object(s, 'run_docker', side_effect=ok_docker),
+              patch.object(s, 'is_host_port_occupied', return_value=False),
+              patch.object(s, 'wait_container_http_ready', return_value=True),
+              patch.object(s, 'ensure_javinizer_auth_and_token', return_value=(True, True)),
+              patch.object(s, 'detect_host_lan_ip', return_value='192.168.1.88')):
+            rc = s.process_request(str(self.pkgvar))
+
+        self.assertEqual(rc, 0)
+        self.assertEqual(
+            (stack_dir / '.env').read_text(encoding='utf-8'),
+            f'SCRAPER_PROXY={s.DEFAULT_CONTAINER_RELAY_PROXY_URL}\n',
+        )
+
+    def test_resolve_available_scraper_ports_auto_shifts_external_conflict_but_keeps_own_port(self):
+        def fake_port_docker(args, cwd=None, timeout=10):
+            if args == ['port', s.AMANE_CONTAINER, '8000/tcp']:
+                return subprocess.CompletedProcess(args, 0, stdout='0.0.0.0:18086\n', stderr='')
+            return subprocess.CompletedProcess(args, 1, stdout='', stderr='No such container')
+
+        # 18086 is occupied by our own lmm-amane (should keep); 8080 is occupied by external qBittorrent (should shift to 8081)
+        occupied = {18086, 8080}
+        with (patch.object(s, 'run_docker', side_effect=fake_port_docker),
+              patch.object(s, 'is_host_port_occupied', side_effect=lambda p: p in occupied)):
+            ap, mp, jp, switches = s.resolve_available_scraper_ports(18086, 8080, 8765)
+
+        self.assertEqual(ap, 18086)
+        self.assertEqual(mp, 8081)
+        self.assertEqual(jp, 8765)
+        self.assertEqual(switches, ['MetaTube 8080→8081'])
 
 
 if __name__ == '__main__':

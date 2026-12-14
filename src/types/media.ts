@@ -1165,6 +1165,8 @@ export interface EmptyActorItem {
   hasAvatar: boolean
   createdAt?: string | null
   isFavorite?: boolean
+  reason?: 'Empty' | 'Male' | 'DirtyName' | string
+  movieCount?: number
 }
 
 export interface EmptyActorCleanPreview {
@@ -1181,6 +1183,10 @@ export interface EmptyActorCleanPreview {
   truncated: boolean
   favoriteCount?: number
   includeFavorites?: boolean
+  maleActorCount?: number
+  dirtyNameCount?: number
+  includeMaleActors?: boolean
+  includeDirtyNames?: boolean
 }
 
 export interface EmptyActorCleanCommand {
@@ -1191,6 +1197,8 @@ export interface EmptyActorCleanCommand {
   excludedIds?: number[]
   allMatching?: boolean
   includeFavorites?: boolean
+  includeMaleActors?: boolean
+  includeDirtyNames?: boolean
 }
 
 export interface EmptyActorCleanResult {

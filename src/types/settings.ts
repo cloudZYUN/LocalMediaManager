@@ -144,6 +144,7 @@ export interface AutoProxyStatus {
   autoSavedToSettings: boolean
   checkedAtUtc: string
   steps: AutoProxyProbeStep[]
+  allProbesFailed?: boolean
 }
 
 export interface ProviderConnectionResult { success: boolean; provider: string; message: string; elapsedMilliseconds: number; diagnosticCode?: string }

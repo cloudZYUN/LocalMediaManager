@@ -262,6 +262,78 @@ public sealed class AutoProxyResolverTests
         Assert.StartsWith("GET /direct-ok HTTP/", capturedFirstLine);
     }
 
+    [Fact]
+    public async Task Step4_Layer2ExtraNativePortDiscoversNonStandardLocalProxy()
+    {
+        Uri customLocalProxy = new("http://127.0.0.1:24567");
+        bool layer2Called = false;
+        var resolver = new AutoProxyResolver(
+            probeDirectAsync: _ => Task.FromResult(new AutoProxyProbeOutcome(false, 80, "超时")),
+            readSystemProxy: _ => null,
+            probeViaProxyAsync: (uri, _, _) => Task.FromResult(new AutoProxyProbeOutcome(uri == customLocalProxy, 35, "HTTP 204")),
+            scanListeningPortsAsync: (_, _) => Task.FromResult<IReadOnlyList<Uri>>([]),
+            scanExtraNativePortsAsync: (_, _) => {
+                layer2Called = true;
+                return Task.FromResult<IReadOnlyList<Uri>>([customLocalProxy]);
+            });
+
+        AutoProxyResolution resolved = await resolver.ResolveAsync(ProviderNetworkSettingsDto.Default, forceRefresh: true, allowAutoSave: false);
+
+        Assert.True(layer2Called);
+        Assert.Equal("DetectedLocalPort", resolved.EffectiveChannel);
+        Assert.Equal("http://127.0.0.1:24567", resolved.DetectedLocalProxyUrl);
+        Assert.False(resolved.AllProbesFailed);
+        Assert.Equal("http://127.0.0.1:24567", resolver.LastEffectiveProxyUrl);
+        Assert.False(resolver.LastAllProbesFailed);
+    }
+
+    [Fact]
+    public void ReadLinuxDefaultGatewayIp_ParsesProcNetRouteAndFiltersPrivateIpv4()
+    {
+        string tempFile = Path.Combine(Path.GetTempPath(), $"lmm-route-{Guid.NewGuid():N}.txt");
+        try
+        {
+            // 172.18.0.1 in little-endian hex = 010012AC
+            File.WriteAllText(tempFile,
+                "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n" +
+                "eth0\t00000000\t010012AC\t0003\t0\t0\t0\t00000000\t0\t0\t0\n" +
+                "eth0\t000012AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n");
+
+            string? gateway = AutoProxyResolver.ReadLinuxDefaultGatewayIp(tempFile);
+            Assert.Equal("172.18.0.1", gateway);
+
+            Assert.True(AutoProxyResolver.IsUsablePrivateLanIpv4("192.168.10.21"));
+            Assert.True(AutoProxyResolver.IsUsablePrivateLanIpv4("10.0.0.5"));
+            Assert.True(AutoProxyResolver.IsUsablePrivateLanIpv4("172.16.0.1"));
+            Assert.False(AutoProxyResolver.IsUsablePrivateLanIpv4("127.0.0.1"));
+            Assert.False(AutoProxyResolver.IsUsablePrivateLanIpv4("8.8.8.8"));
+            Assert.False(AutoProxyResolver.IsUsablePrivateLanIpv4("example.com"));
+        }
+        finally
+        {
+            if (File.Exists(tempFile)) File.Delete(tempFile);
+        }
+    }
+
+    [Fact]
+    public async Task FailureCatalog_ExplainsMissingProxyWhenAutoProbeFoundNoExternalRoute()
+    {
+        // Trigger Shared resolver's LastAllProbesFailed cleanly without touching network by validating via a fresh resolver
+        var resolver = new AutoProxyResolver(
+            probeDirectAsync: _ => Task.FromResult(new AutoProxyProbeOutcome(false, 120, "timeout")),
+            readSystemProxy: _ => null,
+            probeViaProxyAsync: (_, _, _) => Task.FromResult(new AutoProxyProbeOutcome(false, 50, "refused")),
+            scanListeningPortsAsync: (_, _) => Task.FromResult<IReadOnlyList<Uri>>([]),
+            scanExtraNativePortsAsync: (_, _) => Task.FromResult<IReadOnlyList<Uri>>([]));
+
+        AutoProxyResolution failed = await resolver.ResolveAsync(ProviderNetworkSettingsDto.Default, forceRefresh: true, allowAutoSave: false);
+        Assert.True(failed.AllProbesFailed);
+        Assert.True(resolver.LastAllProbesFailed);
+        Assert.True(failed.Status.AllProbesFailed);
+        Assert.Contains("未检测到本机代理软件", failed.Status.Summary);
+        Assert.True(AutoProxyResolver.WellKnownProxyPorts.Length >= 30);
+    }
+
     private static async Task CreateMinimalAppSettingsDbAsync(string dbPath)
     {
         await using var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath}");
