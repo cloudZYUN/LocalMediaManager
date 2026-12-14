@@ -536,11 +536,20 @@ var app = builder.Build();
             ImageGenerationTaskService.DefaultMissingScreenshotBatchLimit, token));
 }
 PerformanceDiagnosticsRuntime.Service = app.Services.GetRequiredService<PerformanceDiagnosticsService>();
+AutoProxyResolver.Shared.OnLocalProxyDetectedAsync = (detectedUrl, ct) =>
+    app.Services.GetRequiredService<SettingsSaveCoordinator>().SaveAutoDetectedProxyUrlAsync(detectedUrl, ct);
 app.Lifetime.ApplicationStarted.Register(() => {
     // Warm up the dashboard snapshot in the background right after startup so
     // the first Home navigation after a NAS reboot/upgrade paints immediately.
     if (File.Exists(databasePath)) {
         _ = app.Services.GetRequiredService<DashboardSnapshotService>().GetSnapshotAndRefresh(false);
+        _ = Task.Run(async () => {
+            try {
+                ProviderNetworkSettingsDto currentNet = await app.Services.GetRequiredService<MetadataProviderSettingsService>().ReadNetworkAsync();
+                if (currentNet.ProxyMode.Equals("System", StringComparison.OrdinalIgnoreCase))
+                    await AutoProxyResolver.Shared.ResolveAsync(currentNet, includeImageEnvFallbacks: false, forceRefresh: false, allowAutoSave: true, app.Lifetime.ApplicationStopping);
+            } catch { }
+        }, CancellationToken.None);
     }
 });
 bool remoteLanMode = Environment.GetEnvironmentVariable("LMM_REMOTE_LAN_MODE") == "1";
@@ -1018,6 +1027,28 @@ app.MapPut("/api/settings/metadata-health/rules", async (MetadataHealthSettingsD
     healthService.Invalidate();
     dashboards.Invalidate();
     return Results.Ok(saved);
+});
+app.MapGet("/api/settings/network/auto-status", async (bool? refresh, MetadataProviderSettingsService settingsService, CancellationToken token) => {
+    ProviderNetworkSettingsDto current = await settingsService.ReadNetworkAsync();
+    AutoProxyResolution resolved = await AutoProxyResolver.Shared.ResolveAsync(
+        current,
+        includeImageEnvFallbacks: false,
+        forceRefresh: refresh == true,
+        allowAutoSave: true,
+        token);
+    return Results.Ok(resolved.Status);
+});
+app.MapPost("/api/settings/network/auto-detect", async (AutoNetworkDetectCommand? command, MetadataProviderSettingsService settingsService, CancellationToken token) => {
+    ProviderNetworkSettingsDto target = command?.Network is not null
+        ? MetadataProviderSettingsService.NormalizeNetwork(command.Network)
+        : await settingsService.ReadNetworkAsync();
+    AutoProxyResolution resolved = await AutoProxyResolver.Shared.ResolveAsync(
+        target,
+        includeImageEnvFallbacks: false,
+        forceRefresh: command?.ForceRefresh ?? true,
+        allowAutoSave: command?.AutoSave ?? true,
+        token);
+    return Results.Ok(resolved.Status);
 });
 app.MapPut("/api/settings/providers/metatube", async (MetaTubeSettingsDto input, MetadataProviderSettingsService settings) =>
     Results.Ok(await settings.SaveMetaTubeAsync(input)));
@@ -2892,5 +2923,10 @@ internal static class AmaneWebSessionHelper
         return colon > 0 ? raw[..colon] : raw;
     }
 }
+
+public sealed record AutoNetworkDetectCommand(
+    ProviderNetworkSettingsDto? Network = null,
+    bool? ForceRefresh = true,
+    bool? AutoSave = true);
 
 public sealed class BridgeProgram { }

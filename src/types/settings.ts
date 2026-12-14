@@ -127,6 +127,25 @@ export interface ProviderNetworkSettings {
   directBypassDomains?: string
 }
 
+export interface AutoProxyProbeStep {
+  step: string
+  label: string
+  status: 'selected' | 'failed' | 'skipped'
+  detail: string
+  proxyUrl?: string | null
+}
+
+export interface AutoProxyStatus {
+  proxyMode: string
+  effectiveChannel: string
+  effectiveProxyUrl: string
+  summary: string
+  detectedLocalProxyUrl?: string | null
+  autoSavedToSettings: boolean
+  checkedAtUtc: string
+  steps: AutoProxyProbeStep[]
+}
+
 export interface ProviderConnectionResult { success: boolean; provider: string; message: string; elapsedMilliseconds: number; diagnosticCode?: string }
 export interface ProviderDiagnosticResult { provider: string; reachable: boolean; scope: string; recommendation: string; message: string; testedAt: string; elapsedMilliseconds: number; status: 'Available' | 'Partial' | 'Unavailable' | 'AuthenticationRequired' | 'RateLimited' | 'PathMappingMissing' | 'ConfigurationError'; lastSuccessfulAt?: string; diagnosticCode?: string }
 export interface NfoSettings { exportPolicy: 'SkipExisting' | 'SeparateFile'; outputDirectory: string; fillEmptyOnly: boolean; includeImages: boolean }

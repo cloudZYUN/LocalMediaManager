@@ -384,15 +384,26 @@ public sealed class MetadataProviderSettingsService(string databasePath)
             _ => "System",
         };
         string proxyUrl = (input.ProxyUrl ?? "").Trim();
-        if (mode == "Manual" && (!Uri.TryCreate(proxyUrl, UriKind.Absolute, out Uri? proxy) || proxy.Scheme is not ("http" or "https")))
+        if (!string.IsNullOrWhiteSpace(proxyUrl)
+            && !proxyUrl.Contains("://", StringComparison.Ordinal)
+            && proxyUrl.Contains(':'))
+        {
+            proxyUrl = $"http://{proxyUrl}";
+        }
+        bool hasValidProxy = Uri.TryCreate(proxyUrl, UriKind.Absolute, out Uri? parsedProxy)
+            && parsedProxy.Scheme is "http" or "https";
+        if (mode == "Manual" && !hasValidProxy)
             throw new ArgumentException("手动代理地址必须是有效的 http 或 https URL。");
+        if (mode == "System" && !string.IsNullOrWhiteSpace(proxyUrl) && !hasValidProxy)
+            throw new ArgumentException("备用代理地址必须是有效的 http 或 https URL（或留空以自动检测）。");
+        string normalizedProxyUrl = hasValidProxy ? proxyUrl : "";
         string bypass = string.Join(',', (input.DirectBypassDomains ?? "")
             .Split([',', ';', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(value => value.Trim().TrimStart('.').ToLowerInvariant())
             .Where(value => value.Length is > 0 and <= 253 && value.All(character => char.IsAsciiLetterOrDigit(character) || character is '.' or '-'))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Take(100));
-        return new(mode, mode == "Manual" ? proxyUrl : "", input.Username?.Trim() ?? "", input.Password?.Trim() ?? "", bypass);
+        return new(mode, normalizedProxyUrl, input.Username?.Trim() ?? "", input.Password?.Trim() ?? "", bypass);
     }
 
     public static async Task StoreWebAsync(SqliteConnection connection, System.Data.Common.DbTransaction transaction,

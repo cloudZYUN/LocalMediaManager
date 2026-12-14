@@ -322,6 +322,8 @@ public sealed class SettingsSaveCoordinator(
                     message = $"设置已保存；{syncResult.Message}";
             }
         }
+        if (changed.Contains("providerNetwork", StringComparer.Ordinal))
+            AutoProxyResolver.Shared.Invalidate();
         if (javinizerConfigSync is not null && resolvedJavinizer.Enabled
             && (changed.Contains("providerNetwork", StringComparer.Ordinal) || changed.Contains("javinizer", StringComparer.Ordinal))) {
             JavinizerProxySyncResult jvSync = await javinizerConfigSync.SyncProxyAsync(
@@ -336,6 +338,35 @@ public sealed class SettingsSaveCoordinator(
             Crawl4Ai = resolvedCrawl4Ai with { ApiKeyUpdateRequested = false },
             AiProvider = resolvedAiProvider with { ApiKeyUpdateRequested = false },
         }, changed, message);
+    }
+
+    /// <summary>
+    /// Persists an auto-discovered local proxy port into metadata.network.proxyUrl inside a
+    /// single transaction while keeping ProxyMode = "System" (自动), obeying DEC-003.
+    /// </summary>
+    public async Task<bool> SaveAutoDetectedProxyUrlAsync(string detectedProxyUrl, CancellationToken token = default)
+    {
+        string trimmed = (detectedProxyUrl ?? "").Trim();
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out Uri? uri)
+            || uri.Scheme is not ("http" or "https")
+            || AutoProxyResolver.IsSelfRelayUri(uri))
+            return false;
+        string normalized = AutoProxyResolver.FormatProxyDisplay(uri);
+
+        ProviderNetworkSettingsDto current = await metadata.ReadNetworkAsync();
+        if (!current.ProxyMode.Equals("System", StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (string.Equals(current.ProxyUrl.TrimEnd('/'), normalized.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        ProviderNetworkSettingsDto updated = MetadataProviderSettingsService.NormalizeNetwork(
+            current with { ProxyUrl = normalized });
+        await using SqliteConnection connection = await OpenAsync(SqliteOpenMode.ReadWrite, token);
+        await using SqliteTransaction transaction = (SqliteTransaction)await connection.BeginTransactionAsync(token);
+        await MetadataProviderSettingsService.StoreNetworkAsync(connection, transaction, updated);
+        await transaction.CommitAsync(token);
+        RuntimeLogHub.WriteApp("INFO", "network_auto", $"自动网络检测已发现本机代理并保存为备用地址：{normalized}");
+        return true;
     }
 
     private static bool IsFnOSManagedEnvironment() =>

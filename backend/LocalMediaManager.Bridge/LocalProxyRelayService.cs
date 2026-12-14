@@ -12,19 +12,45 @@ namespace LocalMediaManager.Bridge;
 /// ProviderNetworkSettings (System / Manual / Direct + directBypassDomains) without container
 /// recreation or Clash LAN-toggle requirements.
 /// </summary>
-public sealed class LocalProxyRelayService(
-    Func<Task<ProviderNetworkSettingsDto>> readNetworkAsync,
-    IPAddress? bindAddress = null,
-    int? portOverride = null,
-    bool allowLoopbackTargetsForTests = false) : BackgroundService
+public sealed class LocalProxyRelayService : BackgroundService
 {
     public const int DefaultPort = 47839;
     public const string DefaultContainerRelayUrl = "http://host.docker.internal:47839";
 
+    internal static volatile int ActiveListeningPort;
+
     private const int MaxHeaderBytes = 64 * 1024;
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan HeaderReadTimeout = TimeSpan.FromSeconds(15);
+    private readonly Func<Task<ProviderNetworkSettingsDto>> readNetworkAsync;
+    private readonly IPAddress? bindAddress;
+    private readonly int? portOverride;
+    private readonly bool allowLoopbackTargetsForTests;
+    private readonly AutoProxyResolver resolver;
     private TcpListener? listener;
+
+    public LocalProxyRelayService(
+        Func<Task<ProviderNetworkSettingsDto>> readNetworkAsync,
+        IPAddress? bindAddress = null,
+        int? portOverride = null,
+        bool allowLoopbackTargetsForTests = false)
+        : this(readNetworkAsync, bindAddress, portOverride, allowLoopbackTargetsForTests, autoProxyResolver: null)
+    {
+    }
+
+    internal LocalProxyRelayService(
+        Func<Task<ProviderNetworkSettingsDto>> readNetworkAsync,
+        IPAddress? bindAddress,
+        int? portOverride,
+        bool allowLoopbackTargetsForTests,
+        AutoProxyResolver? autoProxyResolver)
+    {
+        this.readNetworkAsync = readNetworkAsync;
+        this.bindAddress = bindAddress;
+        this.portOverride = portOverride;
+        this.allowLoopbackTargetsForTests = allowLoopbackTargetsForTests;
+        resolver = autoProxyResolver ?? AutoProxyResolver.Shared;
+    }
 
     public int ListeningPort { get; private set; }
     public bool IsListening => listener is not null && ListeningPort > 0;
@@ -64,6 +90,7 @@ public sealed class LocalProxyRelayService(
             server.Start();
             listener = server;
             ListeningPort = ((IPEndPoint)server.LocalEndpoint).Port;
+            ActiveListeningPort = ListeningPort;
             RuntimeLogHub.WriteApp("INFO", "proxy_relay", $"LMM 本地代理中继已启动：{address}:{ListeningPort}");
         }
         catch (Exception error)
@@ -102,6 +129,7 @@ public sealed class LocalProxyRelayService(
         finally
         {
             listener = null;
+            if (ActiveListeningPort == ListeningPort) ActiveListeningPort = 0;
             ListeningPort = 0;
             try { server.Stop(); } catch { }
         }
@@ -239,6 +267,7 @@ public sealed class LocalProxyRelayService(
         }
         catch (Exception error) when (error is SocketException or IOException or TimeoutException)
         {
+            if (upstreamProxy is not null) resolver.Invalidate();
             await WriteErrorResponseAsync(clientStream, 502, "Bad Gateway", $"Upstream connect failed: {error.Message}", stoppingToken).ConfigureAwait(false);
         }
     }
@@ -309,6 +338,7 @@ public sealed class LocalProxyRelayService(
         }
         catch (Exception error) when (error is SocketException or IOException or TimeoutException)
         {
+            if (upstreamProxy is not null) resolver.Invalidate();
             await WriteErrorResponseAsync(clientStream, 502, "Bad Gateway", $"Upstream request failed: {error.Message}", stoppingToken).ConfigureAwait(false);
         }
     }
@@ -339,23 +369,16 @@ public sealed class LocalProxyRelayService(
 
         if (network.ProxyMode.Equals("System", StringComparison.OrdinalIgnoreCase))
         {
-            Uri? envProxy = ProviderHttpClients.ResolveProxyUri(includeImageEnvFallbacks: false);
-            if (envProxy is not null && !IsSelfRelayUri(envProxy))
-                return (envProxy, BuildBasicProxyAuth(null, null, envProxy));
-
             try
             {
-                IWebProxy system = WebRequest.GetSystemWebProxy();
-                if (!system.IsBypassed(targetUri))
+                AutoProxyResolution resolved = await resolver.ResolveAsync(
+                    network, includeImageEnvFallbacks: false, forceRefresh: false, allowAutoSave: true).ConfigureAwait(false);
+                if (resolved.ProxyUri is { } autoProxy && !IsSelfRelayUri(autoProxy))
                 {
-                    Uri? candidate = system.GetProxy(targetUri);
-                    if (candidate is not null
-                        && candidate.Scheme is "http" or "https"
-                        && Uri.Compare(candidate, targetUri, UriComponents.AbsoluteUri, UriFormat.SafeUnescaped, StringComparison.OrdinalIgnoreCase) != 0
-                        && !IsSelfRelayUri(candidate))
-                    {
-                        return (candidate, BuildBasicProxyAuth(null, null, candidate));
-                    }
+                    string? auth = resolved.EffectiveChannel.Equals("SavedManual", StringComparison.OrdinalIgnoreCase)
+                        ? BuildBasicProxyAuth(network.Username, network.Password, autoProxy)
+                        : BuildBasicProxyAuth(null, null, autoProxy);
+                    return (autoProxy, auth);
                 }
             }
             catch { }

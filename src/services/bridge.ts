@@ -26,6 +26,7 @@ import type {
   AiUntranslatedMoviesPage,
   AiUsageStatsSnapshot,
   AiVisionLookupResult,
+  AutoProxyStatus,
   JavBusSettings,
   JavinizerSettings,
   ProviderNetworkSettings,
@@ -500,6 +501,9 @@ export const bridge = {
   testJavBusUrl: (payload: { url: string; cookie?: string; timeoutSeconds?: number; network?: ProviderNetworkSettings }) => request<ProviderConnectionResult>('/api/settings/providers/javbus/test-url', { method: 'POST', body: JSON.stringify(payload) }, true, 60_000),
   testJavBusMirrors: (payload: { baseUrl: string; mirrorUrls?: string[]; cookie?: string; timeoutSeconds?: number; network?: ProviderNetworkSettings }) => request<JavBusMirrorBatchTestResult>('/api/settings/providers/javbus/test-mirrors', { method: 'POST', body: JSON.stringify(payload) }, true, 90_000),
   javBusHealth: () => request<MirrorHealthItem[]>('/api/settings/providers/javbus/health'),
+  networkAutoStatus: (refresh = false) => request<AutoProxyStatus>(`/api/settings/network/auto-status${refresh ? '?refresh=true' : ''}`, undefined, true, 30_000),
+  detectAutoNetwork: (payload?: { network?: ProviderNetworkSettings; forceRefresh?: boolean; autoSave?: boolean }) =>
+    request<AutoProxyStatus>('/api/settings/network/auto-detect', { method: 'POST', body: JSON.stringify(payload ?? { forceRefresh: true, autoSave: true }) }, true, 30_000),
   providerDiagnostics: () => request<ProviderDiagnosticResult[]>('/api/settings/providers/diagnostics', { method: 'POST' }, true, 60_000),
   diagnosticsOverview: (refresh = false) => request<DiagnosticsOverview>('/api/settings/diagnostics/overview', refresh ? { method: 'POST' } : undefined, true, 60_000),
   providerDashboard: () => request<ProviderDashboardItem[]>('/api/developer/providers'),

@@ -98,7 +98,7 @@ import { serialPoll } from '@/services/serialPoll'
 import { getCachedUpdateCheckResult, LMM_UPDATE_CHECK_EVENT, openExternalUrl, openFeedbackPage, publishUpdateCheckResult } from '@/services/updateCheck'
 import { buildScraperComposeYaml } from '@/utils/scraperComposeTemplate'
 import type { BridgeHealth } from '@/types/media'
-import { type AmaneCookieTestStatus, type AmaneRemoteCookieStatus, type AmaneSettings, type AmaneSiteCookies, type AmaneSiteCookieTestItem, type AmaneToolStatus, type AutomationPlanRun, type BackupValidation, type DataBackupSettings, type DataSafetyOverview, type DiagnosticCheck, type FfmpegPluginSettings, type FfmpegToolStatus, type FnosScraperDeployAction, type FnosScraperDeployStatus, type JavBusMirrorBatchTestResult, type JavBusSettings, type JavinizerSettings, type LocalDockerScraperLogs, type LocalDockerScrapersStatus, type ScraperPortCheckResult, type MediaStorageSettings, type MetaTubeSettings, type PersonDetectionStatus, type PlaybackSettings, type ProviderDiagnosticResult, type ProviderNetworkSettings, type RenameSettings, type RuntimeLogStatus, type RuntimeStorageInfo, type ScanSettings, type ScraperServiceVersion, type ScraperVersionsOverview, type SystemDiagnostic, type SystemSettings, type UnifiedSettings, type UpdateCheckResult } from '@/types/settings'
+import { type AmaneCookieTestStatus, type AmaneRemoteCookieStatus, type AmaneSettings, type AmaneSiteCookies, type AmaneSiteCookieTestItem, type AmaneToolStatus, type AutomationPlanRun, type AutoProxyStatus, type BackupValidation, type DataBackupSettings, type DataSafetyOverview, type DiagnosticCheck, type FfmpegPluginSettings, type FfmpegToolStatus, type FnosScraperDeployAction, type FnosScraperDeployStatus, type JavBusMirrorBatchTestResult, type JavBusSettings, type JavinizerSettings, type LocalDockerScraperLogs, type LocalDockerScrapersStatus, type ScraperPortCheckResult, type MediaStorageSettings, type MetaTubeSettings, type PersonDetectionStatus, type PlaybackSettings, type ProviderDiagnosticResult, type ProviderNetworkSettings, type RenameSettings, type RuntimeLogStatus, type RuntimeStorageInfo, type ScanSettings, type ScraperServiceVersion, type ScraperVersionsOverview, type SystemDiagnostic, type SystemSettings, type UnifiedSettings, type UpdateCheckResult } from '@/types/settings'
 import type { ImageCachePreview } from '@/types/media'
 import type { MediaDirectoryListing } from '@/types/settings'
 
@@ -985,7 +985,22 @@ export default function SettingsPage() {
   const activeCategorySection = <>
     {category === 'general' && <Stack spacing={2}><GeneralSection system={draft.system} setSystem={(value) => updateDraft('system', value)} mode={draft.appearance.themeMode} setMode={(value) => updateDraft('appearance', { themeMode: value })}/><AccessLockSettingsSection/></Stack>}
     {category === 'dataServer' && canConfigureRuntime && <DataServerSection onRuntimeReady={() => void load()}/>}
-    {category === 'plugins' && <PluginsSection amane={draft.amane ?? { enabled: false, baseUrl: 'http://127.0.0.1:18086/', apiToken: '', timeoutSeconds: 120, downloadImages: true, fillMissingOnly: true, actorProfilePriority: 3, maxConcurrent: 3, siteCookies: { javDb: '', javBus: '', javLibrary: '', dmm: '', fc2: '' } }} setAmane={(value) => updateDraft('amane', value)} metaTube={draft.metaTube} setMetaTube={(value) => updateDraft('metaTube', value)} javinizer={draft.javinizer ?? { enabled: false, baseUrl: 'http://127.0.0.1:8765/', apiToken: '', timeoutSeconds: 60, downloadImages: true, fillMissingOnly: true }} setJavinizer={(value) => updateDraft('javinizer', value)} providerNetwork={draft.providerNetwork} setProviderNetwork={(value) => updateDraft('providerNetwork', value)} javBus={draft.javBus} setJavBus={(value) => updateDraft('javBus', value)} setNotice={setNotice} onSave={() => saveAll()} onReloadSettings={load} onSaveAmane={(nextAmane) => saveAll(false, { amane: nextAmane })} onApplyScraperPreset={(nextAmane, nextMetaTube, nextJavinizer) => saveAll(false, { amane: nextAmane, metaTube: nextMetaTube, ...(nextJavinizer ? { javinizer: nextJavinizer } : {}) })} initialConfigureKey={initialConfigureKey} onInitialConfigureHandled={clearInitialPluginParam}/>}
+    {category === 'plugins' && <PluginsSection amane={draft.amane ?? { enabled: false, baseUrl: 'http://127.0.0.1:18086/', apiToken: '', timeoutSeconds: 120, downloadImages: true, fillMissingOnly: true, actorProfilePriority: 3, maxConcurrent: 3, siteCookies: { javDb: '', javBus: '', javLibrary: '', dmm: '', fc2: '' } }} setAmane={(value) => updateDraft('amane', value)} metaTube={draft.metaTube} setMetaTube={(value) => updateDraft('metaTube', value)} javinizer={draft.javinizer ?? { enabled: false, baseUrl: 'http://127.0.0.1:8765/', apiToken: '', timeoutSeconds: 60, downloadImages: true, fillMissingOnly: true }} setJavinizer={(value) => updateDraft('javinizer', value)} providerNetwork={draft.providerNetwork} setProviderNetwork={(value) => updateDraft('providerNetwork', value)} onSyncAutoDetectedProxyUrl={(detectedUrl, autoSaved) => {
+      setDraft(current => {
+        if (!current) return current
+        const prevNet = current.providerNetwork ?? { proxyMode: 'System' as const, proxyUrl: '', username: '', password: '' }
+        if (prevNet.proxyUrl === detectedUrl) return current
+        return { ...current, providerNetwork: { ...prevNet, proxyUrl: detectedUrl } }
+      })
+      if (autoSaved) {
+        setOriginal(current => {
+          if (!current) return current
+          const prevNet = current.providerNetwork ?? { proxyMode: 'System' as const, proxyUrl: '', username: '', password: '' }
+          if (prevNet.proxyUrl === detectedUrl) return current
+          return { ...current, providerNetwork: { ...prevNet, proxyUrl: detectedUrl } }
+        })
+      }
+    }} javBus={draft.javBus} setJavBus={(value) => updateDraft('javBus', value)} setNotice={setNotice} onSave={() => saveAll()} onReloadSettings={load} onSaveAmane={(nextAmane) => saveAll(false, { amane: nextAmane })} onApplyScraperPreset={(nextAmane, nextMetaTube, nextJavinizer) => saveAll(false, { amane: nextAmane, metaTube: nextMetaTube, ...(nextJavinizer ? { javinizer: nextJavinizer } : {}) })} initialConfigureKey={initialConfigureKey} onInitialConfigureHandled={clearInitialPluginParam}/>}
     {category === 'rename' && <RenameSettingsSection value={draft.rename} setValue={(value) => updateDraft('rename', value)}/>}
     {category === 'mediaStorage' && <Stack spacing={2}>
       <MediaStorageSection metaTube={draft.metaTube} setMetaTube={(value) => updateDraft('metaTube', value)} scan={draft.scan} setScan={(value) => updateDraft('scan', value)} mediaStorage={draft.mediaStorage} defaults={defaults.mediaStorage} runtimeStorage={runtimeStorage} setMediaStorage={(value) => updateDraft('mediaStorage', value)} setNotice={setNotice}/>
@@ -1253,7 +1268,7 @@ function normalizeAmaneCookiesDraft(value?: Partial<AmaneSiteCookies>): AmaneSit
   }
 }
 
-function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, setJavinizer, providerNetwork, setProviderNetwork, javBus, setJavBus, setNotice, onSave, onReloadSettings, onSaveAmane, onApplyScraperPreset, initialConfigureKey, onInitialConfigureHandled }: {
+function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, setJavinizer, providerNetwork, setProviderNetwork, onSyncAutoDetectedProxyUrl, javBus, setJavBus, setNotice, onSave, onReloadSettings, onSaveAmane, onApplyScraperPreset, initialConfigureKey, onInitialConfigureHandled }: {
   amane: AmaneSettings
   setAmane: (value: AmaneSettings) => void
   metaTube: MetaTubeSettings
@@ -1262,6 +1277,7 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
   setJavinizer: (value: JavinizerSettings) => void
   providerNetwork?: ProviderNetworkSettings
   setProviderNetwork: (value: ProviderNetworkSettings) => void
+  onSyncAutoDetectedProxyUrl?: (detectedUrl: string, autoSaved: boolean) => void
   javBus: JavBusSettings
   setJavBus: (value: JavBusSettings) => void
   setNotice: (value: string, severity?: NoticeSeverity) => void
@@ -1342,7 +1358,42 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
   const [amaneCookieTestBusy, setAmaneCookieTestBusy] = useState<Record<string, boolean>>({})
   const [amaneCookieTestResults, setAmaneCookieTestResults] = useState<Record<string, AmaneSiteCookieTestItem>>({})
   const [amaneCookieProxySummary, setAmaneCookieProxySummary] = useState('')
+  const [autoNetworkStatus, setAutoNetworkStatus] = useState<AutoProxyStatus>()
+  const [autoNetworkBusy, setAutoNetworkBusy] = useState(false)
+  const [autoNetworkError, setAutoNetworkError] = useState('')
   const network = providerNetwork ?? { proxyMode: 'System', proxyUrl: '', username: '', password: '' }
+  const runAutoNetworkDetect = useCallback(async (forceRefresh: boolean) => {
+    setAutoNetworkBusy(true)
+    setAutoNetworkError('')
+    try {
+      const result = forceRefresh
+        ? await bridge.detectAutoNetwork({ network, forceRefresh: true, autoSave: true })
+        : await bridge.networkAutoStatus(false)
+      setAutoNetworkStatus(result)
+      if (result.detectedLocalProxyUrl) {
+        onSyncAutoDetectedProxyUrl?.(result.detectedLocalProxyUrl, result.autoSavedToSettings)
+      }
+      if (forceRefresh) {
+        setNotice(result.summary, result.effectiveChannel === 'Direct' && result.steps.every(s => s.status !== 'selected') ? 'warning' : 'success')
+      }
+    } catch (reason) {
+      const msg = reason instanceof Error ? reason.message : '自动网络检测失败'
+      setAutoNetworkError(msg)
+      if (forceRefresh) setNotice(msg, 'warning')
+    } finally {
+      setAutoNetworkBusy(false)
+    }
+  }, [network, onSyncAutoDetectedProxyUrl, setNotice])
+  useEffect(() => {
+    void bridge.networkAutoStatus(false)
+      .then((result) => {
+        setAutoNetworkStatus(result)
+        if (result.detectedLocalProxyUrl) {
+          onSyncAutoDetectedProxyUrl?.(result.detectedLocalProxyUrl, result.autoSavedToSettings)
+        }
+      })
+      .catch(() => undefined)
+  }, [])
   const refreshAmaneCookieStatus = useCallback(() => {
     if (!amane.enabled || !amane.baseUrl.trim() || !amane.apiToken.trim()) {
       setAmaneRemoteCookieStatus(undefined)
@@ -2982,18 +3033,74 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
     </Dialog>
     <SurfaceSection
       title="外网刮削与更新代理"
-      titleExtra={<HelpTip heading="统一代理说明" title={'• 这是全软件唯一的代理配置入口，同时作用于本机刮削、图片下载、软件更新，以及通过 LMM 内置中继（47839 端口）联网的 Amane / MetaTube / Javinizer 容器。\n• 保存后实时热生效，无需重建容器，也无需在 Clash / v2rayN 中开启「允许局域网」。\n• 本机、局域网及国内主流网盘默认直连，不受此处代理影响；仅支持 http:// 或 https://（不支持 socks5://）。\n• 「直连排除域名」用于补充必须直连的外网域名，逗号或换行分隔。'} />}
-      description="统一控制外网刮削、图片下载、更新与同步容器（经内置中继实时热生效）；本机、局域网和网盘默认直连。"
+      titleExtra={<HelpTip heading="自动网络与统一代理说明" title={'• 默认「自动（推荐）」模式无需手填，按顺序自动选择：1) 直连能通就直连（兼容 TUN / 旁路由 / 海外）→ 2) 系统代理 / 环境变量 → 3) 已填备用代理 → 4) 自动扫描本机常用代理端口并填入。\n• 这是全软件唯一的代理配置入口，同时作用于本机刮削、图片下载、软件更新，以及通过 LMM 内置中继（47839 端口）联网的 Amane / MetaTube / Javinizer 容器，实时热生效，无需开启「允许局域网」。\n• 只有代理跑在局域网另一台独立设备（或自定义冷门端口/需账密）时才需填写地址；仅支持 http:// 或 https://（不支持 socks5://）。\n• 本机、局域网及国内主流网盘默认直连；「直连排除域名」用于补充必须直连的外网域名。'} />}
+      description="默认全自动探测（直连 → 系统代理 → 备用地址 → 自动查找本机端口），统一作用于本机与同步容器。"
     >
       <Stack spacing={1.5}>
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '180px minmax(0,1fr)' }, gap: 1.5 }}>
           <TextField select size="small" label="代理模式" value={network.proxyMode} onChange={event => setProviderNetwork({ ...network, proxyMode: event.target.value as ProviderNetworkSettings['proxyMode'] })}>
-            <MenuItem value="System">系统代理</MenuItem>
-            <MenuItem value="Direct">直连</MenuItem>
-            <MenuItem value="Manual">手动代理</MenuItem>
+            <MenuItem value="System">自动（推荐）</MenuItem>
+            <MenuItem value="Manual">仅手动代理</MenuItem>
+            <MenuItem value="Direct">仅直连</MenuItem>
           </TextField>
-          <TextField size="small" label="手动代理地址" placeholder="http://127.0.0.1:7890" value={network.proxyUrl} disabled={network.proxyMode !== 'Manual'} onChange={event => setProviderNetwork({ ...network, proxyUrl: event.target.value })}/>
+          <TextField
+            size="small"
+            label={network.proxyMode === 'Manual' ? '手动代理地址' : '备用 / 自动发现代理地址（可选）'}
+            placeholder={network.proxyMode === 'Manual' ? 'http://127.0.0.1:7897' : '留空将自动查找本机代理端口（如 7897 / 7890 / 10809）'}
+            value={network.proxyUrl}
+            disabled={network.proxyMode === 'Direct'}
+            onChange={event => setProviderNetwork({ ...network, proxyUrl: event.target.value })}
+          />
         </Box>
+        <Paper variant="outlined" sx={{ p: 1.25, borderRadius: 2 }}>
+          <Stack spacing={1}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'center' }, justifyContent: 'space-between' }}>
+              <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+                <StatusBadge
+                  tone={autoNetworkBusy ? 'info' : autoNetworkError ? 'warning' : autoNetworkStatus ? 'success' : 'neutral'}
+                  label={autoNetworkBusy
+                    ? '检测中…'
+                    : autoNetworkStatus?.effectiveChannel === 'DetectedLocalPort'
+                      ? '自动发现端口'
+                      : autoNetworkStatus?.effectiveChannel === 'SystemProxy'
+                        ? '系统代理'
+                        : autoNetworkStatus?.effectiveChannel === 'SavedManual' || autoNetworkStatus?.effectiveChannel === 'ManualProxy'
+                          ? '已填代理'
+                          : autoNetworkStatus?.effectiveChannel === 'Direct'
+                            ? '直连'
+                            : '未检测'}
+                />
+                <Typography variant="caption" color="text.secondary">
+                  {autoNetworkError || autoNetworkStatus?.summary || '打开页面后自动探测外网通道，也可点击右侧立即重新检测。'}
+                </Typography>
+              </Stack>
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={<RefreshRoundedIcon/>}
+                disabled={autoNetworkBusy}
+                onClick={() => void runAutoNetworkDetect(true)}
+                sx={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+              >
+                {autoNetworkBusy ? '检测中…' : '自动检测网络'}
+              </Button>
+            </Stack>
+            {autoNetworkStatus && autoNetworkStatus.steps.length > 0 && (
+              <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: 'wrap' }}>
+                {autoNetworkStatus.steps.map(step => (
+                  <Tooltip key={step.step} title={step.detail}>
+                    <Chip
+                      size="small"
+                      variant={step.status === 'selected' ? 'filled' : 'outlined'}
+                      color={step.status === 'selected' ? 'success' : step.status === 'failed' ? 'warning' : 'default'}
+                      label={`${step.label}：${step.status === 'selected' ? (step.proxyUrl ? `已用 ${step.proxyUrl.replace(/^https?:\/\//, '')}` : '已采用') : step.status === 'failed' ? '不可达' : '跳过'}`}
+                    />
+                  </Tooltip>
+                ))}
+              </Stack>
+            )}
+          </Stack>
+        </Paper>
         <TextField
           size="small"
           label="直连排除域名（可选）"

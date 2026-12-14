@@ -160,10 +160,20 @@ public sealed class Batch3BackendCoreTests
     [Fact]
     public void SystemProxyAlwaysBypassesLoopbackAndPrivateLanHosts()
     {
-        var proxy = new SystemResourceProxy();
-        foreach (string host in new[] { "127.0.0.1", "localhost", "[::1]", "192.168.1.10", "10.0.0.5", "172.22.0.2" })
-            Assert.True(proxy.IsBypassed(new Uri($"http://{host}:8080/")));
-        Assert.False(proxy.IsBypassed(new Uri("https://example.com/")));
+        var withProxyResolver = new AutoProxyResolver(
+            probeDirectAsync: _ => Task.FromResult(new AutoProxyProbeOutcome(false, 10, "blocked")),
+            readSystemProxy: _ => new Uri("http://127.0.0.1:7897"),
+            probeViaProxyAsync: (_, _, _) => Task.FromResult(new AutoProxyProbeOutcome(true, 15, "HTTP 204")),
+            scanListeningPortsAsync: (_, _) => Task.FromResult<IReadOnlyList<Uri>>([]));
+        var proxy = new SystemResourceProxy(ProviderNetworkSettingsDto.Default, resolver: withProxyResolver);
+        foreach (string host in new[] { "127.0.0.1", "localhost", "[::1]", "192.168.1.10", "10.0.0.5", "172.22.0.2" }) {
+            Uri internalUri = new($"http://{host}:8080/");
+            Assert.True(proxy.IsBypassed(internalUri));
+            Assert.Null(proxy.GetProxy(internalUri));
+        }
+        Uri publicUri = new("https://example.com/");
+        Assert.False(proxy.IsBypassed(publicUri));
+        Assert.Equal("http://127.0.0.1:7897/", proxy.GetProxy(publicUri)?.ToString());
     }
 
     private static ProviderMetadata Metadata(string title, decimal? rating, IReadOnlyList<string> genres,

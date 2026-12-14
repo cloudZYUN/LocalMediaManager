@@ -110,39 +110,59 @@ internal static class ProviderHttpClients
             return;
         }
         if (clean.ProxyMode.Equals("System", StringComparison.OrdinalIgnoreCase)) {
-            if (ResolveProxyUri(explicitProxyUrl, includeImageEnvFallbacks) is { } envProxy)
-                handler.Proxy = new PublicResourceProxy(envProxy);
+            if (Uri.TryCreate(explicitProxyUrl?.Trim(), UriKind.Absolute, out Uri? explicitUri)
+                && explicitUri.Scheme is "http" or "https")
+                handler.Proxy = new PublicResourceProxy(explicitUri);
             else
-                handler.Proxy = new SystemResourceProxy();
+                handler.Proxy = new SystemResourceProxy(clean, includeImageEnvFallbacks: includeImageEnvFallbacks);
         }
     }
 }
 
 /// <summary>
-/// Resolves the current system proxy for every request (not once at DI startup),
-/// and always bypasses loopback/private LAN services. This is what keeps a
-/// newly-enabled system proxy visible without restarting the Bridge, while
-/// local Amane/MetaTube/Javinizer services remain reachable.
+/// Resolves outbound routing dynamically in Auto ("System") mode via AutoProxyResolver
+/// (1. Direct -> 2. System/Env Proxy -> 3. Saved fallback ProxyUrl -> 4. Local port scan),
+/// always bypassing internal/LAN/domestic-cloud hosts and returning null (never destination)
+/// when direct so .NET SocketsHttpHandler never treats the target website as a proxy server.
 /// </summary>
 internal sealed class SystemResourceProxy : IWebProxy
 {
-    public ICredentials? Credentials { get; set; } = CredentialCache.DefaultCredentials;
+    private readonly ProviderNetworkSettingsDto network;
+    private readonly bool includeImageEnvFallbacks;
+    private readonly AutoProxyResolver resolver;
 
-    public Uri GetProxy(Uri destination)
+    public SystemResourceProxy(
+        ProviderNetworkSettingsDto? network = null,
+        bool includeImageEnvFallbacks = false,
+        AutoProxyResolver? resolver = null)
     {
-        if (IsBypassed(destination)) return destination;
-        try {
-            IWebProxy system = WebRequest.GetSystemWebProxy();
-            system.Credentials ??= Credentials;
-            if (system.IsBypassed(destination)) return destination;
-            Uri? candidate = system.GetProxy(destination);
-            return candidate is null || Uri.Compare(candidate, destination, UriComponents.AbsoluteUri,
-                UriFormat.SafeUnescaped, StringComparison.OrdinalIgnoreCase) == 0 ? destination : candidate;
-        } catch {
-            return destination;
-        }
+        this.network = network ?? ProviderNetworkSettingsDto.Default;
+        this.includeImageEnvFallbacks = includeImageEnvFallbacks;
+        this.resolver = resolver ?? AutoProxyResolver.Shared;
     }
 
-    public bool IsBypassed(Uri destination) =>
-        destination.Scheme is not ("http" or "https") || ProviderHttpClients.IsInternalHost(destination.Host);
+    public ICredentials? Credentials { get; set; } = CredentialCache.DefaultCredentials;
+
+    public Uri? GetProxy(Uri destination) => ResolveEffectiveProxy(destination);
+
+    public bool IsBypassed(Uri destination) => ResolveEffectiveProxy(destination) is null;
+
+    private Uri? ResolveEffectiveProxy(Uri destination)
+    {
+        if (destination.Scheme is not ("http" or "https")) return null;
+        if (NetworkChannelPolicy.IsAlwaysDirectHost(destination.Host, network.DirectBypassDomains)) return null;
+        try {
+            AutoProxyResolution resolved = resolver.ResolveSync(network, destination, includeImageEnvFallbacks);
+            Uri? candidate = resolved.ProxyUri;
+            if (candidate is null || candidate.Scheme is not ("http" or "https")) return null;
+            if (Uri.Compare(candidate, destination, UriComponents.AbsoluteUri,
+                UriFormat.SafeUnescaped, StringComparison.OrdinalIgnoreCase) == 0)
+                return null;
+            if (AutoProxyResolver.IsSelfRelayUri(candidate)) return null;
+            Credentials = resolved.Credentials ?? CredentialCache.DefaultCredentials;
+            return candidate;
+        } catch {
+            return null;
+        }
+    }
 }

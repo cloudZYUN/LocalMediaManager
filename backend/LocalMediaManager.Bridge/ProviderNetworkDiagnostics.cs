@@ -27,14 +27,16 @@ public static class ProviderNetworkDiagnostics
         var lines = new List<string>();
         var watch = Stopwatch.StartNew();
         ProviderNetworkSettingsDto cleanNetwork = ProviderHttpClients.ForEndpoint(uri.AbsoluteUri, network);
-        lines.Add($"Proxy Mode: {cleanNetwork.ProxyMode}");
-        Uri? proxyUri = EffectiveProxyUri(uri, cleanNetwork);
+        (Uri? proxyUri, string? effectiveChannel) = await EffectiveProxyAsync(uri, cleanNetwork, token);
+        lines.Add(string.IsNullOrWhiteSpace(effectiveChannel)
+            ? $"Proxy Mode: {cleanNetwork.ProxyMode}"
+            : $"Proxy Mode: {cleanNetwork.ProxyMode} ({effectiveChannel})");
         bool skipDirectTcp = cleanNetwork.ProxyMode.Equals("Manual", StringComparison.OrdinalIgnoreCase) || proxyUri is not null;
 
         if (skipDirectTcp) {
             lines.Add(proxyUri is null
                 ? "Direct TCP skipped because manual proxy is configured"
-                : "Direct TCP skipped because system proxy is configured");
+                : $"Direct TCP skipped because proxy {AutoProxyResolver.FormatProxyDisplay(proxyUri)} is active");
         } else {
             IPAddress[] addresses;
             try {
@@ -132,20 +134,19 @@ public static class ProviderNetworkDiagnostics
         request.Headers.Accept.ParseAdd("application/json,*/*;q=0.8");
     }
 
-    private static Uri? EffectiveProxyUri(Uri uri, ProviderNetworkSettingsDto network)
+    private static async Task<(Uri? ProxyUri, string? Channel)> EffectiveProxyAsync(
+        Uri uri, ProviderNetworkSettingsDto network, CancellationToken token)
     {
-        if (ProviderHttpClients.IsInternalHost(uri.Host)) return null;
-        if (!network.ProxyMode.Equals("System", StringComparison.OrdinalIgnoreCase)) return null;
+        if (NetworkChannelPolicy.IsAlwaysDirectHost(uri.Host, network.DirectBypassDomains))
+            return (null, null);
+        if (!network.ProxyMode.Equals("System", StringComparison.OrdinalIgnoreCase))
+            return (null, null);
         try {
-            IWebProxy proxy = WebRequest.GetSystemWebProxy();
-            if (proxy.IsBypassed(uri)) return null;
-            Uri? candidate = proxy.GetProxy(uri);
-            if (candidate is null) return null;
-            return Uri.Compare(candidate, uri, UriComponents.AbsoluteUri, UriFormat.SafeUnescaped, StringComparison.OrdinalIgnoreCase) == 0
-                ? null
-                : candidate;
+            AutoProxyResolution resolved = await AutoProxyResolver.Shared.ResolveAsync(
+                network, includeImageEnvFallbacks: false, forceRefresh: false, allowAutoSave: true, token);
+            return (resolved.ProxyUri, resolved.EffectiveChannel);
         } catch {
-            return null;
+            return (null, null);
         }
     }
 
