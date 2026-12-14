@@ -1,5 +1,5 @@
 appname               = localmediamanager
-version               = 3.6.3
+version               = 3.6.4
 display_name          = 本地媒体管理器
 desc                  = Local Media Manager Unified Docker Server
 author                = Local Media Manager
