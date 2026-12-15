@@ -102,9 +102,7 @@ public static class ProviderCatalog
                 ["Title", "OriginalTitle", "Actors", "Genres", "Director", "Studio", "Publisher", "Series", "ReleaseDate", "Duration", "Description", "Plot", "Poster", "Fanart", "Preview", "Rating", "SourceURL", "SearchByCode"], requiresAuthentication: true),
             ["MetaTube"] = Describe("MetaTube", 2, 150,
                 ["Title", "OriginalTitle", "Actors", "Genres", "Director", "Studio", "Publisher", "Series", "ReleaseDate", "Duration", "Description", "Plot", "Poster", "Fanart", "Preview", "Rating", "NFO", "SourceURL", "SearchByCode", "SearchByTitle"]),
-            ["Javinizer"] = Describe("Javinizer", 3, 200,
-                ["Title", "OriginalTitle", "Actors", "Genres", "Director", "Studio", "Publisher", "Series", "ReleaseDate", "Duration", "Description", "Plot", "Poster", "Fanart", "Preview", "Rating", "SourceURL", "SearchByCode", "Detail"], requiresAuthentication: true),
-            ["JavBus"] = Describe("JavBus", 4, 900,
+            ["JavBus"] = Describe("JavBus", 3, 900,
                 ["Title", "Actors", "Genres", "Director", "Studio", "Publisher", "Series", "ReleaseDate", "Duration", "Poster", "Fanart", "Preview", "SourceURL", "SearchByCode", "Detail"]),
         };
 
@@ -112,20 +110,20 @@ public static class ProviderCatalog
 
     public static IReadOnlyDictionary<string, IReadOnlyList<string>> DefaultPriorities { get; } =
         new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase) {
-            ["Actors"] = ["Amane", "JavBus", "Javinizer", "MetaTube"],
-            ["Genres"] = ["Amane", "MetaTube", "Javinizer", "JavBus"],
-            ["Poster"] = ["Amane", "MetaTube", "Javinizer", "JavBus"],
-            ["Fanart"] = ["Amane", "MetaTube", "Javinizer", "JavBus"],
-            ["Preview"] = ["Amane", "MetaTube", "Javinizer", "JavBus"],
-            ["NFO"] = ["Amane", "MetaTube", "Javinizer"],
-            ["Description"] = ["Amane", "MetaTube", "Javinizer"],
-            ["Series"] = ["Amane", "MetaTube", "Javinizer", "JavBus"],
-            ["Director"] = ["Amane", "Javinizer", "JavBus", "MetaTube"],
-            ["Studio"] = ["Amane", "MetaTube", "Javinizer", "JavBus"],
-            ["Publisher"] = ["Amane", "MetaTube", "Javinizer", "JavBus"],
-            ["Rating"] = ["Amane", "MetaTube", "Javinizer"],
-            ["ReleaseDate"] = ["Amane", "MetaTube", "Javinizer", "JavBus"],
-            ["Duration"] = ["Amane", "MetaTube", "Javinizer", "JavBus"],
+            ["Actors"] = ["Amane", "JavBus", "MetaTube"],
+            ["Genres"] = ["Amane", "MetaTube", "JavBus"],
+            ["Poster"] = ["Amane", "MetaTube", "JavBus"],
+            ["Fanart"] = ["Amane", "MetaTube", "JavBus"],
+            ["Preview"] = ["Amane", "MetaTube", "JavBus"],
+            ["NFO"] = ["Amane", "MetaTube"],
+            ["Description"] = ["Amane", "MetaTube"],
+            ["Series"] = ["Amane", "MetaTube", "JavBus"],
+            ["Director"] = ["Amane", "JavBus", "MetaTube"],
+            ["Studio"] = ["Amane", "MetaTube", "JavBus"],
+            ["Publisher"] = ["Amane", "MetaTube", "JavBus"],
+            ["Rating"] = ["Amane", "MetaTube"],
+            ["ReleaseDate"] = ["Amane", "MetaTube", "JavBus"],
+            ["Duration"] = ["Amane", "MetaTube", "JavBus"],
         };
 
     public static ProviderDescriptor Get(string provider) => Descriptors.TryGetValue(provider, out ProviderDescriptor? descriptor)
@@ -229,7 +227,6 @@ public sealed class ProviderManager
     public bool IsEnabled(string provider, MetadataProviderContext context) => provider.ToUpperInvariant() switch {
         "AMANE" => context.Amane.Enabled,
         "METATUBE" => context.MetaTube.Enabled,
-        "JAVINIZER" => context.Javinizer.Enabled,
         "JAVBUS" => context.JavBus.Enabled,
         _ => false,
     };
@@ -451,7 +448,6 @@ public sealed class ProviderPlaygroundService(ProviderManager manager, MetadataP
         await settings.ReadJavBusAsync(),
         Network: await settings.ReadNetworkAsync()) {
         Amane = await settings.ReadAmaneAsync(),
-        Javinizer = await settings.ReadJavinizerAsync(),
     };
 }
 

@@ -159,3 +159,146 @@ server {
     try_files $uri $uri/ /index.html;
   }
 }
+
+# Optional standalone direct-web listener (port 47832, fail-closed by default).
+# Controlled in real time by /run/localmediamanager/direct-web-enabled written by Server.
+server {
+  listen 47832;
+  absolute_redirect off;
+  gzip on;
+  gzip_proxied any;
+  gzip_vary on;
+  gzip_types text/plain text/css application/json application/javascript text/javascript image/svg+xml;
+  gzip_min_length 1024;
+  open_file_cache max=512 inactive=60s;
+  open_file_cache_valid 60s;
+  open_file_cache_min_uses 1;
+
+  error_page 403 = @direct_web_disabled;
+  if (!-f /run/localmediamanager/direct-web-enabled) {
+    return 403;
+  }
+
+  location @direct_web_disabled {
+    default_type "text/html; charset=utf-8";
+    add_header Cache-Control "no-store" always;
+    return 403 '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>独立网页直连未开启 · LMM</title><style>body{font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#e2e8f0;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px}main{max-width:460px;background:#1e293b;border:1px solid #334155;border-radius:16px;padding:28px;line-height:1.6}h1{font-size:1.15rem;margin:0 0 10px}p{margin:0;color:#cbd5e1;font-size:.95rem}</style></head><body><main><h1>独立网页直连访问未开启</h1><p>当前未启用飞牛独立网页直连端口。如需在浏览器直连，请先从飞牛桌面进入本地媒体管理器，前往「设置 → 常规 → 独立网页直连访问」开启开关。</p></main></body></html>';
+  }
+
+  location = /health {
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_pass http://lmm_server/health;
+  }
+  location ~ ^/api/videos/[0-9]+(?:/media-files/[0-9]+)?/stream(?:/hls/[^/]+)?$ {
+    proxy_buffering off;
+    proxy_request_buffering off;
+    proxy_read_timeout 12h;
+    proxy_send_timeout 12h;
+    send_timeout 12h;
+    proxy_set_header X-LMM-Session "${LMM_BRIDGE_TOKEN}";
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_pass http://lmm_server;
+  }
+  location ~ ^/api/media/[0-9]+/stream$ {
+    proxy_buffering off;
+    proxy_request_buffering off;
+    proxy_max_temp_file_size 0;
+    proxy_read_timeout 12h;
+    proxy_send_timeout 12h;
+    send_timeout 12h;
+    proxy_set_header X-LMM-Session "${LMM_BRIDGE_TOKEN}";
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_pass http://lmm_server;
+  }
+  location ~ ^/api/(?:images/|image-assets/|actors/[0-9]+/image$) {
+    proxy_max_temp_file_size 0;
+    proxy_read_timeout 180s;
+    proxy_set_header X-LMM-Session "${LMM_BRIDGE_TOKEN}";
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_pass http://lmm_server;
+  }
+  location ~ ^/api/(?:videos/[0-9]+/images/[^/]+/upload|actors/[0-9]+/image/upload)$ {
+    client_max_body_size 65m;
+    proxy_request_buffering off;
+    proxy_read_timeout 180s;
+    proxy_set_header X-LMM-Session "${LMM_BRIDGE_TOKEN}";
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_pass http://lmm_server;
+  }
+  location = /api/health-check/run {
+    proxy_read_timeout 600s;
+    proxy_send_timeout 600s;
+    proxy_set_header X-LMM-Session "${LMM_BRIDGE_TOKEN}";
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_pass http://lmm_server/api/health-check/run;
+  }
+  location = /api/settings/data-safety/backup/upload {
+    client_max_body_size 2g;
+    client_body_timeout 30m;
+    proxy_read_timeout 30m;
+    proxy_send_timeout 30m;
+    proxy_request_buffering off;
+    proxy_set_header X-LMM-Session "${LMM_BRIDGE_TOKEN}";
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_pass http://lmm_server/api/settings/data-safety/backup/upload;
+  }
+  location /api/ {
+    client_max_body_size 64m;
+    proxy_read_timeout 180s;
+    proxy_set_header X-LMM-Session "${LMM_BRIDGE_TOKEN}";
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_pass http://lmm_server/api/;
+  }
+  location = /webview-bootstrap.js {
+    root /usr/share/nginx/html;
+    add_header Cache-Control "no-store, no-cache, must-revalidate, max-age=0" always;
+  }
+  location ^~ /assets/ {
+    root /usr/share/nginx/html;
+    try_files $uri =404;
+    add_header Cache-Control "public, max-age=31536000, immutable" always;
+  }
+  location = /index.html {
+    root /usr/share/nginx/html;
+    add_header Cache-Control "no-store, no-cache, must-revalidate, max-age=0" always;
+    add_header Pragma "no-cache" always;
+    add_header Expires "0" always;
+  }
+  location / {
+    root /usr/share/nginx/html;
+    index index.html;
+    add_header Cache-Control "no-store, no-cache, must-revalidate, max-age=0" always;
+    try_files $uri $uri/ /index.html;
+  }
+}

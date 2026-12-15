@@ -59,7 +59,6 @@ public sealed record UnifiedSettingsDto(
     RenameSettingsDto? Rename = null,
     AmaneSettingsDto? Amane = null,
     MetadataHealthSettingsDto? MetadataHealth = null,
-    JavinizerSettingsDto? Javinizer = null,
     Crawl4AiSettingsDto? Crawl4Ai = null,
     AiProviderSettingsDto? AiProvider = null);
 
@@ -73,8 +72,7 @@ public sealed class SettingsSaveCoordinator(
     NfoService nfo,
     PlaybackSettingsService playback,
     string? configuredImageRoot = null,
-    AmaneConfigSyncService? amaneConfigSync = null,
-    JavinizerConfigSyncService? javinizerConfigSync = null)
+    AmaneConfigSyncService? amaneConfigSync = null)
 {
     private static readonly Regex TemplateTokenRegex = new("\\{([^}]+)\\}", RegexOptions.Compiled);
     private readonly SemaphoreSlim legacyMigrationGate = new(1, 1);
@@ -115,7 +113,6 @@ public sealed class SettingsSaveCoordinator(
             await ReadRenameAsync(token),
             await metadata.ReadAmaneAsync(),
             await ReadMetadataHealthAsync(token),
-            await metadata.ReadJavinizerAsync(),
             await metadata.ReadCrawl4AiAsync(),
             await metadata.ReadAiProviderAsync());
     }
@@ -167,12 +164,6 @@ public sealed class SettingsSaveCoordinator(
         MetadataHealthSettingsDto resolvedMetadataHealth = input.MetadataHealth is null
             ? NormalizeMetadataHealth(before.MetadataHealth)
             : NormalizeMetadataHealth(clean.MetadataHealth);
-        JavinizerSettingsDto beforeJavinizer = MetadataProviderSettingsService.NormalizeJavinizer(before.Javinizer ?? SettingsDefaults.Javinizer);
-        JavinizerSettingsDto resolvedJavinizer = input.Javinizer is null
-            ? beforeJavinizer
-            : MetadataProviderSettingsService.NormalizeJavinizer(clean.Javinizer ?? SettingsDefaults.Javinizer);
-        if (!resolvedJavinizer.ApiTokenUpdateRequested && string.IsNullOrWhiteSpace(resolvedJavinizer.ApiToken) && !string.IsNullOrWhiteSpace(beforeJavinizer.ApiToken))
-            resolvedJavinizer = resolvedJavinizer with { ApiToken = beforeJavinizer.ApiToken };
         Crawl4AiSettingsDto beforeCrawl4Ai = MetadataProviderSettingsService.NormalizeCrawl4Ai(before.Crawl4Ai ?? SettingsDefaults.Crawl4Ai);
         Crawl4AiSettingsDto resolvedCrawl4Ai = input.Crawl4Ai is null
             ? beforeCrawl4Ai
@@ -188,7 +179,6 @@ public sealed class SettingsSaveCoordinator(
         clean = clean with {
             Amane = cleanAmane,
             MetadataHealth = resolvedMetadataHealth,
-            Javinizer = resolvedJavinizer,
             Crawl4Ai = resolvedCrawl4Ai,
             AiProvider = resolvedAiProvider,
         };
@@ -197,7 +187,6 @@ public sealed class SettingsSaveCoordinator(
             return new(clean with {
                 JavBus = clean.JavBus with { CookieUpdateRequested = false },
                 Amane = cleanAmane with { SiteCookiesUpdateRequested = false },
-                Javinizer = resolvedJavinizer with { ApiTokenUpdateRequested = false },
                 Crawl4Ai = resolvedCrawl4Ai with { ApiKeyUpdateRequested = false },
                 AiProvider = resolvedAiProvider with { ApiKeyUpdateRequested = false },
             }, [], "设置没有变化。");
@@ -224,7 +213,6 @@ public sealed class SettingsSaveCoordinator(
         await StoreAsync(connection, transaction, "metadata.metatube.nonDestructive", true, "boolean", token);
         await StoreAsync(connection, transaction, "metadata.metatube.skipRepeatedResourceFailures", clean.MetaTube.SkipRepeatedResourceFailures, "boolean", token);
         await MetadataProviderSettingsService.StoreAmaneAsync(connection, transaction, clean.Amane ?? SettingsDefaults.Amane);
-        await MetadataProviderSettingsService.StoreJavinizerAsync(connection, transaction, resolvedJavinizer);
         await MetadataProviderSettingsService.StoreCrawl4AiAsync(connection, transaction, resolvedCrawl4Ai);
         await MetadataProviderSettingsService.StoreAiProviderAsync(connection, transaction, resolvedAiProvider);
         await MetadataProviderSettingsService.StoreJavBusAsync(connection, transaction, clean.JavBus);
@@ -324,17 +312,9 @@ public sealed class SettingsSaveCoordinator(
         }
         if (changed.Contains("providerNetwork", StringComparer.Ordinal))
             AutoProxyResolver.Shared.Invalidate();
-        if (javinizerConfigSync is not null && resolvedJavinizer.Enabled
-            && (changed.Contains("providerNetwork", StringComparer.Ordinal) || changed.Contains("javinizer", StringComparer.Ordinal))) {
-            JavinizerProxySyncResult jvSync = await javinizerConfigSync.SyncProxyAsync(
-                resolvedJavinizer, clean.ProviderNetwork ?? ProviderNetworkSettingsDto.Default, token);
-            if (!string.IsNullOrWhiteSpace(jvSync.Message))
-                message = $"{message.TrimEnd('。')}；{jvSync.Message}";
-        }
         return new(clean with {
             JavBus = clean.JavBus with { CookieUpdateRequested = false },
             Amane = cleanAmane with { SiteCookiesUpdateRequested = false },
-            Javinizer = resolvedJavinizer with { ApiTokenUpdateRequested = false },
             Crawl4Ai = resolvedCrawl4Ai with { ApiKeyUpdateRequested = false },
             AiProvider = resolvedAiProvider with { ApiKeyUpdateRequested = false },
         }, changed, message);
@@ -463,7 +443,6 @@ public sealed class SettingsSaveCoordinator(
             RenameSettingsService.Normalize(input.Rename ?? RenameSettingsDto.Default),
             MetadataProviderSettingsService.NormalizeAmane(input.Amane ?? SettingsDefaults.Amane),
             NormalizeMetadataHealth(input.MetadataHealth),
-            MetadataProviderSettingsService.NormalizeJavinizer(input.Javinizer ?? SettingsDefaults.Javinizer),
             MetadataProviderSettingsService.NormalizeCrawl4Ai(input.Crawl4Ai ?? SettingsDefaults.Crawl4Ai),
             MetadataProviderSettingsService.NormalizeAiProvider(input.AiProvider ?? SettingsDefaults.AiProvider));
     }
@@ -913,7 +892,6 @@ public sealed class SettingsSaveCoordinator(
     {
         var changed = new List<string>();
         if (AmaneChanged(before.Amane, after.Amane)) changed.Add("amane");
-        if (JavinizerChanged(before.Javinizer, after.Javinizer)) changed.Add("javinizer");
         if (Crawl4AiChanged(before.Crawl4Ai, after.Crawl4Ai)) changed.Add("crawl4Ai");
         if (AiProviderChanged(before.AiProvider, after.AiProvider)) changed.Add("aiProvider");
         if (before.MetaTube != after.MetaTube) changed.Add("metaTube");
@@ -978,6 +956,7 @@ public sealed class SettingsSaveCoordinator(
             before.MaxTitleWidth != after.MaxTitleWidth ||
             before.SyncEditedTitleOnRename != after.SyncEditedTitleOnRename ||
             before.AutoLinkDetectedActorsOnRename != after.AutoLinkDetectedActorsOnRename ||
+            before.PreserveCodeSuffix != after.PreserveCodeSuffix ||
             !SequenceEqual(before.CustomNoiseWords, after.CustomNoiseWords) ||
             !(before.CustomAliasRules ?? []).SequenceEqual(after.CustomAliasRules ?? []);
     }
@@ -1012,17 +991,6 @@ public sealed class SettingsSaveCoordinator(
             before.FillMissingOnly != after.FillMissingOnly ||
             before.ActorProfilePriority != after.ActorProfilePriority ||
             bc != ac;
-    }
-
-    private static bool JavinizerChanged(JavinizerSettingsDto? before, JavinizerSettingsDto? after)
-    {
-        if (before is null || after is null) return before != after;
-        return before.Enabled != after.Enabled ||
-            before.BaseUrl != after.BaseUrl ||
-            before.ApiToken != after.ApiToken ||
-            before.TimeoutSeconds != after.TimeoutSeconds ||
-            before.DownloadImages != after.DownloadImages ||
-            before.FillMissingOnly != after.FillMissingOnly;
     }
 
     private static bool Crawl4AiChanged(Crawl4AiSettingsDto? before, Crawl4AiSettingsDto? after)
@@ -1328,7 +1296,6 @@ public sealed class SettingsSaveCoordinator(
 public static class SettingsDefaults
 {
     public static AmaneSettingsDto Amane => new(false, "http://127.0.0.1:18086/", "", 120, true, true, 3, new AmaneSiteCookiesDto());
-    public static JavinizerSettingsDto Javinizer => new(false, "http://127.0.0.1:8765/", "", 60, true, true);
     public static Crawl4AiSettingsDto Crawl4Ai => new(false, "", 45, 20, true);
     public static AiProviderSettingsDto AiProvider => new();
     public static JavBusSettingsDto JavBus => new(true, 2, JavBusProvider.DefaultBaseUrl, 30, 1, "", true, true);
@@ -1356,7 +1323,6 @@ public static class SettingsDefaults
         RenameSettingsDto.Default,
         Amane,
         MetadataHealth,
-        Javinizer,
         Crawl4Ai,
         AiProvider);
 

@@ -22,7 +22,7 @@ public sealed class MetadataSummaryLocalizationTests
     [Fact]
     public void PartialScrapeNoteNeverLeaksEnglishStatusOrFieldNames()
     {
-        var completion = new MetadataCompletion(false, ["Rating", "Director"], [], ["Javinizer"], "部分来源失败");
+        var completion = new MetadataCompletion(false, ["Rating", "Director"], [], ["MetaTube"], "部分来源失败");
         (string status, string? note) = MetadataSyncExecutor.ResolveScrapeStatus(null!, completion, null, [], "/media/demo.mp4");
 
         Assert.Equal("partial", status);

@@ -397,9 +397,8 @@ public sealed class ProductWriter(string databasePath)
         }
         string? resolvedBirthDate = null;
         if (!string.IsNullOrWhiteSpace(input.BirthDate)) {
-            resolvedBirthDate = DateOnly.TryParse(input.BirthDate.Trim(), out DateOnly parsedBirth)
-                ? parsedBirth.ToString("yyyy-MM-dd")
-                : input.BirthDate.Trim();
+            resolvedBirthDate = ActorProfileService.NormalizeDate(input.BirthDate.Trim())
+                ?? throw new ArgumentException("生日格式无效，请填写 1900 至 2100 年间的有效日期。", nameof(input));
         }
 
         await using var connection = await OpenAsync();

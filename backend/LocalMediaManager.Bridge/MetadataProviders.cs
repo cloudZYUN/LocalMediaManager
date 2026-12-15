@@ -173,6 +173,7 @@ public static class MetadataTitlePolicy
 
     private static readonly HashSet<string> PlaceholderSuffixTokens = new(StringComparer.OrdinalIgnoreCase) {
         "c", "uc", "u", "unc", "uncensored", "ch", "chs", "cht", "sub", "subtitle",
+        "ltx", "ltxmax", "lxt", "umr", "pj", "restored",
         "hd", "fhd", "4k", "uhd", "1080p", "2160p", "720p", "vr",
         "leak", "leaked", "hack", "hacked", "crack", "cracked", "ai", "decensored",
         "cd1", "cd2", "cd3", "cd4", "cd5", "cd6", "part1", "part2", "part3", "part4",
@@ -524,8 +525,12 @@ public sealed class MetaTubeProvider(IHttpClientFactory? clients = null) : IMeta
     }
 
     private static bool HasUsefulMetadata(ProviderMetadata value) => ProviderMetadataEvidence.HasUsefulMetadata(value);
-    private static string NormalizeCode(string value) => string.Join(' ', (value ?? "").Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToUpperInvariant().Replace('_', '-');
-    private static string Comparable(string value) => NormalizeCode(value).Replace("-", "").Replace(" ", "");
+    private static string NormalizeCode(string value)
+    {
+        string collapsed = string.Join(' ', (value ?? "").Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return JavBusCode.NormalizePreservingUncensoredSeparator(collapsed);
+    }
+    private static string Comparable(string value) => JavBusCode.ComparableKeyPreservingUncensoredSeparator(NormalizeCode(value));
     private static string String(JsonElement source, string name) => NullableString(source, name) ?? "";
     private static string? NullableString(JsonElement source, string name) =>
         source.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(value.GetString()) ? value.GetString()!.Trim() : null;
@@ -599,18 +604,17 @@ public sealed class MetaTubeProvider(IHttpClientFactory? clients = null) : IMeta
 
 public sealed class CompositeMetadataProvider(AmaneProvider amane, MetaTubeProvider metaTube, JavBusProvider javBus,
     IMovieNumberExtractor? movieNumberExtractor = null, AdaptiveMetadataConcurrency? adaptiveConcurrency = null,
-    JavinizerProvider? javinizer = null, AiMetadataService? aiService = null) : IMetadataProvider, IImageFallbackProvider
+    AiMetadataService? aiService = null) : IMetadataProvider, IImageFallbackProvider
 {
-    private readonly JavinizerProvider javinizer = javinizer ?? new JavinizerProvider();
     private readonly AiMetadataService? aiService = aiService;
     private readonly ProviderManager providerManager = new(
-        new IMetadataProvider[] { amane, metaTube, javinizer ?? new JavinizerProvider(), javBus }, movieNumberExtractor);
+        new IMetadataProvider[] { amane, metaTube, javBus }, movieNumberExtractor);
     public string Name => "Metadata";
 
     public CompositeMetadataProvider(ProviderManager providerManager, AmaneProvider amane, MetaTubeProvider metaTube,
         JavBusProvider javBus, IMovieNumberExtractor? movieNumberExtractor = null, AdaptiveMetadataConcurrency? adaptiveConcurrency = null,
-        JavinizerProvider? javinizer = null, AiMetadataService? aiService = null)
-        : this(amane, metaTube, javBus, movieNumberExtractor, adaptiveConcurrency, javinizer, aiService)
+        AiMetadataService? aiService = null)
+        : this(amane, metaTube, javBus, movieNumberExtractor, adaptiveConcurrency, aiService)
     {
         this.providerManager = providerManager;
     }
@@ -618,7 +622,7 @@ public sealed class CompositeMetadataProvider(AmaneProvider amane, MetaTubeProvi
     // Compatibility constructor for existing tests and callers that do not need Amane explicitly.
     public CompositeMetadataProvider(MetaTubeProvider metaTube, JavBusProvider javBus,
         IMovieNumberExtractor? movieNumberExtractor = null)
-        : this(new AmaneProvider(), metaTube, javBus, movieNumberExtractor, null, new JavinizerProvider()) { }
+        : this(new AmaneProvider(), metaTube, javBus, movieNumberExtractor, null, null) { }
 
     public async Task<IReadOnlyList<MetadataSearchResult>> SearchAsync(string code, MetadataProviderContext settings, CancellationToken cancellationToken)
     {
@@ -736,7 +740,6 @@ public sealed class CompositeMetadataProvider(AmaneProvider amane, MetaTubeProvi
         var warnings = new List<string>();
         var sources = new List<(string Name, IMetadataProvider Provider, bool Enabled)> {
             ("MetaTube", metaTube, settings.MetaTube.Enabled),
-            ("Javinizer", javinizer, settings.Javinizer.Enabled),
             ("JavBus", javBus, settings.JavBus.Enabled),
         };
         if (!string.IsNullOrWhiteSpace(settings.PreferredSource)) {
@@ -878,7 +881,6 @@ public sealed class CompositeMetadataProvider(AmaneProvider amane, MetaTubeProvi
 
     private static MetadataConcurrencyLane? SupplementLane(string provider) =>
         provider.Equals("MetaTube", StringComparison.OrdinalIgnoreCase) ? MetadataConcurrencyLane.MetaTubeSupplement
-        : provider.Equals("Javinizer", StringComparison.OrdinalIgnoreCase) ? MetadataConcurrencyLane.JavinizerSupplement
         : provider.Equals("JavBus", StringComparison.OrdinalIgnoreCase) ? MetadataConcurrencyLane.JavBusSupplement
         : null;
 
@@ -887,7 +889,6 @@ public sealed class CompositeMetadataProvider(AmaneProvider amane, MetaTubeProvi
 
     private static string ResolveSourceName(string provider) =>
         provider.Equals("Amane", StringComparison.OrdinalIgnoreCase) ? "Amane"
-        : provider.Equals("Javinizer", StringComparison.OrdinalIgnoreCase) ? "Javinizer"
         : provider.Equals("JavBus", StringComparison.OrdinalIgnoreCase) ? "JavBus"
         : "MetaTube";
 
@@ -1110,8 +1111,11 @@ public sealed class CompositeMetadataProvider(AmaneProvider amane, MetaTubeProvi
         IReadOnlyList<string> missingFields = MetadataCompletenessPolicy.MissingFields(merged, settings.CurrentMoviePath);
         IReadOnlyList<string> remainingProviders = orderedSources.Select(source => source.Descriptor.Name)
             .Where(name => !queriedSources.Contains(name)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        bool allQueried = remainingProviders.Count == 0;
-        bool exhausted = !stoppedBeforeExhausting && (allQueried || !string.IsNullOrWhiteSpace(stopReason));
+        bool hasFailuresOrSkips = providerFailures > 0 || failedSources.Count > 0 || skippedUnsupportedSource;
+        bool allQueried = remainingProviders.Count == 0 && !hasFailuresOrSkips;
+        bool exhausted = !stoppedBeforeExhausting
+            && !hasFailuresOrSkips
+            && (allQueried || string.Equals(stopReason, "目标字段已满足", StringComparison.Ordinal));
         if (merged is null && providerFailures == 0 && queriedSources.Count == 0 && skippedUnsupportedSource) {
             settings.Completion?.Invoke(new(true, missingFields, remainingProviders, failedSources, "已启用来源不支持所请求字段"));
             throw new MetadataFieldUnsupportedException("当前已启用来源不支持所请求字段；请启用支持该字段的来源后重试。");
@@ -1124,7 +1128,7 @@ public sealed class CompositeMetadataProvider(AmaneProvider amane, MetaTubeProvi
                 .Where(detail => !statuses.Contains(detail, StringComparison.Ordinal))
                 .ToArray();
             string suffix = extraDetails.Length > 0 ? $"；{string.Join(" | ", extraDetails)}" : "";
-            throw new HttpRequestException($"部分已启用 Provider 查询或详情失败，尚不能认定全部来源均无结果；各来源状态：{statuses}{suffix}");
+            throw new HttpRequestException($"部分已启用数据源查询失败，尚不能认定全部来源均无结果；各来源状态：{statuses}{suffix}");
         }
         if (merged is not null) {
             await LogAsync(settings, "元数据合并", $"最终字段：{Describe(merged)}", cancellationToken);
@@ -1135,8 +1139,14 @@ public sealed class CompositeMetadataProvider(AmaneProvider amane, MetaTubeProvi
             }
             if (exhausted)
                 await LogAsync(settings, "元数据路由", $"已穷尽当前已启用来源，缺失字段为来源本身无数据：{remainText}", cancellationToken);
-            else
-                await LogAsync(settings, "元数据路由", $"尚未查完全部启用来源（原因：{stopReason ?? "部分来源失败或跳过"}），缺失字段：{remainText}", cancellationToken);
+            else {
+                string reasonText = !string.IsNullOrWhiteSpace(stopReason)
+                    ? stopReason
+                    : failedSources.Count > 0
+                        ? $"以下来源查询失败：{string.Join("、", failedSources)}"
+                        : "部分来源失败或跳过";
+                await LogAsync(settings, "元数据路由", $"尚未查完全部启用来源（原因：{reasonText}），缺失字段：{remainText}", cancellationToken);
+            }
         }
         settings.Completion?.Invoke(new(exhausted, missingFields, remainingProviders, failedSources, stopReason));
         return merged;
@@ -1175,7 +1185,7 @@ public sealed class CompositeMetadataProvider(AmaneProvider amane, MetaTubeProvi
         Country = FirstText(primary.Country, fallback.Country),
         Rating = primary.Rating is > 0 ? primary.Rating : fallback.Rating,
         Genres = UnionValues(primary.Genres, fallback.Genres),
-        Actors = UnionValues(primary.Actors, fallback.Actors),
+        Actors = MergeActorNames(primary.Actors, fallback.Actors),
         Images = MergeImages(primary.Images, fallback.Images),
         FallbackImages = (primary.FallbackImages ?? [])
             .Concat(CollectUnusedFallbackImages(primary.Images, fallback.Images))
@@ -1222,6 +1232,54 @@ public sealed class CompositeMetadataProvider(AmaneProvider amane, MetaTubeProvi
     private static IReadOnlyList<string> UnionValues(IReadOnlyList<string> primary, IReadOnlyList<string> fallback) =>
         primary.Concat(fallback).Where(value => !string.IsNullOrWhiteSpace(value))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
+    internal static IReadOnlyList<string> MergeActorNames(IReadOnlyList<string> primary, IReadOnlyList<string> fallback)
+    {
+        var raw = primary.Concat(fallback)
+            .Select(value => value?.Trim() ?? "")
+            .Where(value => value.Length > 0
+                && !ActorNameSanitizer.IsDirtyUiActorName(value)
+                && !ActorNameSanitizer.IsAmateurPersonaName(value))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (raw.Count <= 1) return raw;
+
+        static string Compact(string value) =>
+            new(value.Where(c => !char.IsWhiteSpace(c)).ToArray());
+
+        var dropped = new HashSet<int>();
+        for (int i = 0; i < raw.Count; i++) {
+            if (dropped.Contains(i)) continue;
+            string a = raw[i];
+            string aCompact = Compact(a);
+            for (int j = 0; j < raw.Count; j++) {
+                if (i == j || dropped.Contains(j)) continue;
+                string b = raw[j];
+                string bCompact = Compact(b);
+                if (string.Equals(aCompact, bCompact, StringComparison.OrdinalIgnoreCase)) {
+                    // Exact whitespace-only duplicate: keep the earlier entry.
+                    if (j > i) dropped.Add(j);
+                    continue;
+                }
+                // Case 1: Truncated prefix within the same movie (e.g. "ヒカリちゃ" vs "ヒカリちゃん").
+                bool bHasDelimiters = b.Contains(' ') || b.Contains('　') || b.Contains('(') || b.Contains('（');
+                if (!bHasDelimiters && aCompact.Length >= 3 && bCompact.Length > aCompact.Length
+                    && bCompact.Length - aCompact.Length <= 2
+                    && bCompact.StartsWith(aCompact, StringComparison.OrdinalIgnoreCase)) {
+                    dropped.Add(i);
+                    break;
+                }
+                // Case 2: Base name vs base name + space/parenthetical suffix (e.g. "渚あいか" vs "渚あいか（渚あいり）").
+                if (a.Length >= 2 && b.Length > a.Length && b.StartsWith(a, StringComparison.OrdinalIgnoreCase)) {
+                    char nextChar = b[a.Length];
+                    if (nextChar is ' ' or '　' or '(' or '（') {
+                        dropped.Add(j);
+                    }
+                }
+            }
+        }
+        return raw.Where((_, idx) => !dropped.Contains(idx)).ToArray();
+    }
 
     private static IReadOnlyList<ActorImageMetadata> FillMissingActorImages(IReadOnlyList<ActorImageMetadata> primary,
         IReadOnlyList<ActorImageMetadata> fallback) =>
@@ -1279,12 +1337,12 @@ public sealed class CompositeMetadataProvider(AmaneProvider amane, MetaTubeProvi
         AddState(fields, empty, "导演", value.Director); AddState(fields, empty, "厂商", value.Studio);
         AddState(fields, empty, "系列", value.Series); AddState(fields, empty, "标签", value.Genres.Count > 0, value.Genres.Count);
         AddState(fields, empty, "演员", value.Actors.Count > 0, value.Actors.Count);
-        AddState(fields, empty, "Poster", HasImageType(value.Images, "Poster"));
-        AddState(fields, empty, "Fanart", HasImageType(value.Images, "Fanart"));
-        AddState(fields, empty, "Preview", HasImageType(value.Images, "Preview"), value.Images.Count(image => image.Type.Equals("Preview", StringComparison.OrdinalIgnoreCase)));
-        AddState(fields, empty, "Screenshot", HasImageType(value.Images, "Screenshot"), value.Images.Count(image => image.Type.Equals("Screenshot", StringComparison.OrdinalIgnoreCase)));
+        AddState(fields, empty, "封面图", HasImageType(value.Images, "Poster"));
+        AddState(fields, empty, "背景图", HasImageType(value.Images, "Fanart"));
+        AddState(fields, empty, "剧照", HasImageType(value.Images, "Preview"), value.Images.Count(image => image.Type.Equals("Preview", StringComparison.OrdinalIgnoreCase)));
+        AddState(fields, empty, "截图", HasImageType(value.Images, "Screenshot"), value.Images.Count(image => image.Type.Equals("Screenshot", StringComparison.OrdinalIgnoreCase)));
         AddState(fields, empty, "简介", value.Description); AddState(fields, empty, "评分", value.Rating is > 0);
-        empty.Add("NFO(由同步流程生成，Provider 不直接返回)");
+        empty.Add("NFO(由同步流程生成，数据源不直接返回)");
         return $"有 {fields.Count} 项：{(fields.Count == 0 ? "无" : string.Join("、", fields))}；空：{string.Join("、", empty)}";
     }
 
@@ -1832,10 +1890,12 @@ internal static class JavBusCode
     private static readonly Regex OnePondo = new(@"(?<![A-Z0-9])1PONDO[-_\s]*(\d{6})[_-](\d{3})(?!\d)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex TenMusume = new(@"(?<![A-Z0-9])10MUSUME[-_\s]*(\d{6})[_-](\d{2})(?!\d)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex Paco = new(@"(?<![A-Z0-9])PACO(?:PACOMAMA)?[-_\s]*(\d{6})[_-](\d{3})(?!\d)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Regex Carib = new(@"(?<![A-Z0-9])CARIB[-_\s]*(\d{6})[-_](\d{3})(?!\d)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex Carib = new(@"(?<![A-Z0-9])CARIB(?:BEANCOM)?[-_\s]*(\d{6})[-_](\d{3})(?!\d)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex Heydouga = new(@"(?<![A-Z0-9])HEYDOUGA[-_\s]*(\d{3,5})[-_](\d{3,5})(?!\d)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex Heyzo = new(@"(?<![A-Z0-9])HEYZO[-_\s]*(?:(?:HD|FHD|SD|4K|LT)[-_\s]+)?(\d{4})(?!\d)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex UncensoredDate = new(@"(?<![A-Z0-9])(\d{6})([_-])(\d{2,3})(?!\d)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex StrictPrefixedUncensoredDate = new(@"^(?<site>1PONDO|10MUSUME|PACO|PACOPACOMAMA|CARIB|CARIBBEANCOM)[-_\s]+(?<date>\d{6})(?<sep>[-_])(?<seq>\d{2,3})$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex StrictBareUncensoredDate = new(@"^(?<date>\d{6})(?<sep>[-_])(?<seq>\d{2,3})$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex C0930Family = new(@"(?<![A-Z0-9])(C0930|H0930|H4610)[-_\s]+([A-Z]{2,5})[-_\s]?(\d{3,6})(?![A-Z0-9])", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex AlphaNumericStudio = new(@"(?<![A-Z0-9])(?:55(?=[Tt]28))?(T28|S2MBD|S2M|3DSVR)[-_\s]+(\d{2,6})(?![A-Z0-9])", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex NumericStudio = new(@"(?<![A-Z0-9])(\d{2,4}[A-Z]{2,12})[-_\s]?(\d{2,12})(?![A-Z0-9])", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -1898,10 +1958,92 @@ internal static class JavBusCode
         || Regex.IsMatch(normalized, @"^\d{6}[_-]\d{2,3}$", RegexOptions.CultureInvariant)
         || Regex.IsMatch(normalized, @"^[NK]\d{4}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    /// <summary>
+    /// Parses a 6-digit uncensored date code (e.g. 052721-001 Caribbeancom vs 052721_001 1Pondo/Paco,
+    /// with or without explicit studio prefix). The separator ('-' vs '_') identifies the studio and
+    /// must never be collapsed across studios.
+    /// </summary>
+    internal static bool TryParseUncensoredDateCode(
+        string? value,
+        out string? sitePrefix,
+        out string dateDigits,
+        out char separator,
+        out string sequence)
+    {
+        sitePrefix = null;
+        dateDigits = "";
+        separator = '\0';
+        sequence = "";
+        string clean = WebUtility.HtmlDecode(value ?? "").Trim().ToUpperInvariant();
+        if (clean.Length == 0) return false;
+
+        Match prefixed = StrictPrefixedUncensoredDate.Match(clean);
+        if (prefixed.Success) {
+            string rawSite = prefixed.Groups["site"].Value;
+            sitePrefix = rawSite switch {
+                "CARIBBEANCOM" => "CARIB",
+                "PACOPACOMAMA" => "PACO",
+                _ => rawSite,
+            };
+            dateDigits = prefixed.Groups["date"].Value;
+            // Canonical studio separator: CARIB uses '-', while 1PONDO/10MUSUME/PACO use '_'.
+            separator = sitePrefix == "CARIB" ? '-' : '_';
+            sequence = prefixed.Groups["seq"].Value;
+            return true;
+        }
+
+        Match bare = StrictBareUncensoredDate.Match(clean);
+        if (bare.Success) {
+            dateDigits = bare.Groups["date"].Value;
+            separator = bare.Groups["sep"].Value[0];
+            sequence = bare.Groups["seq"].Value;
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Returns true/false when either side is a 6-digit uncensored date code (strictly enforcing
+    /// '-' vs '_' separator equality and explicit studio compatibility), or null when neither side
+    /// is an uncensored date code so callers can fall through to standard code equivalence.
+    /// </summary>
+    internal static bool? CompareUncensoredDateCodes(string? left, string? right)
+    {
+        bool leftParsed = TryParseUncensoredDateCode(left, out string? siteA, out string dateA, out char sepA, out string seqA);
+        bool rightParsed = TryParseUncensoredDateCode(right, out string? siteB, out string dateB, out char sepB, out string seqB);
+        if (!leftParsed && !rightParsed) return null;
+        if (!leftParsed || !rightParsed) return false;
+        if (!string.Equals(dateA, dateB, StringComparison.Ordinal)
+            || !string.Equals(seqA, seqB, StringComparison.Ordinal)
+            || sepA != sepB)
+            return false;
+        if (siteA is not null && siteB is not null && !string.Equals(siteA, siteB, StringComparison.OrdinalIgnoreCase))
+            return false;
+        return true;
+    }
+
+    internal static string NormalizePreservingUncensoredSeparator(string? value)
+    {
+        string trimmed = WebUtility.HtmlDecode(value ?? "").Trim().ToUpperInvariant();
+        if (TryParseUncensoredDateCode(trimmed, out string? site, out string date, out char sep, out string seq))
+            return site is null ? $"{date}{sep}{seq}" : $"{site}-{date}{sep}{seq}";
+        return trimmed.Replace('_', '-');
+    }
+
+    internal static string ComparableKeyPreservingUncensoredSeparator(string? value)
+    {
+        if (TryParseUncensoredDateCode(value, out _, out string date, out char sep, out string seq))
+            return $"{date}{sep}{seq}";
+        return (value ?? "").Replace("-", "").Replace("_", "").Replace(" ", "").Trim().ToUpperInvariant();
+    }
+
     internal static bool CodeMatches(string left, string right)
     {
         string a = Normalize(left);
         string b = Normalize(right);
+        if (CompareUncensoredDateCodes(a, b) is bool uncensoredMatch)
+            return uncensoredMatch;
         if (Comparable(a).Equals(Comparable(b), StringComparison.OrdinalIgnoreCase)) return true;
         if (Comparable(StripUncensoredSite(a)).Equals(Comparable(StripUncensoredSite(b)), StringComparison.OrdinalIgnoreCase)) return true;
         Match la = Regex.Match(a, @"^((?:\d{2,4})?[A-Z]{2,12})-?(\d{2,12})$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);

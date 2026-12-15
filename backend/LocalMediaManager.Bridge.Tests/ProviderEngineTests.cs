@@ -10,7 +10,7 @@ public sealed class ProviderEngineTests
     [Fact]
     public void CatalogDeclaresStableOrderCapabilitiesAndRequirements()
     {
-        Assert.Equal(["Amane", "MetaTube", "Javinizer", "JavBus"], ProviderCatalog.All.Select(value => value.Name));
+        Assert.Equal(["Amane", "MetaTube", "JavBus"], ProviderCatalog.All.Select(value => value.Name));
         Assert.True(ProviderCatalog.Get("Amane").RequiresAuthentication);
         Assert.False(ProviderCatalog.Get("MetaTube").RequiresPath);
         Assert.True(ProviderCatalog.Supports("JavBus", "Actors"));
@@ -22,7 +22,6 @@ public sealed class ProviderEngineTests
         Assert.True(ProviderCatalog.Supports("Amane", "Director"));
         Assert.True(ProviderCatalog.Supports("Amane", "Duration"));
         Assert.True(ProviderCatalog.Supports("Amane", "Preview"));
-        Assert.True(ProviderCatalog.Supports("Javinizer", "Fanart"));
     }
 
     [Fact]

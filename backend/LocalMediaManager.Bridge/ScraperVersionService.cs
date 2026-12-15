@@ -18,8 +18,7 @@ public sealed record ScraperServiceVersionDto(
 public sealed record ScraperVersionsOverviewDto(
     string CheckedAt,
     ScraperServiceVersionDto Amane,
-    ScraperServiceVersionDto MetaTube,
-    ScraperServiceVersionDto? Javinizer = null);
+    ScraperServiceVersionDto MetaTube);
 
 public sealed class ScraperVersionService(
     MetadataProviderSettingsService settingsService,
@@ -31,8 +30,6 @@ public sealed class ScraperVersionService(
     private const string MetaTubeLatestReleaseApi = "https://api.github.com/repos/metatube-community/metatube-sdk-go/releases/latest";
     private const string MetaTubeFallbackReleaseApi = "https://api.github.com/repos/metatube-community/metatube-server-releases/releases/latest";
     private const string MetaTubeReleasesPage = "https://github.com/metatube-community/metatube-sdk-go/releases";
-    private const string JavinizerLatestReleaseApi = "https://api.github.com/repos/javinizer/javinizer-go/releases/latest";
-    private const string JavinizerReleasesPage = "https://github.com/javinizer/javinizer-go/releases";
     private static readonly TimeSpan CacheTtl = TimeSpan.FromHours(6);
     private static readonly Regex SemverPrefixRegex = new(@"(\d+(?:\.\d+){1,3})", RegexOptions.CultureInvariant);
 
@@ -53,7 +50,6 @@ public sealed class ScraperVersionService(
 
             AmaneSettingsDto amane = await settingsService.ReadAmaneAsync();
             MetaTubeSettingsDto metaTube = await settingsService.ReadMetaTubeAsync();
-            JavinizerSettingsDto javinizer = await settingsService.ReadJavinizerAsync();
             ProviderNetworkSettingsDto network = await settingsService.ReadNetworkAsync();
 
             using HttpClient upstreamClient = upstreamClientFactory is not null
@@ -63,25 +59,18 @@ public sealed class ScraperVersionService(
             Task<LatestReleaseInfo?> amaneLatestTask = FetchLatestGitHubReleaseAsync(
                 upstreamClient, AmaneLatestReleaseApi, AmaneReleasesPage, token);
             Task<LatestReleaseInfo?> metaLatestTask = FetchMetaTubeLatestAsync(upstreamClient, token);
-            Task<LatestReleaseInfo?> javinizerLatestTask = FetchLatestGitHubReleaseAsync(
-                upstreamClient, JavinizerLatestReleaseApi, JavinizerReleasesPage, token);
             Task<string?> amaneCurrentTask = FetchAmaneCurrentVersionAsync(amane.BaseUrl, network, token);
             Task<string?> metaCurrentTask = FetchMetaTubeCurrentVersionAsync(metaTube.BaseUrl, network, token);
-            Task<string?> javinizerCurrentTask = FetchJavinizerCurrentVersionAsync(javinizer.BaseUrl, network, token);
 
-            await Task.WhenAll(amaneLatestTask, metaLatestTask, javinizerLatestTask,
-                amaneCurrentTask, metaCurrentTask, javinizerCurrentTask);
+            await Task.WhenAll(amaneLatestTask, metaLatestTask, amaneCurrentTask, metaCurrentTask);
 
             string checkedAt = DateTimeOffset.UtcNow.ToString("O");
             ScraperServiceVersionDto amaneDto = BuildServiceDto(
                 "amane", "Amane", amane.BaseUrl, amaneCurrentTask.Result, amaneLatestTask.Result, AmaneReleasesPage, checkedAt);
             ScraperServiceVersionDto metaDto = BuildServiceDto(
                 "metatube", "MetaTube", metaTube.BaseUrl, metaCurrentTask.Result, metaLatestTask.Result, MetaTubeReleasesPage, checkedAt);
-            ScraperServiceVersionDto javinizerDto = BuildServiceDto(
-                "javinizer", "Javinizer-Go", javinizer.BaseUrl, javinizerCurrentTask.Result,
-                javinizerLatestTask.Result, JavinizerReleasesPage, checkedAt);
 
-            var overview = new ScraperVersionsOverviewDto(checkedAt, amaneDto, metaDto, javinizerDto);
+            var overview = new ScraperVersionsOverviewDto(checkedAt, amaneDto, metaDto);
             cachedOverview = overview;
             cachedAt = DateTimeOffset.UtcNow;
             return overview;
@@ -273,55 +262,6 @@ public sealed class ScraperVersionService(
             // Swallow local probe failures so version overview degrades gracefully.
         }
         return null;
-    }
-
-    private async Task<string?> FetchJavinizerCurrentVersionAsync(
-        string? baseUrl,
-        ProviderNetworkSettingsDto network,
-        CancellationToken token)
-    {
-        if (!TryBuildRootUri(baseUrl, out Uri? root)) return null;
-        try
-        {
-            using HttpClient client = CreateLocalClient(root!.AbsoluteUri, network);
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
-            cts.CancelAfter(TimeSpan.FromSeconds(8));
-            using HttpResponseMessage response = await client.GetAsync(new Uri(root, "health"), cts.Token);
-            if (!response.IsSuccessStatusCode) return null;
-            if (response.Headers.TryGetValues("X-Javinizer-Version", out IEnumerable<string>? values))
-            {
-                string? header = values.FirstOrDefault()?.Trim();
-                if (!string.IsNullOrWhiteSpace(header)) return header;
-            }
-            string body = await response.Content.ReadAsStringAsync(cts.Token);
-            try
-            {
-                using JsonDocument doc = JsonDocument.Parse(body);
-                if (doc.RootElement.ValueKind == JsonValueKind.Object)
-                {
-                    foreach (string key in new[] { "version", "appVersion", "buildVersion" })
-                    {
-                        if (doc.RootElement.TryGetProperty(key, out JsonElement version)
-                            && version.ValueKind == JsonValueKind.String)
-                            return version.GetString();
-                    }
-                }
-            }
-            catch (JsonException)
-            {
-                // Some builds return plain text; fall through to semver extraction.
-            }
-            Match match = Regex.Match(body, @"v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.]+)?", RegexOptions.CultureInvariant);
-            return match.Success ? match.Value : null;
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch
-        {
-            return null;
-        }
     }
 
     private async Task<LatestReleaseInfo?> FetchMetaTubeLatestAsync(HttpClient client, CancellationToken token)

@@ -25,6 +25,10 @@ function taskStatusBadge(status: string): { label: string; tone: 'success' | 'wa
   if (status === 'Completed') return { label: '已完成', tone: 'success' }
   if (status === 'CompletedWithErrors' || status === 'CompletedWithWarnings' || status === 'NoResult') return { label: status === 'NoResult' ? '无新增' : '部分完成', tone: 'warning' }
   if (status === 'Failed' || status === 'Blocked') return { label: status === 'Blocked' ? '受阻' : '失败', tone: 'error' }
+  if (status === 'Preparing') return { label: '准备中', tone: 'info' }
+  if (status === 'Cancelling') return { label: '正在取消', tone: 'warning' }
+  if (status === 'Cancelled') return { label: '已取消', tone: 'neutral' }
+  if (status === 'Paused') return { label: '已暂停', tone: 'warning' }
   if (status === 'Running' || status === 'Pending' || status === 'Retrying') return { label: '进行中', tone: 'info' }
   return { label: status, tone: 'neutral' }
 }
@@ -75,7 +79,7 @@ export default function AiProvidersPage() {
     Promise.all([
       bridge.aiProviderStatus(),
       bridge.allSettings(true).catch(() => undefined),
-      bridge.tasksPage(6, 0, 'all', 'WebEnrich').catch(() => ({ items: [] as TaskItem[], total: 0 })),
+      bridge.tasksPage(8, 0, 'all', 'WebEnrich,AiBatchTranslate,AiActorDuplicateScan,AiActorRecommendFilter').catch(() => ({ items: [] as TaskItem[], total: 0 })),
       bridge.smartOrganization('metadata', 1).catch(() => undefined),
       bridge.aiUsageStats().catch(() => undefined),
     ])
@@ -172,10 +176,10 @@ export default function AiProvidersPage() {
     },
     {
       key: 'translate',
-      title: '批量标题 / 简介翻译',
-      description: '对日/英外语片名与简介执行轻量纯翻译（不额外联网），自动将原外语片名保留至原片名字段。',
+      title: 'AI 一键翻译（影片标题 / 简介）',
+      description: '一键将外语影片标题与简介翻译为简体中文（自动保留原片名，后台持久执行）。',
       icon: <TranslateRoundedIcon fontSize="small"/>,
-      actionText: '打开批量翻译',
+      actionText: '打开一键翻译',
       onClick: () => setBatchTranslateOpen(true),
     },
     {

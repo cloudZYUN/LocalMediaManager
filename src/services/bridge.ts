@@ -4,17 +4,25 @@ import { selectLocalSaveLocation, writeLocalDownload } from '@/services/desktopF
 import { normalizeBridgeErrorMessage, readSuccessfulJson } from '@/services/bridgeResponse'
 import { configurePerformanceEventSink, performanceDiagnosticsEnabled, performanceOperationHeaders, recordPerformanceEvent, type PerformanceEvent } from '@/services/performanceDiagnostics'
 import { createAbortableResponseCache, isSingleMovieUserStatePath, isUserStateOrPlaybackPath } from '@/services/bridgeRequestPolicy'
-import type { ActorAvatarRefreshResult, ActorCategory, ActorDetail, ActorDuplicateGroup, ActorLinkAllMatchedResult, ActorLinkMatchedResult, ActorMergeResult, ActorProfileCandidate, ActorProfileCompleteLaunchResult, ActorProfilePreview, ActorRecommendation, ActorRecommendationAdoptItem, ActorRecommendationAdoptResult, ActorRepairPreview, AdvancedSearchFilters, AiActorRecommendationFilterResult, AiActorRecommendationItemInput, AllEntitiesPageResult, ApplyMetadataCandidateCommand, BridgeHealth, ClearSuspectPartIndexResult, CoverCrop, DashboardResponse, DuplicateDeleteGroupCommand, DuplicateDeletePreview, DuplicateResults, EmptyActorCleanCommand, EmptyActorCleanPreview, EmptyActorCleanResult, EntityFavoriteResult, EntityPageResult, FavoriteEntityType, FilteredMovieSyncPreview, FilteredMovieSyncResult, GlobalSearchResult, ImageAsset, ImageCacheCleanupResult, ImageCachePreview, ImageCacheRebuildLaunchResult, ImageDisplaySelectionResult, ImageMutationResult, ImageTaskLaunchResult, ImpactPreview, LibraryDeletePreview, LibraryInput, LibraryMissingCleanupPreview, LibraryMissingCleanupResult, LibraryMutationResult, MaintenanceReport, MediaItem, MediaLibrary, MediaPageResult, MetadataCandidateSearchResult, MetadataOverview, MetadataRepairLaunchResult, MetadataRepairPreview, MetadataRepairScanCommand, MovieDetail, MovieMetadataEditorSaveCommand, MovieMetadataEditorSaveResult, MovieMetadataEditorState, MovieMetadataFilenameParseResult, MovieMetadataNfoImportDraft, MovieMetadataNfoPreview, MovieNumberUpdateResult, MultiFileDuplicateResults, MultiFileVisualVerifyResult, MutationResult, NeighborResult, NfoMutationResult, NfoPreview, OrganizerAiShortenResponse, OrganizerLaunchResult, OrganizerLearnRule, OrganizerPreview, PlatformOpenResult, PlaybackRecordCommand, PlaybackSource, RandomMovieResult, RenameKeptDuplicateCommand, RenameKeptDuplicateResult, SafeDeleteLaunchResult, SafeDeletePreview, SafeDeletePreviewCommand, ScanLaunchResult, SeekPreviewInfo, ServerInfo, SmartOrganizationCategoryKey, SmartOrganizationReport, TaskCleanupResult, TaskItem, TaskLogItem, TaskMutationResult, VideoSubtitleList, VisualDuplicateStatus } from '@/types/media'
+import type { ActorAvatarRefreshResult, ActorCategory, ActorDemoteResult, ActorDetail, ActorDuplicateGroup, ActorLinkAllMatchedResult, ActorLinkMatchedResult, ActorMergeResult, ActorMovieRecalibrationLatestState, ActorMovieRecalibrationPreview, ActorMovieRecalibrationStartResult, ActorProfileCandidate, ActorProfileCompleteLaunchResult, ActorProfilePollutionPreview, ActorProfilePollutionRepairCommand, ActorProfilePollutionRepairResult, ActorProfilePreview, ActorRecommendation, ActorRecommendationAdoptItem, ActorRecommendationAdoptResult, ActorRepairPreview, ActorUnlinkMoviesResult, AdvancedSearchFilters, AiActorRecommendationFilterResult, AiActorRecommendationItemInput, AllEntitiesPageResult, ApplyMetadataCandidateCommand, BridgeHealth, ClearSuspectPartIndexResult, CoverCrop, DashboardResponse, DuplicateDeleteGroupCommand, DuplicateDeletePreview, DuplicateResults, EmptyActorCleanCommand, EmptyActorCleanPreview, EmptyActorCleanResult, EntityFavoriteResult, EntityPageResult, FavoriteEntityType, FilteredMovieSyncPreview, FilteredMovieSyncResult, GlobalSearchResult, ImageAsset, ImageCacheCleanupResult, ImageCachePreview, ImageCacheRebuildLaunchResult, ImageDisplaySelectionResult, ImageMutationResult, ImageTaskLaunchResult, ImpactPreview, LibraryDeletePreview, LibraryInput, LibraryMissingCleanupPreview, LibraryMissingCleanupResult, LibraryMutationResult, MaintenanceReport, MediaItem, MediaLibrary, MediaPageResult, MetadataCandidateSearchResult, MetadataOverview, MetadataRepairLaunchResult, MetadataRepairPreview, MetadataRepairScanCommand, MisclassifiedCustomActorPreview, MislinkedActorMoviesPreview, MislinkedActorMoviesUnlinkCommand, MislinkedActorMoviesUnlinkResult, MovieDetail, MovieMetadataEditorSaveCommand, MovieMetadataEditorSaveResult, MovieMetadataEditorState, MovieMetadataFilenameParseResult, MovieMetadataNfoImportDraft, MovieMetadataNfoPreview, MovieNumberUpdateResult, MultiFileDuplicateResults, MultiFileVisualVerifyResult, MutationResult, NeighborResult, NfoMutationResult, NfoPreview, OrganizerAiShortenResponse, OrganizerLaunchResult, OrganizerLearnRule, OrganizerPreview, PlatformOpenResult, PlaybackRecordCommand, PlaybackSource, RandomMovieResult, RenameKeptDuplicateCommand, RenameKeptDuplicateResult, SafeDeleteLaunchResult, SafeDeletePreview, SafeDeletePreviewCommand, ScanLaunchResult, SeekPreviewInfo, ServerInfo, SmartOrganizationCategoryKey, SmartOrganizationReport, TaskCleanupResult, TaskItem, TaskLogItem, TaskMutationResult, VideoSubtitleList, VisualDuplicateStatus } from '@/types/media'
 import type {
   AiActorDuplicateLatestState,
   AiActorDuplicateStartResult,
   AiActorDuplicateSuggestionResult,
+  AiActorRecommendFilterLatestState,
+  AiActorRecommendFilterStartResult,
+  ActorLinkFoldersResult,
+  DirectWebAccessStatus,
+  LibraryFolderOption,
   SyncBatchLaunchResult,
   SyncBatchProgress,
 } from '@/types/media'
 import type {
   AiActorProfileCompleteResult,
+  AiBatchTranslateLatestState,
   AiBatchTranslateResult,
+  AiBatchTranslateStartResult,
+  AiBatchTranslateTaskStartCommand,
   AiModelListResult,
   AiMovieEnrichApplyCommand,
   AiMovieEnrichApplyResult,
@@ -23,12 +31,12 @@ import type {
   AiNaturalSearchParseResult,
   AiProviderSettings,
   AiProviderStatus,
+  AiUntranslatedActorsPage,
   AiUntranslatedMoviesPage,
   AiUsageStatsSnapshot,
   AiVisionLookupResult,
   AutoProxyStatus,
   JavBusSettings,
-  JavinizerSettings,
   ProviderNetworkSettings,
   StorageLayoutMigrationLaunchResult,
   StorageLayoutMigrationPreview,
@@ -461,7 +469,6 @@ export const bridge = {
   syncAmaneCookies: () => request<AmaneCookieSyncResult>('/api/settings/providers/amane/sync-cookies', { method: 'POST' }, true, 20_000),
   testAmaneCookies: (command?: AmaneCookieTestCommand) => request<AmaneCookieTestResult>('/api/settings/providers/amane/test-cookies', { method: 'POST', body: JSON.stringify(command ?? {}) }, true, 45_000),
   testAmane: (value: AmaneSettings) => request<ProviderConnectionResult>('/api/settings/providers/amane/test', { method: 'POST', body: JSON.stringify(value) }, true, 60_000),
-  testJavinizer: (value: JavinizerSettings) => request<ProviderConnectionResult>('/api/settings/providers/javinizer/test', { method: 'POST', body: JSON.stringify(value) }, true, 60_000),
   aiProviderStatus: () => cachedGet('/api/settings/providers/ai/status', 15_000, () => request<AiProviderStatus>('/api/settings/providers/ai/status')),
   aiUsageStats: () => request<AiUsageStatsSnapshot>('/api/ai/usage-stats', undefined, true, 15_000, undefined, false),
   resetAiUsageStats: () => request<AiUsageStatsSnapshot>('/api/ai/usage-stats/reset', { method: 'POST' }),
@@ -480,8 +487,20 @@ export const bridge = {
     const suffix = qs.toString()
     return request<AiUntranslatedMoviesPage>(`/api/ai/translate/candidates${suffix ? `?${suffix}` : ''}`, undefined, true, 60_000, undefined, false)
   },
+  aiTranslateActorCandidates: (params?: { query?: string; limit?: number; offset?: number }) => {
+    const qs = new URLSearchParams()
+    if (params?.query) qs.set('query', params.query)
+    if (params?.limit != null) qs.set('limit', String(params.limit))
+    if (params?.offset != null) qs.set('offset', String(params.offset))
+    const suffix = qs.toString()
+    return request<AiUntranslatedActorsPage>(`/api/ai/translate/actor-candidates${suffix ? `?${suffix}` : ''}`, undefined, true, 60_000, undefined, false)
+  },
   aiTranslateBatch: (command: { movieIds: number[]; translateTitle?: boolean; translateDescription?: boolean }, signal?: AbortSignal) =>
     request<AiBatchTranslateResult>('/api/ai/translate/batch', { method: 'POST', body: JSON.stringify({ movieIds: command.movieIds, translateTitle: command.translateTitle ?? true, translateDescription: command.translateDescription ?? true }) }, true, 180_000, signal, false),
+  startAiBatchTranslate: (command: AiBatchTranslateTaskStartCommand) =>
+    request<AiBatchTranslateStartResult>('/api/ai/translate/batch/start', { method: 'POST', body: JSON.stringify(command) }, true, 60_000, undefined, false),
+  getLatestAiBatchTranslate: (signal?: AbortSignal) =>
+    request<AiBatchTranslateLatestState>('/api/ai/translate/batch/latest', undefined, true, 30_000, signal, false),
   aiCompleteActorProfile: (actorId: number) => request<AiActorProfileCompleteResult>(`/api/actors/${actorId}/ai/complete-profile`, { method: 'POST' }, true, 120_000),
   visionLookupMovieCode: (movieId: number, imageIds: number[]) => request<AiVisionLookupResult>(`/api/videos/${movieId}/ai/vision-lookup`, { method: 'POST', body: JSON.stringify({ imageIds }) }, true, 310_000),
   suggestAiActorDuplicates: (query?: string, limit = 100, offset = 0, signal?: AbortSignal) => {
@@ -675,7 +694,7 @@ export const bridge = {
   sidecarImportStatus: (taskId: number, signal?: AbortSignal) => request<import('@/types/media').SidecarImportTaskStatus>(`/api/metadata/sidecar-import/${taskId}`, undefined, true, bridgeRequestTimeoutMs, signal),
   cancelSidecarImport: (taskId: number) => request<TaskMutationResult>(`/api/metadata/sidecar-import/${taskId}/cancel`, { method: 'POST' }),
   enqueueWebEnrich: (movieIds: number[], skipAttempted = false) => request<{ count: number; taskIds: number[]; message: string; skippedAttempted?: number }>('/api/metadata/web-enrich', { method: 'POST', body: JSON.stringify({ movieIds, skipAttempted }) }),
-  syncMovie: (id: number, source?: 'Amane' | 'MetaTube' | 'Javinizer' | 'JavBus', deepRetry = false) => {
+  syncMovie: (id: number, source?: 'Amane' | 'MetaTube' | 'JavBus', deepRetry = false) => {
     const query = new URLSearchParams()
     if (source) query.set('source', source)
     if (deepRetry) query.set('deepRetry', 'true')
@@ -697,7 +716,7 @@ export const bridge = {
   fnosScraperStatus: (refresh = false, signal?: AbortSignal) => request<FnosScraperDeployStatus>(`/api/platform/fnos/scrapers/status${refresh ? '?refresh=true' : ''}`, undefined, true, bridgeRequestTimeoutMs, signal),
   fnosScraperAction: (command: FnosScraperDeployCommand) => request<FnosScraperDeployStatus>('/api/platform/fnos/scrapers/action', { method: 'POST', body: JSON.stringify(command) }),
   fnosScraperSyncSettings: () => request<FnosScraperSettingsSyncResult>('/api/platform/fnos/scrapers/sync-settings', { method: 'POST' }),
-  getFnosScraperLogs: (service: 'amane' | 'metatube' | 'javinizer' | string, tail = 50, signal?: AbortSignal) =>
+  getFnosScraperLogs: (service: 'amane' | 'metatube' | string, tail = 50, signal?: AbortSignal) =>
     request<FnosScraperLogs>(`/api/platform/fnos/scrapers/logs?${new URLSearchParams({ service, tail: String(Math.max(1, Math.min(200, tail))) })}`, { signal }),
   mediaDirectories: (path = '/media') => request<MediaDirectoryListing>(`/api/media-directories?${new URLSearchParams({ path })}`),
   createLibrary: (value: LibraryInput) => request<LibraryMutationResult>('/api/libraries', { method: 'POST', body: JSON.stringify(value) }),
@@ -749,9 +768,10 @@ export const bridge = {
       body: JSON.stringify({ favorite }),
     }),
   actor: (id: number) => request<ActorDetail>(`/api/actors/${id}`),
-  actorProfilePreview: (id: number, source?: 'Minnano' | 'Wikipedia JP') => request<ActorProfilePreview>(`/api/actors/${id}/profile-preview${source ? `?${new URLSearchParams({ source })}` : ''}`),
+  actorProfilePreview: (id: number, source?: 'Minnano' | 'Wikipedia JP') => request<ActorProfilePreview>(`/api/actors/${id}/profile-preview${source ? `?${new URLSearchParams({ source })}` : ''}`, undefined, true, 90_000),
   applyActorProfile: (id: number, candidate: ActorProfileCandidate) => request<{ actorId: number; updatedFields: string[]; conflicts: string[] }>(`/api/actors/${id}/profile-apply`, { method: 'POST', body: JSON.stringify(candidate) }),
   completeActorProfiles: (allActors = false, search = '', limit = 24) => request<ActorProfileCompleteLaunchResult>('/api/actors/profile-complete', { method: 'POST', body: JSON.stringify({ search, limit, allActors }) }),
+  completeSingleActorProfile: (actorId: number) => request<ActorProfileCompleteLaunchResult>('/api/actors/profile-complete', { method: 'POST', body: JSON.stringify({ actorId }) }),
   refreshActorAvatar: (id: number) => request<ActorAvatarRefreshResult>(`/api/actors/${id}/avatar/refresh`, { method: 'POST' }, true, 60_000),
   advancedSearch: (filters: AdvancedSearchFilters, signal?: AbortSignal) => {
     const path = `/api/search/advanced?${searchParams(filters)}`
@@ -988,7 +1008,7 @@ export const bridge = {
   updateActorCategory: (id: number, name: string) => request<MutationResult>(`/api/actor-categories/${id}`, { method: 'PUT', body: JSON.stringify({ name }) }),
   reorderActorCategory: (id: number, sortOrder: number) => request<MutationResult>(`/api/actor-categories/${id}/order`, { method: 'PUT', body: JSON.stringify({ sortOrder }) }),
   deleteActorCategory: (id: number) => request<MutationResult>(`/api/actor-categories/${id}`, { method: 'DELETE' }),
-  createActor: (value: { name: string; alias?: string; gender?: number; birthDate?: string; description?: string; categoryId?: number; linkMovieIds?: number[]; autoLinkMatchedMovies?: boolean }) =>
+  createActor: (value: { name: string; alias?: string; gender?: number; birthDate?: string; description?: string; categoryId?: number; linkMovieIds?: number[]; autoLinkMatchedMovies?: boolean; folderPaths?: string[]; folders?: Array<{ libraryId?: number; folderPath: string }> }) =>
     request<MutationResult & { id: number; promoted: boolean; linkedMovies: number }>('/api/actors', { method: 'POST', body: JSON.stringify(value) }),
   updateActor: (actorId: number, value: {
     name: string
@@ -1013,19 +1033,55 @@ export const bridge = {
   mergeActors: (sourceActorIds: number[], targetName: string, categoryId?: number) => request<ActorMergeResult>('/api/actors/merge', { method: 'POST', body: JSON.stringify({ sourceActorIds, targetName, categoryId }) }),
   actorDuplicates: () => request<ActorDuplicateGroup[]>('/api/actors/duplicates'),
   linkActorMatchedMovies: (actorId: number) => request<ActorLinkMatchedResult>(`/api/actors/${actorId}/link-matched`, { method: 'POST' }),
+  actorLibraryFolders: (query = '', limit = 300) => {
+    const params = new URLSearchParams({ limit: String(limit) })
+    if (query.trim()) params.set('query', query.trim())
+    return request<LibraryFolderOption[]>(`/api/actors/library-folders?${params}`, undefined, true, 30_000, undefined, false)
+  },
+  linkActorFolders: (actorId: number, folders: Array<{ libraryId?: number; folderPath: string }> | string[]) => {
+    const body = folders.length > 0 && typeof folders[0] === 'string'
+      ? { folderPaths: folders as string[] }
+      : { folders: folders as Array<{ libraryId?: number; folderPath: string }> }
+    return request<ActorLinkFoldersResult>(`/api/actors/${actorId}/link-folders`, { method: 'POST', body: JSON.stringify(body) }, true, 60_000)
+  },
+  directWebAccessStatus: () => request<DirectWebAccessStatus>('/api/settings/direct-web', undefined, true, 15_000, undefined, false),
+  setDirectWebAccess: (enabled: boolean) =>
+    request<DirectWebAccessStatus>('/api/settings/direct-web', { method: 'PUT', body: JSON.stringify({ enabled }) }, true, 15_000),
   linkAllCustomActorsMatchedMovies: () => request<ActorLinkAllMatchedResult>('/api/actors/link-matched-all', { method: 'POST' }, true, 60_000),
   previewDeleteActor: (actorId: number) => request<ImpactPreview>(`/api/actors/${actorId}/delete-preview`),
   deleteActor: (actorId: number, confirmationToken: string, unlinkMovies = false) => request<MutationResult>(`/api/actors/${actorId}/delete`, { method: 'POST', body: JSON.stringify({ confirmationToken, unlinkMovies }) }),
-  previewEmptyActorsClean: (includeCustom = false, includeUserEdited = false, includeFavorites = false, includeMaleActors = false, includeDirtyNames = false) =>
+  previewEmptyActorsClean: (includeCustom = false, includeUserEdited = false, includeFavorites = false, includeMaleActors = false, includeDirtyNames = false, includeAmateurNames = false, includeShortKanaBuckets = false) =>
     request<EmptyActorCleanPreview>(`/api/actors/empty-preview?${new URLSearchParams({
       includeCustom: String(includeCustom),
       includeUserEdited: String(includeUserEdited),
       ...(includeFavorites ? { includeFavorites: 'true' } : {}),
       ...(includeMaleActors ? { includeMaleActors: 'true' } : {}),
       ...(includeDirtyNames ? { includeDirtyNames: 'true' } : {}),
+      ...(includeAmateurNames ? { includeAmateurNames: 'true' } : {}),
+      ...(includeShortKanaBuckets ? { includeShortKanaBuckets: 'true' } : {}),
     })}`, undefined, true, 60_000, undefined, false),
   cleanEmptyActors: (command: EmptyActorCleanCommand) =>
-    request<EmptyActorCleanResult>('/api/actors/empty-clean', { method: 'POST', body: JSON.stringify(command) }, true, 60_000, undefined, false),
+    request<EmptyActorCleanResult>('/api/actors/empty-clean', { method: 'POST', body: JSON.stringify(command) }, true, 60_000),
+  previewActorProfilePollution: () =>
+    request<ActorProfilePollutionPreview>('/api/actors/profile-pollution/preview', undefined, true, 60_000, undefined, false),
+  repairActorProfilePollution: (command: ActorProfilePollutionRepairCommand) =>
+    request<ActorProfilePollutionRepairResult>('/api/actors/profile-pollution/repair', { method: 'POST', body: JSON.stringify(command) }, true, 60_000),
+  unlinkActorMovies: (actorId: number, movieIds: number[]) =>
+    request<ActorUnlinkMoviesResult>(`/api/actors/${actorId}/unlink-movies`, { method: 'POST', body: JSON.stringify({ movieIds }) }, true, 60_000),
+  previewMislinkedActorMovies: () =>
+    request<MislinkedActorMoviesPreview>('/api/actors/maintenance/mislinked-movies/preview', undefined, true, 60_000, undefined, false),
+  unlinkMislinkedActorMovies: (command: MislinkedActorMoviesUnlinkCommand) =>
+    request<MislinkedActorMoviesUnlinkResult>('/api/actors/maintenance/mislinked-movies/unlink', { method: 'POST', body: JSON.stringify(command) }, true, 60_000),
+  previewActorMovieRecalibration: () =>
+    request<ActorMovieRecalibrationPreview>('/api/actors/maintenance/recalibrate-movies/preview', undefined, true, 60_000, undefined, false),
+  startActorMovieRecalibration: (actorIds?: number[], includeAllSuspects = false) =>
+    request<ActorMovieRecalibrationStartResult>('/api/actors/maintenance/recalibrate-movies/start', { method: 'POST', body: JSON.stringify({ actorIds, includeAllSuspects }) }, true, 30_000),
+  getLatestActorMovieRecalibration: (signal?: AbortSignal) =>
+    request<ActorMovieRecalibrationLatestState>('/api/actors/maintenance/recalibrate-movies/latest', undefined, true, 30_000, signal, false),
+  previewMisclassifiedCustomActors: () =>
+    request<MisclassifiedCustomActorPreview>('/api/actors/maintenance/misclassified-custom/preview', undefined, true, 60_000, undefined, false),
+  demoteActorsToStandard: (actorIds: number[]) =>
+    request<ActorDemoteResult>('/api/actors/demote-to-standard', { method: 'POST', body: JSON.stringify({ actorIds }) }, true, 60_000),
   actorRecommendations: (movieId?: number, limit = 80) => {
     const query = new URLSearchParams({ limit: String(limit) })
     if (movieId) query.set('movieId', String(movieId))
@@ -1035,6 +1091,10 @@ export const bridge = {
   ignoreActorRecommendations: (names: string[]) => request<MutationResult>('/api/actors/recommendations/ignore', { method: 'POST', body: JSON.stringify({ names }) }),
   clearIgnoredActorRecommendations: () => request<MutationResult>('/api/actors/recommendations/ignore', { method: 'DELETE' }),
   aiFilterActorRecommendations: (items: AiActorRecommendationItemInput[], signal?: AbortSignal) => request<AiActorRecommendationFilterResult>('/api/actors/recommendations/ai-filter', { method: 'POST', body: JSON.stringify({ items }) }, true, 120_000, signal, false),
+  aiFilterActorRecommendationsStart: (items: AiActorRecommendationItemInput[]) =>
+    request<AiActorRecommendFilterStartResult>('/api/actors/recommendations/ai-filter/start', { method: 'POST', body: JSON.stringify({ items }) }, true, 30_000, undefined, false),
+  aiFilterActorRecommendationsLatest: (signal?: AbortSignal) =>
+    request<AiActorRecommendFilterLatestState>('/api/actors/recommendations/ai-filter/latest', undefined, true, 30_000, signal, false),
   setMovieActors: (movieId: number, actorIds: number[]) => request<MutationResult>(`/api/videos/${movieId}/actors`, { method: 'PUT', body: JSON.stringify({ actorIds }) }),
   setPrimaryMediaFile: (movieId: number, mediaFileId: number) => request<MutationResult>(`/api/videos/${movieId}/media-files/${mediaFileId}/primary`, { method: 'PUT' }),
   personalRecommendations: (limit = 12, excludeIds: number[] = []) => {

@@ -39,7 +39,10 @@ const taskNames: Record<string, string> = {
   AI: 'AI 任务',
   ActorRepair: '演员修复',
   ActorProfileComplete: '演员资料补全',
+  ActorMovieRecalibration: '按番号校正演员关联',
   AiActorDuplicateScan: 'AI 演员查重',
+  AiActorRecommendFilter: '推荐演员 AI 去噪',
+  AiBatchTranslate: 'AI 一键翻译',
   MetadataCompletion: '元数据补全',
   MetadataRepair: '元数据修复预演',
   SidecarImport: '导入 MDCX/Emby 资料',
@@ -76,7 +79,10 @@ const sourceNames: Record<string, string> = {
   ImageCacheRebuild: '图片缓存',
   GeneratedCover: 'FFmpeg / 本地 AI',
   ActorProfileComplete: '演员资料',
+  ActorMovieRecalibration: '权威番号校验',
   AiActorDuplicateScan: 'AI 查重',
+  AiActorRecommendFilter: 'AI 去噪',
+  AiBatchTranslate: 'AI 翻译',
   MetadataCompletion: '多源元数据引擎',
   SidecarImport: '本地 NFO/图片',
   WebEnrich: 'AI 补全',
@@ -193,10 +199,27 @@ function formatTaskLogMessage(message: string) {
   const providerDetail = providerDetailRegex.exec(message)
   if (providerDetail) return `请求数据源详情：数据源=${providerDetail[1]}；外部编号=${providerDetail[2]}`
 
-  return taskLogReplacements.reduce((value, [pattern, replacement]) => value.replace(pattern, replacement), message)
+  const dbMergeMatch = /^数据库合并：(\{.*\})$/.exec(message.trim())
+  if (dbMergeMatch) {
+    return `数据库合并：${formatTaskResultSummary(dbMergeMatch[1])}`
+  }
+
+  const normalized = taskLogReplacements.reduce((value, [pattern, replacement]) => value.replace(pattern, replacement), message)
+    .replace(/^\[Final\]\s*/, '')
     .replace(taskLogTokenRegex, value => numberLogEmptyLabels[value] ?? value)
     .replace(/SQLite Error 19:\s*'UNIQUE constraint failed: MediaFiles\.MovieId, MediaFiles\.NormalizedPath'\.?/gi,
       '同目录存在仅大小写不同的同名文件，请删除多余副本或将其中一个改名后重新扫描')
+  return localizeMetadataText(normalized)
+}
+
+function labelForLogLevel(level: string): string {
+  switch (level) {
+    case 'Info': return '信息'
+    case 'Warning': return '警告'
+    case 'Error': return '错误'
+    case 'Debug': return '调试'
+    default: return level
+  }
 }
 
 const preferredTypeOptions: TaskTypeOption[] = [
@@ -204,7 +227,10 @@ const preferredTypeOptions: TaskTypeOption[] = [
   { value: 'Sync', label: '同步信息', types: ['Sync'] },
   { value: 'WebEnrich', label: 'AI 补全', types: ['WebEnrich'] },
   { value: 'ActorProfileComplete', label: '演员资料补全', types: ['ActorProfileComplete'] },
+  { value: 'ActorMovieRecalibration', label: '按番号校正演员关联', types: ['ActorMovieRecalibration'] },
   { value: 'AiActorDuplicateScan', label: 'AI 演员查重', types: ['AiActorDuplicateScan'] },
+  { value: 'AiActorRecommendFilter', label: '推荐演员 AI 去噪', types: ['AiActorRecommendFilter'] },
+  { value: 'AiBatchTranslate', label: 'AI 一键翻译', types: ['AiBatchTranslate'] },
   { value: 'Scan', label: '扫描影片', types: ['Scan'] },
   { value: 'Screenshot', label: '生成截图', types: ['Screenshot'] },
   { value: 'GeneratedCover', label: '备用封面生成', types: ['GeneratedCover'] },
@@ -564,7 +590,7 @@ export default function TasksPage() {
     <Dialog open={bulkAction === 'cancel'} onClose={busy ? undefined : () => setBulkAction(undefined)} fullWidth maxWidth="sm"><DialogTitle>清除执行中的任务</DialogTitle><DialogContent dividers><Alert severity="warning">将快速停止当前筛选结果中的 {activeCount} 个执行中任务，包括等待中和排队中的任务。历史记录会保留，首页孤立资源请单独处理。</Alert></DialogContent><DialogActions><Button onClick={() => setBulkAction(undefined)} disabled={busy !== undefined}>返回</Button><Button color="error" variant="contained" onClick={() => void cancelVisible()} disabled={busy !== undefined || activeCount === 0}>确认清除</Button></DialogActions></Dialog>
     <Dialog open={bulkAction === 'cleanup'} onClose={busy ? undefined : () => { setBulkAction(undefined); setCleanupTarget(undefined) }} fullWidth maxWidth="sm"><DialogTitle>{cleanupTarget === 'preview' ? '丢弃预演计划' : cleanupTarget === 'pending' ? '清除未开始任务' : cleanupTarget === 'all-tasks' ? '清除所有任务' : '清除终态任务'}</DialogTitle><DialogContent dividers><Alert severity="warning">{cleanupTarget === 'preview' ? `将丢弃 ${previewCount} 个尚未执行的预演计划，每次最多处理 250 个；有资源保护或恢复记录的计划保留。不会修改影片和元数据。` : cleanupTarget === 'pending' ? `将清除 ${pendingCount} 个等待中、排队中或尚未开始的任务。正在执行的任务不会被直接删除。` : cleanupTarget === 'all-tasks' ? '将清除所有已结束任务和未开始任务，包括已完成、错误、已取消、排队和等待中的记录；正在执行或仍有恢复依赖的任务会保留。' : `将清除所有终态任务记录和对应日志；执行中和仍有恢复或快照依赖的任务会保留。`}</Alert></DialogContent><DialogActions><Button onClick={() => { setBulkAction(undefined); setCleanupTarget(undefined) }} disabled={busy !== undefined}>返回</Button><Button color="error" variant="contained" onClick={() => void cleanup()} disabled={busy !== undefined || (cleanupTarget === 'preview' ? previewCount === 0 : cleanupTarget === 'pending' ? pendingCount === 0 : cleanupTarget === 'all-tasks' ? !counts.length : terminalCount === 0)}>{cleanupTarget === 'preview' ? '确认丢弃' : '确认清除'}</Button></DialogActions></Dialog>
   <Dialog open={Boolean(deleteTarget)} onClose={busy ? undefined : () => setDeleteTarget(undefined)} fullWidth maxWidth="sm"><DialogTitle>{isDisposablePreview(deleteTarget) ? '丢弃预检计划？' : '删除任务记录'}</DialogTitle><DialogContent dividers><Alert severity="warning">{isDisposablePreview(deleteTarget) ? '将丢弃这次未执行的预检计划，不会修改影片、图片、NFO、媒体文件或用户数据。' : '将“'+deleteTarget?.name+'”从任务中心移除。若记录仍被资源保护、孤立资源快照或文件恢复流程引用，系统会保留底层恢复数据和日志，仅隐藏任务历史。活动任务不会被删除，媒体文件和数据库业务数据不受影响。'}</Alert></DialogContent><DialogActions><Button onClick={() => setDeleteTarget(undefined)} disabled={busy !== undefined}>返回</Button><Button color="error" variant="contained" onClick={() => void deleteTask()} disabled={busy !== undefined}>{isDisposablePreview(deleteTarget) ? '丢弃预检' : '删除记录'}</Button></DialogActions></Dialog>
-    <Dialog open={Boolean(logs)} onClose={() => { logsAbortRef.current?.abort(); setLogs(undefined) }} fullWidth maxWidth="md"><DialogTitle>任务日志 · {logs ? labelForTaskName(logs.task) : ''}</DialogTitle><DialogContent dividers>{logs?.error && <Alert severity="error" sx={{ mb: 1.5 }}>{logs.error}</Alert>}{!logs?.items ? <Box sx={{ minHeight: 180, display: 'grid', placeItems: 'center' }}><CircularProgress/></Box> : logs.items.length === 0 ? <EmptyState title="暂无日志" description="该任务没有持久日志记录。"/> : <Stack spacing={1}>{logs.items.map(log => <Box key={log.id} sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '160px 80px minmax(0,1fr)' }, gap: 1.5, py: 1, borderBottom: 1, borderColor: 'divider' }}><Typography variant="caption" color="text.secondary">{formatDate(log.createdAt)}</Typography><TaskStatusBadge status={log.level}/><Typography variant="body2" sx={{ overflowWrap: 'anywhere', wordBreak: 'break-word', whiteSpace: 'pre-wrap', minWidth: 0 }}>{formatTaskLogMessage(log.message)}</Typography></Box>)}</Stack>}</DialogContent><DialogActions><Button startIcon={<ContentCopyRoundedIcon/>} disabled={!logs?.items?.length} onClick={() => { if (!logs?.items?.length) return; const text = logs.items.map(log => `[${formatDate(log.createdAt)}] [${log.level}] ${formatTaskLogMessage(log.message)}`).join('\n'); void copyTextToClipboard(text).then((copied) => { if (copied) showToast({ message: '已复制任务日志', severity: 'success' }); else showToast({ message: '复制日志失败', severity: 'error' }) }) }}>复制全部日志</Button><Button disabled={!logs?.items?.length || logs.hasMore === false} onClick={async () => { if (!logs?.items?.length) return; const id = logs.task.id; try { const older = await bridge.taskLogs(id, 200, undefined, logs.items[0].id); setLogs(current => current?.task.id === id ? { ...current, items: [...older, ...(current.items ?? [])], hasMore: older.length >= 200 } : current) } catch (reason) { setLogs(current => current?.task.id === id ? { ...current, error: (reason as Error).message } : current) } }}>加载更早日志</Button><Button onClick={() => { logsAbortRef.current?.abort(); setLogs(undefined) }}>关闭</Button></DialogActions></Dialog>
+    <Dialog open={Boolean(logs)} onClose={() => { logsAbortRef.current?.abort(); setLogs(undefined) }} fullWidth maxWidth="md"><DialogTitle>任务日志 · {logs ? labelForTaskName(logs.task) : ''}</DialogTitle><DialogContent dividers>{logs?.error && <Alert severity="error" sx={{ mb: 1.5 }}>{logs.error}</Alert>}{!logs?.items ? <Box sx={{ minHeight: 180, display: 'grid', placeItems: 'center' }}><CircularProgress/></Box> : logs.items.length === 0 ? <EmptyState title="暂无日志" description="该任务没有持久日志记录。"/> : <Stack spacing={1}>{logs.items.map(log => <Box key={log.id} sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '160px 80px minmax(0,1fr)' }, gap: 1.5, py: 1, borderBottom: 1, borderColor: 'divider' }}><Typography variant="caption" color="text.secondary">{formatDate(log.createdAt)}</Typography><TaskStatusBadge status={log.level}/><Typography variant="body2" sx={{ overflowWrap: 'anywhere', wordBreak: 'break-word', whiteSpace: 'pre-wrap', minWidth: 0 }}>{formatTaskLogMessage(log.message)}</Typography></Box>)}</Stack>}</DialogContent><DialogActions><Button startIcon={<ContentCopyRoundedIcon/>} disabled={!logs?.items?.length} onClick={() => { if (!logs?.items?.length) return; const text = logs.items.map(log => `[${formatDate(log.createdAt)}] [${labelForLogLevel(log.level)}] ${formatTaskLogMessage(log.message)}`).join('\n'); void copyTextToClipboard(text).then((copied) => { if (copied) showToast({ message: '已复制任务日志', severity: 'success' }); else showToast({ message: '复制日志失败', severity: 'error' }) }) }}>复制全部日志</Button><Button disabled={!logs?.items?.length || logs.hasMore === false} onClick={async () => { if (!logs?.items?.length) return; const id = logs.task.id; try { const older = await bridge.taskLogs(id, 200, undefined, logs.items[0].id); setLogs(current => current?.task.id === id ? { ...current, items: [...older, ...(current.items ?? [])], hasMore: older.length >= 200 } : current) } catch (reason) { setLogs(current => current?.task.id === id ? { ...current, error: (reason as Error).message } : current) } }}>加载更早日志</Button><Button onClick={() => { logsAbortRef.current?.abort(); setLogs(undefined) }}>关闭</Button></DialogActions></Dialog>
   </WorkspacePage>
 }
 
@@ -747,6 +773,8 @@ function labelForProvider(task: TaskItem) {
   const raw = task.provider?.trim() ?? ''
   if (!raw) return sourceNames[task.type] || '本地任务'
   if (task.type === 'Scan' && scanProviderNames[raw]) return scanProviderNames[raw]
+  if (raw === 'Auto') return '自动选择'
+  if (raw === 'Direct') return '直连'
   if (raw === 'Composite') return '多源聚合'
   if (raw === 'LocalSidecar') return '本地 NFO/图片'
   if (task.type === 'SidecarImport' && /^[A-Za-z0-9._-]+$/.test(raw)) return '本地 NFO/图片'

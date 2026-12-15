@@ -346,7 +346,6 @@ public sealed partial class MetadataSyncExecutor
                             || configuredSettings.PreferredSource.Equals(name, StringComparison.OrdinalIgnoreCase);
                         if (selectedSource("Amane") && configuredSettings.Amane.Enabled && !settings.Amane.Enabled) uncheckedSources.Add("Amane");
                         if (selectedSource("MetaTube") && configuredSettings.MetaTube.Enabled && !settings.MetaTube.Enabled) uncheckedSources.Add("MetaTube");
-                        if (selectedSource("Javinizer") && configuredSettings.Javinizer.Enabled && !settings.Javinizer.Enabled) uncheckedSources.Add("Javinizer");
                         if (selectedSource("JavBus") && configuredSettings.JavBus.Enabled && !settings.JavBus.Enabled) uncheckedSources.Add("JavBus");
                         bool useAmaneDeepScope = amaneConfigSync is not null
                             && settings.Amane.Enabled

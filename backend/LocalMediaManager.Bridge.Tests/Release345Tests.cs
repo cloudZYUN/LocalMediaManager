@@ -205,19 +205,6 @@ public sealed class Release345Tests : IDisposable
                 if (path == "/v1/movies/MGS/mgs1")
                     return JsonResponse("""{"data":{"number":"STARS-638","title":"MetaTube Mgs Title","director":"Mgs Dir"}}""", HttpStatusCode.OK);
             }
-            if (req.RequestUri.Host == "javinizer.local" && path == "/api/v1/scrape")
-            {
-                return JsonResponse("""
-                {
-                  "movie": {
-                    "id": "STARS-638",
-                    "code": "STARS-638",
-                    "title": "Javinizer Override Ignored",
-                    "series": "Javinizer Series"
-                  }
-                }
-                """, HttpStatusCode.OK);
-            }
             if (req.RequestUri.Host == "javbus.local")
             {
                 return JsonResponse("", HttpStatusCode.OK); // minimal valid handled below via HTML
@@ -250,10 +237,9 @@ public sealed class Release345Tests : IDisposable
         var factory = new StubHttpClientFactory(multiHandler);
         var amane = new AmaneProvider(factory);
         var metaTube = new MetaTubeProvider(factory);
-        var javinizer = new JavinizerProvider((_, _) => factory.CreateClient("Javinizer"));
         var javBus = new JavBusProvider(factory);
-        var manager = new ProviderManager([amane, metaTube, javinizer, javBus]);
-        var composite = new CompositeMetadataProvider(manager, amane, metaTube, javBus, javinizer: javinizer);
+        var manager = new ProviderManager([amane, metaTube, javBus]);
+        var composite = new CompositeMetadataProvider(manager, amane, metaTube, javBus);
 
         var logs = new List<string>();
         var deepContext = new MetadataProviderContext(
@@ -261,7 +247,6 @@ public sealed class Release345Tests : IDisposable
             new JavBusSettingsDto(true, 4, "https://javbus.local/", 30, 0, "", true, true))
         {
             Amane = new AmaneSettingsDto(true, "http://amane.local/", "tok"),
-            Javinizer = new JavinizerSettingsDto(true, "http://javinizer.local/", "jtok", 30, true, true),
             DeepRetry = true,
             EnabledHealthFields = new HashSet<string>(["title", "description", "director", "series", "studio", "actors", "genres", "poster", "fanart", "preview"], StringComparer.OrdinalIgnoreCase),
             MissingFieldsHint = new HashSet<string>(["Description", "Director", "Series", "Preview"], StringComparer.OrdinalIgnoreCase),
@@ -270,12 +255,12 @@ public sealed class Release345Tests : IDisposable
 
         ProviderMetadata? merged = await composite.GetMetadataAsync(new("Composite", "STARS-638", "STARS-638", null), deepContext, CancellationToken.None);
         Assert.NotNull(merged);
-        // Existing Amane Title was preserved, NOT overwritten by MetaTube/Javinizer/JavBus
+        // Existing Amane Title was preserved, NOT overwritten by MetaTube/JavBus
         Assert.Equal("Amane Primary Title", merged!.Title);
-        // Missing Description came from MetaTube/FANZA, Director came from MetaTube/MGS, Series came from Javinizer, Preview came from JavBus!
+        // Missing Description came from MetaTube/FANZA, Director came from MetaTube/MGS, Series & Preview came from JavBus!
         Assert.Equal("Fanza Desc", merged.Description);
         Assert.Equal("Mgs Dir", merged.Director);
-        Assert.Equal("Javinizer Series", merged.Series);
+        Assert.Equal("JavBus Series", merged.Series);
         Assert.Contains(merged.Images, i => i.Type == "Preview" && i.Url.Contains("stars638_1.jpg"));
         Assert.Contains(logs, l => l.Contains("深度同步汇总"));
 

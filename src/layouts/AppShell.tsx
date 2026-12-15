@@ -83,7 +83,7 @@ export default function AppShell(){
         const value=await bridge.health()
         if(!active)return
         consecutiveFailures=0
-        setHealth(current => current && current.version === value.version && current.status === value.status && current.writeEnabled === value.writeEnabled && current.databaseAvailable === value.databaseAvailable ? current : value)
+        setHealth(current => current && current.version === value.version && (current.devTag ?? null) === (value.devTag ?? null) && current.status === value.status && current.writeEnabled === value.writeEnabled && current.databaseAvailable === value.databaseAvailable ? current : value)
         setBridgeOnline(current => current === true ? current : true)
       } catch {
         if(!active)return
@@ -360,12 +360,12 @@ export default function AppShell(){
       <Box sx={{display:'grid',gridTemplateColumns:'max-content minmax(0,1fr)',columnGap:0.75,rowGap:0.25,alignItems:'baseline'}}>
         <Typography variant="caption" title={buildInfo.revision} sx={{fontWeight:600,color:bridgeOnline===false?'error.main':'text.secondary'}}>LMM</Typography>
         <Box sx={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:0.5,minWidth:0}}>
-          <Typography variant="caption" title={buildInfo.revision} sx={{fontWeight:600,fontVariantNumeric:'tabular-nums',overflowWrap:'anywhere',color:bridgeOnline===false?'error.main':'text.secondary'}}>{buildInfo.version}</Typography>
+          <Typography variant="caption" title={`${buildInfo.version}${buildInfo.devTag ? ` ${buildInfo.devTag}` : ''} · ${buildInfo.revision}`} sx={{fontWeight:600,fontVariantNumeric:'tabular-nums',overflowWrap:'anywhere',color:bridgeOnline===false?'error.main':'text.secondary'}}>{buildInfo.version}{buildInfo.devTag ? ` ${buildInfo.devTag}` : ''}</Typography>
           <Button
             size="small"
             color="inherit"
             onClick={() => openFeedbackPage({ template: 'choose', version: buildInfo.version, isMobile })}
-            sx={{ minWidth: 'auto', px: 0.5, py: 0, fontSize: '0.7rem', lineHeight: 1.5, color: 'text.secondary', '&:hover': { color: 'primary.main' } }}
+            sx={{ minWidth: 'auto', flexShrink: 0, px: 0.5, py: 0, fontSize: '0.7rem', lineHeight: 1.5, color: 'text.secondary', '&:hover': { color: 'primary.main' } }}
             startIcon={<FeedbackOutlinedIcon sx={{ fontSize: '13px !important' }}/>}
           >
             反馈
@@ -375,8 +375,8 @@ export default function AppShell(){
           <Typography variant="caption" title="服务暂时无响应" sx={{gridColumn:'1 / -1',fontWeight:600,color:'error.main'}}>服务无响应</Typography>
         ) : (
           <>
-            <Typography variant="caption" title={`服务 ${health?.version ?? 'unknown'} 已连接`} sx={{display:'flex',justifyContent:'space-between',fontWeight:600,color:'success.main'}}><span>服</span><span>务</span></Typography>
-            <Typography variant="caption" title={`服务 ${health?.version ?? 'unknown'} 已连接`} sx={{fontWeight:600,fontVariantNumeric:'tabular-nums',overflowWrap:'anywhere',color:'success.main'}}>{health?.version ?? 'unknown'}</Typography>
+            <Typography variant="caption" title={`服务 ${health?.version ?? 'unknown'}${health?.devTag ? ` ${health.devTag}` : ''} 已连接`} sx={{display:'flex',justifyContent:'space-between',fontWeight:600,color:'success.main'}}><span>服</span><span>务</span></Typography>
+            <Typography variant="caption" title={`服务 ${health?.version ?? 'unknown'}${health?.devTag ? ` ${health.devTag}` : ''} 已连接`} sx={{fontWeight:600,fontVariantNumeric:'tabular-nums',overflowWrap:'anywhere',color:'success.main'}}>{health?.version ?? 'unknown'}{health?.devTag ? ` ${health.devTag}` : ''}</Typography>
           </>
         )}
       </Box>

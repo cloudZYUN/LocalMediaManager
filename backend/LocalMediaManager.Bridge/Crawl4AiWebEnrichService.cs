@@ -2022,6 +2022,8 @@ public sealed class Crawl4AiWebEnrichService(
         string b = JavBusCode.Normalize(rawActual);
         if (string.IsNullOrWhiteSpace(a) || string.IsNullOrWhiteSpace(b))
             return false;
+        if (JavBusCode.CompareUncensoredDateCodes(a, b) is bool uncensoredMatch)
+            return uncensoredMatch;
         if (a.Equals(b, StringComparison.OrdinalIgnoreCase))
             return true;
 

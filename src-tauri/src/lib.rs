@@ -2166,17 +2166,8 @@ struct LocalDockerScrapersStatus {
     meta_tube_running: bool,
     meta_tube_status: String,
     meta_tube_url: String,
-    javinizer_port: u16,
-    javinizer_exists: bool,
-    javinizer_running: bool,
-    javinizer_status: String,
-    javinizer_url: String,
-    javinizer_token_ready: bool,
-    javinizer_token: String,
-    javinizer_error: String,
     amane_image_exists: bool,
     meta_tube_image_exists: bool,
-    javinizer_image_exists: bool,
     missing_images: Vec<String>,
     configured_proxy: String,
     switched_ports: Vec<SwitchedPort>,
@@ -2202,7 +2193,6 @@ struct SwitchedPort {
 
 const DEFAULT_AMANE_PORT: u16 = 18086;
 const DEFAULT_METATUBE_PORT: u16 = 8080;
-const DEFAULT_JAVINIZER_PORT: u16 = 8765;
 const LMM_RESERVED_PORTS: [u16; 3] = [47831, 8088, 47931];
 
 #[derive(Clone, Debug, Serialize)]
@@ -2210,7 +2200,6 @@ const LMM_RESERVED_PORTS: [u16; 3] = [47831, 8088, 47931];
 struct ScraperPortCheckResult {
     amane: PortCheck,
     meta_tube: PortCheck,
-    javinizer: PortCheck,
     all_valid: bool,
 }
 
@@ -2233,15 +2222,12 @@ struct LocalDockerScraperLogs {
 fn validate_local_scraper_ports(
     amane_port: Option<u16>,
     meta_tube_port: Option<u16>,
-    javinizer_port: Option<u16>,
-) -> Result<(u16, u16, u16), String> {
+) -> Result<(u16, u16), String> {
     let amane = amane_port.unwrap_or(DEFAULT_AMANE_PORT);
     let metatube = meta_tube_port.unwrap_or(DEFAULT_METATUBE_PORT);
-    let javinizer = javinizer_port.unwrap_or(DEFAULT_JAVINIZER_PORT);
     for (label, port) in [
         ("Amane", amane),
         ("MetaTube", metatube),
-        ("Javinizer", javinizer),
     ] {
         if port < 1024 {
             return Err(format!(
@@ -2249,10 +2235,10 @@ fn validate_local_scraper_ports(
             ));
         }
     }
-    if amane == metatube || amane == javinizer || metatube == javinizer {
-        return Err("Amane、MetaTube 与 Javinizer 端口不能相同。".into());
+    if amane == metatube {
+        return Err("Amane 与 MetaTube 端口不能相同。".into());
     }
-    Ok((amane, metatube, javinizer))
+    Ok((amane, metatube))
 }
 
 fn parse_excluded_port_ranges(output: &str) -> Vec<(u16, u16)> {
@@ -2298,7 +2284,7 @@ fn lmm_reserved_ports() -> HashSet<u16> {
 #[cfg(windows)]
 fn managed_container_ports() -> HashSet<u16> {
     let mut ports = HashSet::new();
-    for name in ["lmm-amane", "lmm-metatube", "lmm-javinizer"] {
+    for name in ["lmm-amane", "lmm-metatube"] {
         let Ok(out) = run_docker_command_short(None, &["port", name]) else {
             continue;
         };
@@ -2392,9 +2378,9 @@ fn evaluate_single_port(
     )
 }
 
-fn evaluate_triplet_port(
+fn evaluate_pair_port(
     port: u16,
-    all: [u16; 3],
+    all: [u16; 2],
     reserved: &HashSet<u16>,
     excluded: &[(u16, u16)],
     managed: &HashSet<u16>,
@@ -2403,48 +2389,45 @@ fn evaluate_triplet_port(
         return PortCheck {
             port,
             status: "duplicate".into(),
-            message: format!("端口 {port} 在三个刮削服务中重复，请为每个服务分配不同端口。"),
+            message: format!("端口 {port} 在刮削服务中重复，请为每个服务分配不同端口。"),
         };
     }
     evaluate_single_port(port, reserved, excluded, managed, tcp_port_is_bindable(port))
 }
 
 #[cfg(windows)]
-fn inspect_scraper_ports(ports: [u16; 3]) -> Result<ScraperPortCheckResult, String> {
+fn inspect_scraper_ports(ports: [u16; 2]) -> Result<ScraperPortCheckResult, String> {
     let reserved = lmm_reserved_ports();
     let excluded = windows_excluded_port_ranges();
     let managed = managed_container_ports();
-    let amane = evaluate_triplet_port(ports[0], ports, &reserved, &excluded, &managed);
-    let meta_tube = evaluate_triplet_port(ports[1], ports, &reserved, &excluded, &managed);
-    let javinizer = evaluate_triplet_port(ports[2], ports, &reserved, &excluded, &managed);
-    let all_valid = [&amane, &meta_tube, &javinizer]
+    let amane = evaluate_pair_port(ports[0], ports, &reserved, &excluded, &managed);
+    let meta_tube = evaluate_pair_port(ports[1], ports, &reserved, &excluded, &managed);
+    let all_valid = [&amane, &meta_tube]
         .iter()
         .all(|check| check.status == "free");
     Ok(ScraperPortCheckResult {
         amane,
         meta_tube,
-        javinizer,
         all_valid,
     })
 }
 
 fn choose_ports_with<F>(
-    initial: [u16; 3],
+    initial: [u16; 2],
     mut check: F,
-) -> ([u16; 3], Vec<SwitchedPort>)
+) -> ([u16; 2], Vec<SwitchedPort>)
 where
     F: FnMut(u16) -> PortCheck,
 {
-    let preferred: [&[u16]; 3] = [
+    let preferred: [&[u16]; 2] = [
         &[18086, 18186, 28086, 38086],
         &[8080, 18088, 28088, 38088],
-        &[8765, 18765, 28765, 38765],
     ];
-    let services = ["amane", "metatube", "javinizer"];
-    let mut selected = [0_u16; 3];
+    let services = ["amane", "metatube"];
+    let mut selected = [0_u16; 2];
     let mut used = HashSet::new();
     let mut switched = Vec::new();
-    for index in 0..3 {
+    for index in 0..2 {
         let original = initial[index];
         let first = check(original);
         let can_keep = first.status == "free" && !used.contains(&original);
@@ -2488,8 +2471,8 @@ where
 
 #[cfg(windows)]
 fn auto_switch_scraper_ports(
-    ports: [u16; 3],
-) -> Result<([u16; 3], Vec<SwitchedPort>), String> {
+    ports: [u16; 2],
+) -> Result<([u16; 2], Vec<SwitchedPort>), String> {
     let reserved = lmm_reserved_ports();
     let excluded = windows_excluded_port_ranges();
     let managed = managed_container_ports();
@@ -2557,7 +2540,6 @@ fn normalize_container_proxy_url(proxy_url: &str) -> Result<Option<String>, Stri
 fn render_local_scraper_compose_with_ports(
     amane_port: u16,
     meta_tube_port: u16,
-    javinizer_port: u16,
 ) -> String {
     format!(
         concat!(
@@ -2620,45 +2602,10 @@ fn render_local_scraper_compose_with_ports(
             "      interval: 15s\n",
             "      timeout: 5s\n",
             "      retries: 6\n",
-            "      start_period: 20s\n\n",
-            "  javinizer:\n",
-            "    image: ghcr.io/javinizer/javinizer-go:latest\n",
-            "    container_name: lmm-javinizer\n",
-            "    restart: unless-stopped\n",
-            "    labels:\n",
-            "      lmm.managed: \"true\"\n",
-            "    ports:\n",
-            "      - \"127.0.0.1:{javinizer_port}:8765\"\n",
-            "    environment:\n",
-            "      JAVINIZER_HOME: /javinizer\n",
-            "      JAVINIZER_CONFIG: /javinizer/config.yaml\n",
-            "      JAVINIZER_DB: /javinizer/javinizer.db\n",
-            "      JAVINIZER_LOG_DIR: /javinizer/logs\n",
-            "      JAVINIZER_TEMP_DIR: /javinizer/temp\n",
-            "      JAVINIZER_SETUP_TRUSTED_CIDRS: \"127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,::1/128,fc00::/7,fe80::/10\"\n",
-            "      JAVINIZER_INIT_ALLOWED_ORIGINS: \"http://localhost:{javinizer_port},http://127.0.0.1:{javinizer_port},http://host.docker.internal:{javinizer_port},http://localhost:8765,http://127.0.0.1:8765\"\n",
-            "      HTTP_PROXY: ${{SCRAPER_PROXY:-}}\n",
-            "      HTTPS_PROXY: ${{SCRAPER_PROXY:-}}\n",
-            "      ALL_PROXY: ${{SCRAPER_PROXY:-}}\n",
-            "      http_proxy: ${{SCRAPER_PROXY:-}}\n",
-            "      https_proxy: ${{SCRAPER_PROXY:-}}\n",
-            "      NO_PROXY: localhost,127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,host.docker.internal\n",
-            "      no_proxy: localhost,127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,host.docker.internal\n",
-            "      TZ: Asia/Shanghai\n",
-            "    extra_hosts:\n",
-            "      - \"host.docker.internal:host-gateway\"\n",
-            "    volumes:\n",
-            "      - \"./javinizer-data:/javinizer\"\n",
-            "    healthcheck:\n",
-            "      test: [\"CMD-SHELL\", \"wget -qO- http://127.0.0.1:8765/health >/dev/null || exit 1\"]\n",
-            "      interval: 15s\n",
-            "      timeout: 5s\n",
-            "      retries: 10\n",
-            "      start_period: 60s\n",
+            "      start_period: 20s\n",
         ),
         amane_port = amane_port,
         meta_tube_port = meta_tube_port,
-        javinizer_port = javinizer_port,
     )
 }
 
@@ -2667,7 +2614,6 @@ fn render_local_scraper_compose() -> String {
     render_local_scraper_compose_with_ports(
         DEFAULT_AMANE_PORT,
         DEFAULT_METATUBE_PORT,
-        DEFAULT_JAVINIZER_PORT,
     )
 }
 
@@ -2692,12 +2638,71 @@ fn render_local_scraper_env_with_ports(
     container_proxy: Option<&str>,
     amane_port: u16,
     meta_tube_port: u16,
-    javinizer_port: u16,
 ) -> String {
     let val = escape_compose_env_value(container_proxy.unwrap_or(""));
     format!(
-        "SCRAPER_PROXY={val}\nAMANE_PORT={amane_port}\nMETATUBE_PORT={meta_tube_port}\nJAVINIZER_PORT={javinizer_port}\n"
+        "SCRAPER_PROXY={val}\nAMANE_PORT={amane_port}\nMETATUBE_PORT={meta_tube_port}\n"
     )
+}
+
+fn cleanup_legacy_javinizer_in_stack(stack: &Path, docker_running: bool) -> bool {
+    let mut cleaned = false;
+    let compose_path = stack.join("docker-compose.yml");
+    let env_path = stack.join(".env");
+    let env_text = fs::read_to_string(&env_path).unwrap_or_default();
+    let amane_port = read_port_from_env(&env_text, "AMANE_PORT", DEFAULT_AMANE_PORT);
+    let meta_tube_port = read_port_from_env(&env_text, "METATUBE_PORT", DEFAULT_METATUBE_PORT);
+    let proxy = read_configured_proxy_from_env(&env_text);
+
+    if let Ok(compose_text) = fs::read_to_string(&compose_path) {
+        if compose_text.contains("lmm-javinizer") || compose_text.contains("\n  javinizer:") {
+            if fs::write(
+                &compose_path,
+                render_local_scraper_compose_with_ports(amane_port, meta_tube_port),
+            )
+            .is_ok()
+            {
+                cleaned = true;
+            }
+        }
+    }
+
+    if env_text.lines().any(|line| line.trim_start().starts_with("JAVINIZER_PORT=")) {
+        if fs::write(
+            &env_path,
+            render_local_scraper_env_with_ports(
+                if proxy.is_empty() { None } else { Some(proxy.as_str()) },
+                amane_port,
+                meta_tube_port,
+            ),
+        )
+        .is_ok()
+        {
+            cleaned = true;
+        }
+    }
+
+    #[cfg(windows)]
+    if docker_running {
+        if inspect_docker_container("lmm-javinizer").0 {
+            let _ = run_docker_command_short(None, &["rm", "-f", "lmm-javinizer"]);
+            cleaned = true;
+        }
+        if inspect_docker_image_exists("ghcr.io/javinizer/javinizer-go:latest") {
+            let _ = run_docker_command_short(None, &["image", "rm", "ghcr.io/javinizer/javinizer-go:latest"]);
+            cleaned = true;
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = docker_running;
+
+    let javinizer_data = stack.join("javinizer-data");
+    if javinizer_data.exists() {
+        let _ = fs::remove_dir_all(&javinizer_data);
+        cleaned = true;
+    }
+
+    cleaned
 }
 
 fn read_configured_proxy_from_env(content: &str) -> String {
@@ -3148,18 +3153,13 @@ fn inspect_local_docker_scrapers(app: &AppHandle, message: String) -> Result<Loc
     let compose_path = stack.join("docker-compose.yml");
     let env_path = stack.join(".env");
     let token_path = stack.join("amane-data").join("token");
-    let javinizer_token_path = stack.join("javinizer-data").join("lmm-api-token");
     let amane_token = fs::read_to_string(&token_path)
-        .map(|s| s.trim().to_string())
-        .unwrap_or_default();
-    let javinizer_token = fs::read_to_string(&javinizer_token_path)
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
     let env_text = fs::read_to_string(&env_path).unwrap_or_default();
     let configured_proxy = read_configured_proxy_from_env(&env_text);
     let env_amane_port = read_port_from_env(&env_text, "AMANE_PORT", DEFAULT_AMANE_PORT);
     let env_meta_tube_port = read_port_from_env(&env_text, "METATUBE_PORT", DEFAULT_METATUBE_PORT);
-    let env_javinizer_port = read_port_from_env(&env_text, "JAVINIZER_PORT", DEFAULT_JAVINIZER_PORT);
 
     let mut status = LocalDockerScrapersStatus {
         docker_installed: false,
@@ -3185,17 +3185,8 @@ fn inspect_local_docker_scrapers(app: &AppHandle, message: String) -> Result<Loc
         meta_tube_running: false,
         meta_tube_status: "未创建".into(),
         meta_tube_url: format!("http://127.0.0.1:{env_meta_tube_port}/"),
-        javinizer_port: env_javinizer_port,
-        javinizer_exists: false,
-        javinizer_running: false,
-        javinizer_status: "未创建".into(),
-        javinizer_url: format!("http://127.0.0.1:{env_javinizer_port}/"),
-        javinizer_token_ready: !javinizer_token.is_empty(),
-        javinizer_token,
-        javinizer_error: String::new(),
         amane_image_exists: false,
         meta_tube_image_exists: false,
-        javinizer_image_exists: false,
         missing_images: Vec::new(),
         configured_proxy,
         switched_ports: Vec::new(),
@@ -3277,20 +3268,20 @@ fn inspect_local_docker_scrapers(app: &AppHandle, message: String) -> Result<Loc
 
     status.environment_state = "ready".into();
     status.environment_reason = "Docker、daemon 与 Compose v2 均可用。".into();
-    status.environment_hint = "可以一键部署 Amane、MetaTube 与 Javinizer-Go。".into();
+    status.environment_hint = "可以一键部署 Amane 与 MetaTube。".into();
+
+    if cleanup_legacy_javinizer_in_stack(&stack, true) {
+        append_desktop_log(app, "legacy_javinizer_auto_cleaned");
+    }
 
     status.amane_image_exists = inspect_docker_image_exists("ghcr.io/sqzw-x/amane:latest");
     status.meta_tube_image_exists = inspect_docker_image_exists("ghcr.io/metatube-community/metatube-server:latest");
-    status.javinizer_image_exists = inspect_docker_image_exists("ghcr.io/javinizer/javinizer-go:latest");
     let mut missing_images = Vec::new();
     if !status.amane_image_exists {
         missing_images.push("Amane".to_string());
     }
     if !status.meta_tube_image_exists {
         missing_images.push("MetaTube".to_string());
-    }
-    if !status.javinizer_image_exists {
-        missing_images.push("Javinizer-Go".to_string());
     }
     status.missing_images = missing_images;
 
@@ -3308,29 +3299,9 @@ fn inspect_local_docker_scrapers(app: &AppHandle, message: String) -> Result<Loc
     status.meta_tube_port = if m_exists { container_mapped_port("lmm-metatube", 8080, env_meta_tube_port) } else { env_meta_tube_port };
     status.meta_tube_url = format!("http://127.0.0.1:{}/", status.meta_tube_port);
 
-    let (j_exists, j_run, j_st) = inspect_docker_container("lmm-javinizer");
-    status.javinizer_exists = j_exists;
-    status.javinizer_running = j_run;
-    status.javinizer_status = j_st.clone();
-    status.javinizer_port = if j_exists { container_mapped_port("lmm-javinizer", 8765, env_javinizer_port) } else { env_javinizer_port };
-    status.javinizer_url = format!("http://127.0.0.1:{}/", status.javinizer_port);
-    status.javinizer_error = if !j_exists {
-        if !status.missing_images.is_empty() {
-            String::new()
-        } else {
-            "Javinizer 容器尚未创建，请点击「一键安装并接入」。".into()
-        }
-    } else if !j_run {
-        format!("Javinizer 容器状态为 {}，请启动后再试。", j_st)
-    } else if !status.javinizer_token_ready {
-        "Javinizer 容器运行中，首次初始化/Token 生成尚未完成。".into()
-    } else {
-        String::new()
-    };
-
     if status.message.is_empty() {
-        status.message = if status.amane_running && status.meta_tube_running && status.javinizer_running {
-            "Amane、MetaTube 与 Javinizer-Go 容器均在运行中。".into()
+        status.message = if status.amane_running && status.meta_tube_running {
+            "Amane 与 MetaTube 容器均在运行中。".into()
         } else if !status.missing_images.is_empty() {
             format!(
                 "缺失镜像：{}。请点击「一键安装并接入」联网拉取，或在右下角「导入离线镜像 (.tar)」。",
@@ -3339,7 +3310,7 @@ fn inspect_local_docker_scrapers(app: &AppHandle, message: String) -> Result<Loc
         } else if status.compose_exists {
             "已生成本机刮削服务配置，可点击启动或一键安装。".into()
         } else {
-            "Docker Desktop 已就绪，可点击「一键安装并接入」部署 Amane、MetaTube 与 Javinizer-Go。".into()
+            "Docker Desktop 已就绪，可点击「一键安装并接入」部署 Amane 与 MetaTube。".into()
         };
     }
 
@@ -3377,7 +3348,7 @@ fn classify_docker_failure(prefix: &str, msg: &str, exit_code: i32) -> DockerFai
         return DockerFailureInfo {
             kind: "container_name_conflict".into(),
             port,
-            message: format!("{prefix}：本机 Docker 已存在同名容器（lmm-amane、lmm-metatube 或 lmm-javinizer）。"),
+            message: format!("{prefix}：本机 Docker 已存在同名容器（lmm-amane 或 lmm-metatube）。"),
             hint: "请先在 Docker Desktop 删除旧的手动同名容器，再重新部署。".into(),
         };
     }
@@ -3417,9 +3388,6 @@ fn classify_docker_failure(prefix: &str, msg: &str, exit_code: i32) -> DockerFai
     }
     if lower.contains("metatube-server") || lower.contains("service \"metatube\"") {
         failed_images.push("MetaTube (ghcr.io/metatube-community/metatube-server:latest)");
-    }
-    if lower.contains("javinizer-go") || lower.contains("service \"javinizer\"") {
-        failed_images.push("Javinizer-Go (ghcr.io/javinizer/javinizer-go:latest)");
     }
     let image_detail = if failed_images.is_empty() {
         "ghcr.io 镜像".to_string()
@@ -3493,352 +3461,6 @@ fn format_docker_failure(prefix: &str, out: &std::process::Output) -> String {
 }
 
 #[cfg(windows)]
-struct LocalHttpJsonResponse {
-    status: u16,
-    headers: Vec<(String, String)>,
-    body: String,
-}
-
-fn decode_http_chunked_body(raw: &str) -> String {
-    let bytes = raw.as_bytes();
-    let mut index = 0usize;
-    let mut decoded = Vec::with_capacity(bytes.len());
-    while index < bytes.len() {
-        let Some(rel_end) = bytes[index..].windows(2).position(|w| w == b"\r\n") else {
-            return raw.to_string();
-        };
-        let size_line = std::str::from_utf8(&bytes[index..index + rel_end]).unwrap_or("");
-        let size_hex = size_line.split(';').next().unwrap_or("").trim();
-        let Ok(chunk_size) = usize::from_str_radix(size_hex, 16) else {
-            return raw.to_string();
-        };
-        index += rel_end + 2;
-        if chunk_size == 0 {
-            break;
-        }
-        if index + chunk_size > bytes.len() {
-            return raw.to_string();
-        }
-        decoded.extend_from_slice(&bytes[index..index + chunk_size]);
-        index += chunk_size;
-        if index + 2 <= bytes.len() && &bytes[index..index + 2] == b"\r\n" {
-            index += 2;
-        }
-    }
-    String::from_utf8_lossy(&decoded).to_string()
-}
-
-#[cfg(windows)]
-fn local_http_json_request(
-    port: u16,
-    method: &str,
-    path: &str,
-    json_body: Option<&str>,
-    extra_headers: &[(&str, &str)],
-    timeout: Duration,
-) -> Result<LocalHttpJsonResponse, String> {
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let mut stream = TcpStream::connect_timeout(&addr, timeout)
-        .map_err(|error| format!("连接 127.0.0.1:{port} 失败：{error}"))?;
-    stream
-        .set_read_timeout(Some(timeout))
-        .map_err(|error| format!("设置读取超时失败：{error}"))?;
-    stream
-        .set_write_timeout(Some(timeout))
-        .map_err(|error| format!("设置写入超时失败：{error}"))?;
-    let body = json_body.unwrap_or("");
-    let mut request = format!(
-        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAccept: application/json\r\nConnection: close\r\n"
-    );
-    if !body.is_empty() {
-        request.push_str("Content-Type: application/json\r\n");
-        request.push_str(&format!("Content-Length: {}\r\n", body.len()));
-    }
-    for (name, value) in extra_headers {
-        request.push_str(name);
-        request.push_str(": ");
-        request.push_str(value);
-        request.push_str("\r\n");
-    }
-    request.push_str("\r\n");
-    request.push_str(body);
-    stream
-        .write_all(request.as_bytes())
-        .map_err(|error| format!("写入 127.0.0.1:{port} 失败：{error}"))?;
-    let mut raw = Vec::new();
-    let _ = stream.read_to_end(&mut raw);
-    let text = String::from_utf8_lossy(&raw).to_string();
-    let (head, response_body) = text.split_once("\r\n\r\n").unwrap_or((text.as_str(), ""));
-    let mut lines = head.lines();
-    let status_line = lines.next().unwrap_or("");
-    let status = status_line
-        .split_whitespace()
-        .nth(1)
-        .and_then(|value| value.parse::<u16>().ok())
-        .ok_or_else(|| format!("Javinizer 返回了无效 HTTP 响应：{status_line}"))?;
-    let headers: Vec<(String, String)> = lines
-        .filter_map(|line| line.split_once(':'))
-        .map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim().to_string()))
-        .collect();
-    let is_chunked = headers.iter().any(|(name, value)| {
-        name == "transfer-encoding" && value.to_ascii_lowercase().contains("chunked")
-    });
-    let final_body = if is_chunked {
-        decode_http_chunked_body(response_body)
-    } else {
-        response_body.to_string()
-    };
-    Ok(LocalHttpJsonResponse {
-        status,
-        headers,
-        body: final_body,
-    })
-}
-
-fn extract_javinizer_session_from_headers(headers: &[(String, String)], body: &str) -> String {
-    if let Ok(value) = serde_json::from_str::<serde_json::Value>(body) {
-        for key in ["session_id", "sessionId"] {
-            if let Some(token) = value.get(key).and_then(|item| item.as_str()) {
-                if !token.trim().is_empty() {
-                    return token.trim().to_string();
-                }
-            }
-        }
-    }
-    for (name, cookie) in headers {
-        if !name.eq_ignore_ascii_case("set-cookie") {
-            continue;
-        }
-        for part in cookie.split(';') {
-            if let Some(value) = part.trim().strip_prefix("javinizer_session=") {
-                if !value.trim().is_empty() {
-                    return value.trim().to_string();
-                }
-            }
-        }
-    }
-    String::new()
-}
-
-#[cfg(windows)]
-fn response_json_token(body: &str, keys: &[&str]) -> String {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
-        return String::new();
-    };
-    for key in keys {
-        if let Some(token) = value.get(*key).and_then(|item| item.as_str()) {
-            if !token.trim().is_empty() {
-                return token.trim().to_string();
-            }
-        }
-    }
-    String::new()
-}
-
-#[cfg(windows)]
-fn extract_javinizer_session(response: &LocalHttpJsonResponse) -> String {
-    extract_javinizer_session_from_headers(&response.headers, &response.body)
-}
-
-#[cfg(windows)]
-fn verify_javinizer_token(port: u16, token: &str) -> bool {
-    if token.trim().is_empty() || token.chars().any(char::is_whitespace) {
-        return false;
-    }
-    match local_http_json_request(
-        port,
-        "GET",
-        "/api/v1/movies?limit=1",
-        None,
-        &[("Authorization", &format!("Bearer {token}"))],
-        Duration::from_secs(5),
-    ) {
-        Ok(response) => (200..300).contains(&response.status),
-        Err(_) => false,
-    }
-}
-
-#[cfg(windows)]
-fn ensure_javinizer_token(stack: &Path, port: u16) -> Result<(bool, String), String> {
-    let data_dir = stack.join("javinizer-data");
-    fs::create_dir_all(&data_dir).map_err(|error| format!("创建 Javinizer 数据目录失败：{error}"))?;
-    let token_path = data_dir.join("lmm-api-token");
-    let creds_path = data_dir.join("lmm-admin-credentials.txt");
-    let existing = fs::read_to_string(&token_path).unwrap_or_default();
-    if verify_javinizer_token(port, existing.trim()) {
-        return Ok((true, existing.trim().to_string()));
-    }
-
-    let mut auth_status_resp = None;
-    let mut last_diag = String::new();
-    for attempt in 0..8 {
-        match local_http_json_request(
-            port,
-            "GET",
-            "/api/v1/auth/status",
-            None,
-            &[],
-            Duration::from_secs(5),
-        ) {
-            Ok(resp) if resp.status == 200 => {
-                auth_status_resp = Some(resp);
-                break;
-            }
-            Ok(resp) if matches!(resp.status, 502 | 503 | 504) && attempt < 7 => {
-                last_diag = format!("/api/v1/auth/status 返回 HTTP {}", resp.status);
-                thread::sleep(Duration::from_millis(1500));
-            }
-            Ok(resp) => {
-                last_diag = format!("/api/v1/auth/status 返回 HTTP {}", resp.status);
-                auth_status_resp = Some(resp);
-                break;
-            }
-            Err(err) => {
-                last_diag = err;
-                if attempt < 7 {
-                    thread::sleep(Duration::from_millis(1500));
-                }
-            }
-        }
-    }
-    let Some(auth_status) = auth_status_resp else {
-        return Err(format!("无法查询 Javinizer 初始化状态：{last_diag}"));
-    };
-    if auth_status.status == 503 {
-        return Err("Javinizer 仍在首次启动初始化（HTTP 503），请稍候重试。".into());
-    }
-    let mut initialized = auth_status.status == 200
-        && serde_json::from_str::<serde_json::Value>(&auth_status.body)
-            .ok()
-            .and_then(|value| value.get("initialized").and_then(|item| item.as_bool()))
-            .unwrap_or(false);
-    let mut session = String::new();
-
-    if !initialized {
-        let password = format!("Lmm9!{}", Uuid::new_v4());
-        let setup_body = format!(r#"{{"username":"admin","password":"{password}"}}"#);
-        let setup = local_http_json_request(
-            port,
-            "POST",
-            "/api/v1/auth/setup",
-            Some(&setup_body),
-            &[("Origin", &format!("http://127.0.0.1:{port}"))],
-            Duration::from_secs(8),
-        )?;
-        if (200..300).contains(&setup.status) {
-            let _ = fs::write(&creds_path, format!("username=admin\npassword={password}\n"));
-            initialized = true;
-            session = extract_javinizer_session(&setup);
-        } else if setup.status == 409 {
-            initialized = true;
-        } else {
-            last_diag = format!(
-                "/api/v1/auth/setup 返回 HTTP {} ({})",
-                setup.status,
-                redact_docker_log_line(&setup.body)
-            );
-        }
-    }
-
-    if !initialized {
-        return Err(if last_diag.is_empty() {
-            "Javinizer 首次 setup 未完成。".into()
-        } else {
-            last_diag
-        });
-    }
-
-    if session.is_empty() {
-        if let Ok(creds) = fs::read_to_string(&creds_path) {
-            let mut username = "";
-            let mut password = "";
-            for line in creds.lines() {
-                if let Some(value) = line.strip_prefix("username=") {
-                    username = value.trim();
-                } else if let Some(value) = line.strip_prefix("password=") {
-                    password = value.trim();
-                }
-            }
-            if !username.is_empty() && !password.is_empty() {
-                let login_body = format!(
-                    r#"{{"username":"{}","password":"{}"}}"#,
-                    username, password
-                );
-                if let Ok(login) = local_http_json_request(
-                    port,
-                    "POST",
-                    "/api/v1/auth/login",
-                    Some(&login_body),
-                    &[("Origin", &format!("http://127.0.0.1:{port}"))],
-                    Duration::from_secs(8),
-                ) {
-                    if (200..300).contains(&login.status) {
-                        session = extract_javinizer_session(&login);
-                    }
-                }
-            }
-        }
-    }
-
-    if !session.is_empty() {
-        let origin = format!("http://127.0.0.1:{port}");
-        if let Ok(created) = local_http_json_request(
-            port,
-            "POST",
-            "/api/v1/tokens",
-            Some(r#"{"name":"lmm-auto"}"#),
-            &[
-                ("Origin", &origin),
-                ("X-Session-ID", &session),
-                ("Cookie", &format!("javinizer_session={session}")),
-            ],
-            Duration::from_secs(8),
-        ) {
-            let token = response_json_token(&created.body, &["token"]);
-            if token.len() >= 12 && !token.chars().any(char::is_whitespace) {
-                let _ = fs::write(&token_path, format!("{token}\n"));
-                return Ok((true, token));
-            }
-        }
-    }
-
-    // Last-resort local CLI path inside the managed container; run as uid 1000:1000
-    // so SQLite WAL/SHM ownership stays readable/writable by the non-root web server.
-    if let Ok(output) = run_docker_command_control(
-        None,
-        &[
-            "exec",
-            "-u",
-            "1000:1000",
-            "lmm-javinizer",
-            "javinizer",
-            "token",
-            "create",
-            "--name",
-            "lmm-auto",
-            "--json",
-        ],
-    ) {
-        if output.status.success() {
-            let token = response_json_token(&String::from_utf8_lossy(&output.stdout), &["token"]);
-            if token.len() >= 12 && !token.chars().any(char::is_whitespace) {
-                let _ = fs::write(&token_path, format!("{token}\n"));
-                return Ok((true, token));
-            }
-        } else {
-            let stderr = redact_docker_log_line(&String::from_utf8_lossy(&output.stderr));
-            if !stderr.trim().is_empty() {
-                last_diag = format!("CLI 生成 Token 失败：{}", stderr.trim());
-            }
-        }
-    }
-    if !last_diag.is_empty() {
-        return Err(last_diag);
-    }
-    Ok((false, String::new()))
-}
-
-#[cfg(windows)]
 fn wait_local_http_ready(port: u16, path: &str, timeout: Duration) -> bool {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let deadline = Instant::now() + timeout;
@@ -3890,7 +3512,7 @@ fn wait_container_http_ready(
 }
 
 #[cfg(windows)]
-fn wait_for_local_scrapers_ready(stack: &Path, amane_port: u16, meta_tube_port: u16, javinizer_port: u16) -> (bool, bool, bool) {
+fn wait_for_local_scrapers_ready(stack: &Path, amane_port: u16, meta_tube_port: u16) -> (bool, bool) {
     let (_, amane_running, _) = inspect_docker_container("lmm-amane");
     let (_, metatube_running, _) = inspect_docker_container("lmm-metatube");
     let amane_ready = if amane_running {
@@ -3916,13 +3538,7 @@ fn wait_for_local_scrapers_ready(stack: &Path, amane_port: u16, meta_tube_port: 
     } else {
         false
     };
-    let javinizer_ready = wait_container_http_ready(
-        "lmm-javinizer",
-        javinizer_port,
-        "/health",
-        Duration::from_secs(75),
-    );
-    (amane_ready, metatube_ready, javinizer_ready)
+    (amane_ready, metatube_ready)
 }
 
 #[tauri::command]
@@ -3944,19 +3560,18 @@ async fn get_local_docker_scrapers_status(app: AppHandle) -> Result<LocalDockerS
 async fn check_local_scraper_ports(
     amane_port: u16,
     meta_tube_port: u16,
-    javinizer_port: u16,
 ) -> Result<ScraperPortCheckResult, String> {
     #[cfg(windows)]
     {
         tauri::async_runtime::spawn_blocking(move || {
-            inspect_scraper_ports([amane_port, meta_tube_port, javinizer_port])
+            inspect_scraper_ports([amane_port, meta_tube_port])
         })
         .await
         .map_err(|error| format!("检测刮削端口异常：{error}"))?
     }
     #[cfg(not(windows))]
     {
-        let _ = (amane_port, meta_tube_port, javinizer_port);
+        let _ = (amane_port, meta_tube_port);
         Err("仅 Windows 桌面端支持本机刮削端口检测。".into())
     }
 }
@@ -4005,7 +3620,6 @@ async fn get_local_docker_scraper_logs(
             let container = match service_key.as_str() {
                 "amane" => "lmm-amane",
                 "metatube" | "meta_tube" => "lmm-metatube",
-                "javinizer" => "lmm-javinizer",
                 _ => return Err("不支持的刮削服务名称。".into()),
             };
             let lines_requested = tail.unwrap_or(50).clamp(1, 500);
@@ -4062,10 +3676,9 @@ fn restore_optional_file(path: &Path, snapshot: &Option<Vec<u8>>) {
     }
 }
 
-const LOCAL_SCRAPER_IMAGES: [&str; 3] = [
+const LOCAL_SCRAPER_IMAGES: [&str; 2] = [
     "ghcr.io/sqzw-x/amane:latest",
     "ghcr.io/metatube-community/metatube-server:latest",
-    "ghcr.io/javinizer/javinizer-go:latest",
 ];
 
 const GHCR_CN_MIRRORS: [&str; 2] = [
@@ -4153,14 +3766,13 @@ async fn deploy_local_docker_scrapers(
     pull_latest: Option<bool>,
     amane_port: Option<u16>,
     meta_tube_port: Option<u16>,
-    javinizer_port: Option<u16>,
 ) -> Result<LocalDockerScrapersStatus, String> {
     ensure_desktop_local_mode(&app)?;
     #[cfg(windows)]
     {
         tauri::async_runtime::spawn_blocking(move || {
-            let (a_port, m_port, j_port) =
-                validate_local_scraper_ports(amane_port, meta_tube_port, javinizer_port)?;
+            let (a_port, m_port) =
+                validate_local_scraper_ports(amane_port, meta_tube_port)?;
             let container_proxy = normalize_container_proxy_url(proxy_url.as_deref().unwrap_or(""))?
                 .or_else(|| Some("http://host.docker.internal:47839".to_string()));
             let version_ok = matches!(run_docker_command_short(None, &["--version"]), Ok(ref o) if o.status.success());
@@ -4176,16 +3788,17 @@ async fn deploy_local_docker_scrapers(
                 return Err("当前 Docker 缺少 compose v2 插件，请更新 Docker Desktop 后重试。".into());
             }
 
-            let initial_ports = [a_port, m_port, j_port];
+            let initial_ports = [a_port, m_port];
             let port_result = inspect_scraper_ports(initial_ports)?;
             let (ports, switched_ports) = if port_result.all_valid {
                 (initial_ports, Vec::new())
             } else {
                 auto_switch_scraper_ports(initial_ports)?
             };
-            let [a_port, m_port, j_port] = ports;
+            let [a_port, m_port] = ports;
 
             let stack = scraper_stack_dir(&app)?;
+            let _ = cleanup_legacy_javinizer_in_stack(&stack, true);
             let compose_path = stack.join("docker-compose.yml");
             let env_path = stack.join(".env");
             let compose_snapshot = snapshot_optional_file(&compose_path);
@@ -4194,18 +3807,16 @@ async fn deploy_local_docker_scrapers(
                 .map_err(|e| format!("无法创建 Amane 数据目录：{e}"))?;
             fs::create_dir_all(stack.join("metatube-data"))
                 .map_err(|e| format!("无法创建 MetaTube 数据目录：{e}"))?;
-            fs::create_dir_all(stack.join("javinizer-data"))
-                .map_err(|e| format!("无法创建 Javinizer 数据目录：{e}"))?;
 
             let deploy_result = (|| -> Result<LocalDockerScrapersStatus, String> {
                 fs::write(
                     &compose_path,
-                    render_local_scraper_compose_with_ports(a_port, m_port, j_port),
+                    render_local_scraper_compose_with_ports(a_port, m_port),
                 )
                 .map_err(|e| format!("写入 docker-compose.yml 失败：{e}"))?;
                 fs::write(
                     &env_path,
-                    render_local_scraper_env_with_ports(container_proxy.as_deref(), a_port, m_port, j_port),
+                    render_local_scraper_env_with_ports(container_proxy.as_deref(), a_port, m_port),
                 )
                 .map_err(|e| format!("写入 .env 失败：{e}"))?;
 
@@ -4216,10 +3827,10 @@ async fn deploy_local_docker_scrapers(
                     }
                 }
 
-                append_desktop_log(&app, &format!("docker_deploy_up_started ports={a_port},{m_port},{j_port}"));
+                append_desktop_log(&app, &format!("docker_deploy_up_started ports={a_port},{m_port}"));
                 let up_out = run_docker_command_long(
                     Some(&stack),
-                    &["compose", "up", "-d", "--force-recreate"],
+                    &["compose", "up", "-d", "--force-recreate", "--remove-orphans"],
                 )
                 .map_err(|e| {
                     let msg = format_docker_io_error("启动刮削容器失败", &e);
@@ -4231,38 +3842,16 @@ async fn deploy_local_docker_scrapers(
                     return Err(format_docker_failure("启动刮削容器失败", &up_out));
                 }
 
-                let (amane_ready, metatube_ready, javinizer_ready) =
-                    wait_for_local_scrapers_ready(&stack, a_port, m_port, j_port);
-                append_desktop_log(&app, &format!("docker_deploy_ready amane={amane_ready} metatube={metatube_ready} javinizer={javinizer_ready}"));
-                let (javinizer_token_ok, javinizer_error) = if javinizer_ready
-                    || inspect_docker_container("lmm-javinizer").1
-                {
-                    match ensure_javinizer_token(&stack, j_port) {
-                        Ok((ready, _)) if ready => {
-                            append_desktop_log(&app, "javinizer_token_init ok=true");
-                            (true, String::new())
-                        }
-                        Ok(_) => {
-                            append_desktop_log(&app, "javinizer_token_init ok=false pending");
-                            (false, "Javinizer 容器已启动，但首次初始化/Token 生成尚未完成。".into())
-                        }
-                        Err(error) => {
-                            append_desktop_log(&app, &format!("javinizer_token_init error={}", redact_docker_log_line(&error)));
-                            (false, format!("Javinizer 初始化失败：{error}"))
-                        }
-                    }
-                } else {
-                    append_desktop_log(&app, "javinizer_health_failed");
-                    (false, "Javinizer 容器未能通过 /health 探活，请查看容器日志。".into())
-                };
+                let (amane_ready, metatube_ready) =
+                    wait_for_local_scrapers_ready(&stack, a_port, m_port);
+                append_desktop_log(&app, &format!("docker_deploy_ready amane={amane_ready} metatube={metatube_ready}"));
 
                 let mut status = inspect_local_docker_scrapers(&app, String::new())?;
                 status.switched_ports = switched_ports.clone();
-                status.javinizer_error = javinizer_error.clone();
-                let msg = if status.amane_running && status.meta_tube_running && status.javinizer_running {
-                    if status.amane_token_ready && javinizer_token_ok && amane_ready && metatube_ready && javinizer_ready {
+                let msg = if status.amane_running && status.meta_tube_running {
+                    if status.amane_token_ready && amane_ready && metatube_ready {
                         if switched_ports.is_empty() {
-                            "已一键部署并启动 Amane、MetaTube 与 Javinizer-Go，接口与 Token 均已就绪。".into()
+                            "已一键部署并启动 Amane 与 MetaTube，接口与 Token 均已就绪。".into()
                         } else {
                             format!(
                                 "检测到端口冲突，已自动切换 {} 个端口并重建容器；接口与 Token 均已就绪。",
@@ -4270,10 +3859,10 @@ async fn deploy_local_docker_scrapers(
                             )
                         }
                     } else {
-                        format!("容器已启动，服务仍在预热或等待 Token。{javinizer_error}")
+                        "容器已启动，服务仍在预热或等待 Token。".into()
                     }
                 } else {
-                    format!("部署命令已执行，但仍有容器未运行。{javinizer_error}")
+                    "部署命令已执行，但仍有容器未运行。".into()
                 };
                 status.message = msg;
                 Ok(status)
@@ -4290,7 +3879,7 @@ async fn deploy_local_docker_scrapers(
     }
     #[cfg(not(windows))]
     {
-        let _ = (proxy_url, pull_latest, amane_port, meta_tube_port, javinizer_port);
+        let _ = (proxy_url, pull_latest, amane_port, meta_tube_port);
         Err("仅 Windows 桌面端支持此功能。".into())
     }
 }
@@ -4359,21 +3948,20 @@ async fn control_local_docker_scrapers(
             if !info_ok {
                 return Err("Docker Desktop 未启动，请先打开 Docker Desktop。".into());
             }
+            let _ = cleanup_legacy_javinizer_in_stack(&stack, true);
             let env_text = fs::read_to_string(stack.join(".env")).unwrap_or_default();
             let mut a_port = read_port_from_env(&env_text, "AMANE_PORT", DEFAULT_AMANE_PORT);
             let mut m_port = read_port_from_env(&env_text, "METATUBE_PORT", DEFAULT_METATUBE_PORT);
-            let mut j_port = read_port_from_env(&env_text, "JAVINIZER_PORT", DEFAULT_JAVINIZER_PORT);
             let mut switched_ports = Vec::new();
             let mut compose_snapshot = None;
             let mut env_snapshot = None;
             let mut files_rewritten = false;
             if action == "start" {
-                let checks = inspect_scraper_ports([a_port, m_port, j_port])?;
+                let checks = inspect_scraper_ports([a_port, m_port])?;
                 if !checks.all_valid {
-                    let (ports, switched) = auto_switch_scraper_ports([a_port, m_port, j_port])?;
+                    let (ports, switched) = auto_switch_scraper_ports([a_port, m_port])?;
                     a_port = ports[0];
                     m_port = ports[1];
-                    j_port = ports[2];
                     switched_ports = switched;
                 }
                 compose_snapshot = snapshot_optional_file(&stack.join("docker-compose.yml"));
@@ -4387,12 +3975,12 @@ async fn control_local_docker_scrapers(
                     );
                     fs::write(
                         stack.join("docker-compose.yml"),
-                        render_local_scraper_compose_with_ports(a_port, m_port, j_port),
+                        render_local_scraper_compose_with_ports(a_port, m_port),
                     )
                     .map_err(|e| format!("写入 docker-compose.yml 失败：{e}"))?;
                     fs::write(
                         stack.join(".env"),
-                        render_local_scraper_env_with_ports(proxy.as_deref(), a_port, m_port, j_port),
+                        render_local_scraper_env_with_ports(proxy.as_deref(), a_port, m_port),
                     )
                     .map_err(|e| format!("写入 .env 失败：{e}"))?;
                     Ok(())
@@ -4405,10 +3993,10 @@ async fn control_local_docker_scrapers(
                 files_rewritten = true;
             }
             let (args, label): (&[&str], &str) = match action.as_str() {
-                "start" => (&["compose", "up", "-d", "--force-recreate"], "已启动 Amane、MetaTube 与 Javinizer-Go 容器。"),
-                "stop" => (&["compose", "stop"], "已停止 Amane、MetaTube 与 Javinizer-Go 容器。"),
-                "restart" => (&["compose", "restart"], "已重启 Amane、MetaTube 与 Javinizer-Go 容器。"),
-                "remove" => (&["compose", "down"], "已移除刮削容器（数据目录保留）。"),
+                "start" => (&["compose", "up", "-d", "--force-recreate", "--remove-orphans"], "已启动 Amane 与 MetaTube 容器。"),
+                "stop" => (&["compose", "stop"], "已停止 Amane 与 MetaTube 容器。"),
+                "restart" => (&["compose", "restart"], "已重启 Amane 与 MetaTube 容器。"),
+                "remove" => (&["compose", "down", "--remove-orphans"], "已移除刮削容器（数据目录保留）。"),
                 _ => return Err("不支持的 Docker 控制操作。".into()),
             };
             let out = run_docker_command_control(Some(&stack), args)
@@ -4421,35 +4009,24 @@ async fn control_local_docker_scrapers(
                 }
                 return Err(format_docker_failure("执行 Docker 操作失败", &out));
             }
-            let mut javinizer_error = String::new();
             let final_message = if action == "start" || action == "restart" {
-                let (amane_ready, metatube_ready, javinizer_ready) =
-                    wait_for_local_scrapers_ready(&stack, a_port, m_port, j_port);
-                if (action == "start" || action == "restart") && (javinizer_ready || inspect_docker_container("lmm-javinizer").1) {
-                    match ensure_javinizer_token(&stack, j_port) {
-                        Ok((true, _)) => {}
-                        Ok(_) => javinizer_error = "Javinizer 首次初始化/Token 生成尚未完成。".into(),
-                        Err(error) => javinizer_error = format!("Javinizer 初始化失败：{error}"),
-                    }
-                }
-                let base = if amane_ready && metatube_ready && javinizer_ready {
+                let (amane_ready, metatube_ready) =
+                    wait_for_local_scrapers_ready(&stack, a_port, m_port);
+                let base = if amane_ready && metatube_ready {
                     format!("{label} 接口与 Token 已就绪。")
                 } else {
                     format!("{label} 服务仍在预热，可稍后点「重新检测」。")
                 };
                 if switched_ports.is_empty() {
-                    format!("{base}{javinizer_error}")
+                    base
                 } else {
-                    format!("{base} 已自动切换 {} 个端口。{javinizer_error}", switched_ports.len())
+                    format!("{base} 已自动切换 {} 个端口。", switched_ports.len())
                 }
             } else {
                 label.into()
             };
             let mut status = inspect_local_docker_scrapers(&app, final_message)?;
             status.switched_ports = switched_ports;
-            if !javinizer_error.is_empty() {
-                status.javinizer_error = javinizer_error;
-            }
             Ok(status)
         })
         .await
@@ -4496,7 +4073,7 @@ async fn load_local_docker_scraper_archive(
             if !out.status.success() {
                 return Err(format_docker_failure("导入离线镜像失败", &out));
             }
-            inspect_local_docker_scrapers(&app, "离线镜像导入成功（含 Javinizer-Go），可直接点击「一键安装并接入」。".into())
+            inspect_local_docker_scrapers(&app, "离线镜像导入成功，可直接点击「一键安装并接入」。".into())
         })
         .await
         .map_err(|error| format!("导入离线镜像任务异常：{error}"))?
@@ -4552,15 +4129,8 @@ async fn collect_desktop_log_snapshot(app: AppHandle) -> Result<DesktopLogSnapsh
                             "MetaTube: image={}, exists={}, running={}, status={}, port={}\n",
                             st.meta_tube_image_exists, st.meta_tube_exists, st.meta_tube_running, st.meta_tube_status, st.meta_tube_port
                         ));
-                        report.push_str(&format!(
-                            "Javinizer-Go: image={}, exists={}, running={}, status={}, port={}, tokenReady={}\n",
-                            st.javinizer_image_exists, st.javinizer_exists, st.javinizer_running, st.javinizer_status, st.javinizer_port, st.javinizer_token_ready
-                        ));
                         if !st.missing_images.is_empty() {
                             report.push_str(&format!("缺失镜像: {}\n", st.missing_images.join("、")));
-                        }
-                        if !st.javinizer_error.is_empty() {
-                            report.push_str(&format!("Javinizer 诊断: {}\n", redact_docker_log_line(&st.javinizer_error)));
                         }
                     }
 
@@ -4574,7 +4144,7 @@ async fn collect_desktop_log_snapshot(app: AppHandle) -> Result<DesktopLogSnapsh
                             }
                         }
                         report.push_str("\n--- 数据目录文件清单（仅文件名与大小） ---\n");
-                        for sub in ["amane-data", "metatube-data", "javinizer-data"] {
+                        for sub in ["amane-data", "metatube-data"] {
                             let dir = stack.join(sub);
                             report.push_str(&format!("[{sub}]\n"));
                             if let Ok(entries) = fs::read_dir(&dir) {
@@ -4593,7 +4163,6 @@ async fn collect_desktop_log_snapshot(app: AppHandle) -> Result<DesktopLogSnapsh
                         for (label, container) in [
                             ("amane", "lmm-amane"),
                             ("metatube", "lmm-metatube"),
-                            ("javinizer", "lmm-javinizer"),
                         ] {
                             report.push_str(&format!("\n--- {label} ({container}) 最近 150 行脱敏日志 ---\n"));
                             match run_docker_command_short(None, &["logs", "--tail", "150", container]) {
@@ -4764,6 +4333,21 @@ pub fn run() {
                     summarize_server_url(&runtime.server_url)
                 );
                 return Ok(());
+            }
+            #[cfg(windows)]
+            if !test_mode {
+                let cleanup_app = app.handle().clone();
+                thread::spawn(move || {
+                    if let Ok(stack) = scraper_stack_dir(&cleanup_app) {
+                        let docker_up = matches!(
+                            run_docker_command_short(None, &["info", "--format", "{{.ServerVersion}}"]),
+                            Ok(ref out) if out.status.success()
+                        );
+                        if cleanup_legacy_javinizer_in_stack(&stack, docker_up) {
+                            append_desktop_log(&cleanup_app, "startup_legacy_javinizer_auto_cleaned");
+                        }
+                    }
+                });
             }
             #[cfg(windows)]
             if !test_mode {
@@ -5160,14 +4744,11 @@ mod tests {
         let compose = render_local_scraper_compose();
         assert!(compose.contains("ghcr.io/sqzw-x/amane:latest"));
         assert!(compose.contains("ghcr.io/metatube-community/metatube-server:latest"));
-        assert!(compose.contains("ghcr.io/javinizer/javinizer-go:latest"));
+        assert!(!compose.contains("javinizer"));
         assert!(compose.contains("127.0.0.1:18086:8000"));
         assert!(compose.contains("127.0.0.1:8080:8080"));
-        assert!(compose.contains("127.0.0.1:8765:8765"));
-        assert!(compose.contains("container_name: lmm-javinizer"));
         assert!(compose.contains("lmm.managed: \"true\""));
         assert!(compose.contains("host.docker.internal:host-gateway"));
-        assert!(compose.contains("JAVINIZER_HOME: /javinizer"));
         assert!(compose.contains("healthcheck:"));
 
         let env = render_local_scraper_env(Some("http://host.docker.internal:7890"));
@@ -5223,38 +4804,33 @@ mod tests {
     #[test]
     fn scraper_port_validation_and_custom_port_rendering_work_and_keep_legacy_env_compat() {
         assert_eq!(
-            validate_local_scraper_ports(None, None, None).unwrap(),
-            (18086, 8080, 8765)
+            validate_local_scraper_ports(None, None).unwrap(),
+            (18086, 8080)
         );
         assert_eq!(
-            validate_local_scraper_ports(Some(28086), Some(28080), Some(28765)).unwrap(),
-            (28086, 28080, 28765)
+            validate_local_scraper_ports(Some(28086), Some(28080)).unwrap(),
+            (28086, 28080)
         );
-        assert!(validate_local_scraper_ports(Some(80), Some(8080), Some(8765)).is_err());
-        assert!(validate_local_scraper_ports(Some(18086), Some(443), Some(8765)).is_err());
-        assert!(validate_local_scraper_ports(Some(18086), Some(18086), Some(8765)).is_err());
-        assert!(validate_local_scraper_ports(Some(18086), Some(8080), Some(8080)).is_err());
+        assert!(validate_local_scraper_ports(Some(80), Some(8080)).is_err());
+        assert!(validate_local_scraper_ports(Some(18086), Some(443)).is_err());
+        assert!(validate_local_scraper_ports(Some(18086), Some(18086)).is_err());
 
-        let compose = render_local_scraper_compose_with_ports(28086, 28080, 28765);
+        let compose = render_local_scraper_compose_with_ports(28086, 28080);
         assert!(compose.contains("\"127.0.0.1:28086:8000\""));
         assert!(compose.contains("\"127.0.0.1:28080:8080\""));
-        assert!(compose.contains("\"127.0.0.1:28765:8765\""));
-        assert!(compose.contains("container_name: lmm-javinizer"));
-        assert!(compose.contains("ghcr.io/javinizer/javinizer-go:latest"));
+        assert!(!compose.contains("lmm-javinizer"));
         assert!(compose.contains("lmm.managed: \"true\""));
         assert!(compose.contains("host.docker.internal:host-gateway"));
         assert!(compose.contains("healthcheck:"));
-        assert!(compose.contains("\"./javinizer-data:/javinizer\""));
 
         let env = render_local_scraper_env_with_ports(
             Some("http://host.docker.internal:7890"),
             28086,
             28080,
-            28765,
         );
         assert_eq!(read_port_from_env(&env, "AMANE_PORT", 18086), 28086);
         assert_eq!(read_port_from_env(&env, "METATUBE_PORT", 8080), 28080);
-        assert_eq!(read_port_from_env(&env, "JAVINIZER_PORT", 8765), 28765);
+        assert!(!env.contains("JAVINIZER_PORT"));
         assert_eq!(
             read_configured_proxy_from_env(&env),
             "http://host.docker.internal:7890"
@@ -5385,7 +4961,7 @@ mod tests {
                     status: "occupied".into(),
                     message: "占用".into(),
                 }
-            } else if port == 8765 {
+            } else if port == 8080 {
                 PortCheck {
                     port,
                     status: "reserved".into(),
@@ -5399,15 +4975,14 @@ mod tests {
                 }
             }
         };
-        let (ports, switched) = choose_ports_with([18086, 8080, 8765], check);
+        let (ports, switched) = choose_ports_with([18086, 8080], check);
         assert_eq!(ports[0], 18186);
-        assert_eq!(ports[1], 8080);
-        assert_eq!(ports[2], 18765);
+        assert_eq!(ports[1], 18088);
         assert_eq!(switched.len(), 2);
         assert_eq!(switched[0].service, "amane");
-        assert_eq!(switched[1].service, "javinizer");
+        assert_eq!(switched[1].service, "metatube");
 
-        let (deduped, duplicate_switch) = choose_ports_with([18086, 18086, 8765], |port| PortCheck {
+        let (deduped, duplicate_switch) = choose_ports_with([18086, 18086], |port| PortCheck {
             port,
             status: "free".into(),
             message: "可用".into(),
@@ -5446,34 +5021,53 @@ mod tests {
     }
 
     #[test]
-    fn chunked_http_body_and_multi_set_cookie_are_decoded_cleanly() {
-        let chunked = "1b\r\n{\"initialized\":true,\"ok\":1}\r\n0\r\n\r\n";
-        assert_eq!(crate::decode_http_chunked_body(chunked), "{\"initialized\":true,\"ok\":1}");
-        let headers = vec![
-            ("set-cookie".to_string(), "theme=dark; Path=/".to_string()),
-            ("set-cookie".to_string(), "javinizer_session=tok_abc_123; HttpOnly; Path=/".to_string()),
-        ];
-        assert_eq!(crate::extract_javinizer_session_from_headers(&headers, "{}"), "tok_abc_123");
+    fn legacy_javinizer_cleanup_migrates_compose_env_and_data_while_preserving_amane_metatube() {
+        let root = std::env::temp_dir().join(format!("lmm-legacy-jv-{}", Uuid::new_v4()));
+        fs::create_dir_all(root.join("amane-data")).unwrap();
+        fs::create_dir_all(root.join("metatube-data")).unwrap();
+        fs::create_dir_all(root.join("javinizer-data")).unwrap();
+        fs::write(root.join("amane-data").join("token"), "keep-me").unwrap();
+        fs::write(root.join("javinizer-data").join("javinizer.db"), "old").unwrap();
+        fs::write(
+            root.join("docker-compose.yml"),
+            "services:\n  amane:\n    container_name: lmm-amane\n  javinizer:\n    container_name: lmm-javinizer\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join(".env"),
+            "SCRAPER_PROXY=http://host.docker.internal:47839\nAMANE_PORT=28086\nMETATUBE_PORT=28080\nJAVINIZER_PORT=28765\n",
+        )
+        .unwrap();
+
+        assert!(crate::cleanup_legacy_javinizer_in_stack(&root, false));
+        let compose = fs::read_to_string(root.join("docker-compose.yml")).unwrap();
+        assert!(compose.contains("\"127.0.0.1:28086:8000\""));
+        assert!(compose.contains("\"127.0.0.1:28080:8080\""));
+        assert!(!compose.contains("javinizer"));
+        let env = fs::read_to_string(root.join(".env")).unwrap();
+        assert!(env.contains("AMANE_PORT=28086"));
+        assert!(env.contains("METATUBE_PORT=28080"));
+        assert!(!env.contains("JAVINIZER_PORT"));
+        assert!(!root.join("javinizer-data").exists());
+        assert_eq!(fs::read_to_string(root.join("amane-data").join("token")).unwrap(), "keep-me");
+        // Second pass is an idempotent no-op.
+        assert!(!crate::cleanup_legacy_javinizer_in_stack(&root, false));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
-    fn scraper_compose_and_env_include_origins_ipv6_and_dollar_escaping() {
-        let compose = render_local_scraper_compose_with_ports(18086, 8080, 8766);
-        assert!(compose.contains("::1/128"));
-        assert!(compose.contains("JAVINIZER_INIT_ALLOWED_ORIGINS"));
-        assert!(compose.contains("http://127.0.0.1:8766"));
-
-        let env = render_local_scraper_env_with_ports(Some("http://u:p$ss@127.0.0.1:7890"), 18086, 8080, 8766);
+    fn scraper_compose_and_env_include_dollar_escaping_and_image_failure_detection() {
+        let env = render_local_scraper_env_with_ports(Some("http://u:p$ss@127.0.0.1:7890"), 18086, 8080);
         assert!(env.contains("p$$ss"));
         assert_eq!(read_configured_proxy_from_env(&env), "http://u:p$ss@127.0.0.1:7890");
 
         let pull_fail = classify_docker_failure(
             "拉取最新镜像失败",
-            "Error response from daemon: failed to resolve reference ghcr.io/javinizer/javinizer-go:latest: context deadline exceeded",
+            "Error response from daemon: failed to resolve reference ghcr.io/metatube-community/metatube-server:latest: context deadline exceeded",
             1,
         );
         assert_eq!(pull_fail.kind, "image_pull_failed");
-        assert!(pull_fail.message.contains("Javinizer-Go"));
+        assert!(pull_fail.message.contains("MetaTube"));
         assert!(pull_fail.hint.contains("允许局域网连接"));
         assert!(pull_fail.hint.contains("导入离线镜像"));
     }
@@ -5551,8 +5145,8 @@ mod tests {
     #[test]
     fn ghcr_mirror_rewrite_handles_official_and_non_ghcr_images() {
         assert_eq!(
-            crate::rewrite_ghcr_mirror_image("ghcr.io/javinizer/javinizer-go:latest", "ghcr.nju.edu.cn"),
-            Some("ghcr.nju.edu.cn/javinizer/javinizer-go:latest".to_string())
+            crate::rewrite_ghcr_mirror_image("ghcr.io/metatube-community/metatube-server:latest", "ghcr.nju.edu.cn"),
+            Some("ghcr.nju.edu.cn/metatube-community/metatube-server:latest".to_string())
         );
         assert_eq!(
             crate::rewrite_ghcr_mirror_image("ghcr.io/sqzw-x/amane:latest", "ghcr.m.daocloud.io/"),

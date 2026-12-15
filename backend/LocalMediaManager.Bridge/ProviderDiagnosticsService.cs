@@ -38,9 +38,7 @@ public sealed class ProviderDiagnosticsService(
     MinnanoActorProfileProvider? minnanoActors = null,
     WikipediaJpActorProfileProvider? wikipediaActors = null,
     FfmpegLocator? ffmpegLocator = null,
-    FfmpegPluginSettingsService? ffmpegSettings = null,
-    JavinizerProvider? javinizerMovie = null,
-    FnosScraperDeployService? fnosScraper = null) : BackgroundService
+    FfmpegPluginSettingsService? ffmpegSettings = null) : BackgroundService
 {
     private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(10);
     private readonly ConcurrentDictionary<string, ProviderDiagnosticResult> cache = new(StringComparer.OrdinalIgnoreCase);
@@ -120,16 +118,13 @@ public sealed class ProviderDiagnosticsService(
         WebMetadataSettingsDto minnano, WebMetadataSettingsDto wikipedia, CancellationToken cancellationToken)
     {
         string checkedAt = DateTimeOffset.UtcNow.ToString("O");
-        var items = new List<ServiceDiagnosticCardDto>(7) {
+        var items = new List<ServiceDiagnosticCardDto>(6) {
             BuildProviderCard("Amane", "Amane", "影片来源", context.Amane.Enabled,
                 !string.IsNullOrWhiteSpace(context.Amane.BaseUrl),
                 "影片资料、演员关系、海报与预览图", cache),
             BuildProviderCard("MetaTube", "MetaTube", "影片来源", context.MetaTube.Enabled,
                 !string.IsNullOrWhiteSpace(context.MetaTube.BaseUrl),
                 "影片资料、候选匹配、标签与封面", cache),
-            BuildProviderCard("Javinizer", "Javinizer", "影片来源", context.Javinizer.Enabled,
-                !string.IsNullOrWhiteSpace(context.Javinizer.BaseUrl),
-                "多源聚合影片资料、演员、标签、封面与预览图", cache),
             BuildProviderCard("JavBus", "JavBus", "影片来源", context.JavBus.Enabled,
                 !string.IsNullOrWhiteSpace(context.JavBus.BaseUrl),
                 "内置直连影片标题、演员、导演、标签与封面", cache),
@@ -247,7 +242,6 @@ public sealed class ProviderDiagnosticsService(
             foreach ((string name, bool configured) in new[] {
                          ("Amane", context.Amane.Enabled),
                          ("MetaTube", context.MetaTube.Enabled),
-                         ("Javinizer", context.Javinizer.Enabled),
                          ("JavBus", context.JavBus.Enabled) }) {
                 if (configured && !allowed(name, true)
                     && (string.IsNullOrWhiteSpace(context.PreferredSource)
@@ -260,7 +254,6 @@ public sealed class ProviderDiagnosticsService(
         return context with {
             Amane = context.Amane with { Enabled = allowed("Amane", context.Amane.Enabled) },
             MetaTube = context.MetaTube with { Enabled = allowed("MetaTube", context.MetaTube.Enabled) },
-            Javinizer = context.Javinizer with { Enabled = allowed("Javinizer", context.Javinizer.Enabled) },
             JavBus = context.JavBus with { Enabled = allowed("JavBus", context.JavBus.Enabled) },
         };
     }
@@ -368,7 +361,7 @@ public sealed class ProviderDiagnosticsService(
 
     private IReadOnlyList<ProviderDiagnosticResult> Snapshot()
     {
-        string[] order = ["Amane", "MetaTube", "Javinizer", "JavBus"];
+        string[] order = ["Amane", "MetaTube", "JavBus"];
         return order.Where(cache.ContainsKey).Select(provider => cache[provider]).ToArray();
     }
 
@@ -391,10 +384,6 @@ public sealed class ProviderDiagnosticsService(
                 probes.Add(("影片标题 / 演员 / 导演 / 系列 / 标签 / 封面", () => javBus.TestConnectionAsync(context, cancellationToken)));
             else
                 cache.TryRemove("JavBus", out _);
-            if (javinizerMovie is not null && context.Javinizer.Enabled)
-                probes.Add(("Javinizer 影片资料 / 演员 / 图片", () => ProbeJavinizerAsync(context, cancellationToken)));
-            else
-                cache.TryRemove("Javinizer", out _);
             if (amaneMovie is not null && context.Amane.Enabled) {
                 probes.Add(("Amane 影片资料 / 图片", () => amaneMovie.TestConnectionAsync(context, cancellationToken)));
             } else if (amaneActors is not null && context.Amane.Enabled) {
@@ -424,54 +413,6 @@ public sealed class ProviderDiagnosticsService(
         } finally {
             refreshLock.Release();
         }
-    }
-
-    public Task<ProviderConnectionResult> TestJavinizerConnectionAsync(MetadataProviderContext context, CancellationToken token) =>
-        ProbeJavinizerAsync(context, token);
-
-    private async Task<ProviderConnectionResult> ProbeJavinizerAsync(MetadataProviderContext context, CancellationToken token)
-    {
-        if (javinizerMovie is null)
-            return new(false, "Javinizer", "Javinizer 未注册。", 0, "NotConfigured");
-
-        // Always perform a real HTTP probe against the configured BaseUrl + ApiToken so:
-        // 1) manual/external Javinizer deployments work on fnOS without being blocked by managed container state, and
-        // 2) broken URLs (like container loopback 127.0.0.1:8765) or stale tokens are never reported as false-positive Available.
-        ProviderConnectionResult live = await javinizerMovie.TestConnectionAsync(context, token);
-        if (live.Success || fnosScraper?.IsSupported != true)
-            return live;
-
-        try {
-            FnosScraperDeployStatusDto status = await fnosScraper.GetStatusAsync(false, token);
-            bool targetsManagedOrLoopback = Uri.TryCreate(context.Javinizer.BaseUrl, UriKind.Absolute, out Uri? configuredUri)
-                && (configuredUri.IsLoopback
-                    || (!string.IsNullOrWhiteSpace(status.JavinizerUrl)
-                        && Uri.TryCreate(status.JavinizerUrl, UriKind.Absolute, out Uri? managedUri)
-                        && string.Equals(configuredUri.Host, managedUri.Host, StringComparison.OrdinalIgnoreCase)
-                        && configuredUri.Port == managedUri.Port));
-            if (targetsManagedOrLoopback) {
-                if (!status.JavinizerRunning) {
-                    return new(false, "Javinizer",
-                        string.IsNullOrWhiteSpace(status.JavinizerError)
-                            ? $"NAS 端 Javinizer 容器未运行（状态：{status.JavinizerStatus}），且实测不可达（{live.Message}）。"
-                            : $"{status.JavinizerError}（{live.Message}）",
-                        live.ElapsedMilliseconds, "ContainerNotRunning");
-                }
-                if (configuredUri!.IsLoopback && !string.IsNullOrWhiteSpace(status.JavinizerUrl)) {
-                    return new(false, "Javinizer",
-                        $"当前地址指向容器回环 {context.Javinizer.BaseUrl}（不可达）；NAS 端容器运行于 {status.JavinizerUrl}，请点击「同步地址与 Token」更新。",
-                        live.ElapsedMilliseconds, live.DiagnosticCode ?? "ConfigurationError");
-                }
-                if (!status.JavinizerInitialized || !status.JavinizerTokenReady) {
-                    return new(false, "Javinizer",
-                        "NAS 端 Javinizer 容器正在首次初始化或尚未生成 Token；请稍候重试或重新同步 Token。",
-                        live.ElapsedMilliseconds, "Initializing");
-                }
-            }
-        } catch {
-            // Fall back to the real HTTP probe result if reading fnOS status fails.
-        }
-        return live;
     }
 
     private ProviderDiagnosticResult ToDiagnostic(string scope, ProviderConnectionResult result,
@@ -514,7 +455,6 @@ public sealed class ProviderDiagnosticsService(
 
     private static string ProviderNameFromScope(string scope) =>
         scope.Contains("Amane", StringComparison.OrdinalIgnoreCase) ? "Amane"
-        : scope.Contains("Javinizer", StringComparison.OrdinalIgnoreCase) ? "Javinizer"
         : scope.Contains("导演", StringComparison.OrdinalIgnoreCase) ? "JavBus"
         : "MetaTube";
 

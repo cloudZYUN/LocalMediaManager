@@ -23,7 +23,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { bridge, LMM_DATA_CHANGED_EVENT } from '@/services/bridge'
 import { showToast } from '@/services/toast'
 import type { MediaLibrary } from '@/types/media'
-import type { AiBatchTranslateItemResult, AiUntranslatedMovieCandidate } from '@/types/settings'
+import type {
+  AiBatchTranslateLatestState,
+  AiBatchTranslateTaskResult,
+  AiBatchTranslateTaskSnapshot,
+  AiUntranslatedMovieCandidate,
+} from '@/types/settings'
 
 interface AiBatchTranslateDialogProps {
   open: boolean
@@ -32,25 +37,29 @@ interface AiBatchTranslateDialogProps {
   onCompleted?: () => void
 }
 
-const CHUNK_SIZE = 10
-
 export function AiBatchTranslateDialog({ open, configured, onClose, onCompleted }: AiBatchTranslateDialogProps) {
   const [libraries, setLibraries] = useState<MediaLibrary[]>([])
   const [libraryId, setLibraryId] = useState<string>('all')
   const [query, setQuery] = useState('')
-  const [items, setItems] = useState<AiUntranslatedMovieCandidate[]>([])
-  const [total, setTotal] = useState(0)
-  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
+  const [appliedQuery, setAppliedQuery] = useState('')
+
+  const [movieItems, setMovieItems] = useState<AiUntranslatedMovieCandidate[]>([])
+  const [movieTotal, setMovieTotal] = useState(0)
+  const [selectedMovieIds, setSelectedMovieIds] = useState<Set<number>>(new Set())
+
   const [translateTitle, setTranslateTitle] = useState(true)
   const [translateDescription, setTranslateDescription] = useState(true)
+
   const [loading, setLoading] = useState(false)
-  const [running, setRunning] = useState(false)
-  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
-  const [results, setResults] = useState<AiBatchTranslateItemResult[]>([])
-  const [summary, setSummary] = useState<{ model: string; translated: number; skipped: number; elapsedMs: number } | null>(null)
+  const [starting, setStarting] = useState(false)
+  const [activeTask, setActiveTask] = useState<AiBatchTranslateTaskSnapshot | null>(null)
+  const [lastFinishedTask, setLastFinishedTask] = useState<AiBatchTranslateTaskSnapshot | null>(null)
+  const [taskResult, setTaskResult] = useState<AiBatchTranslateTaskResult | null>(null)
   const [error, setError] = useState('')
-  const abortRef = useRef<AbortController | null>(null)
   const loadSeqRef = useRef(0)
+  const prevActiveIdRef = useRef<number | null>(null)
+
+  const running = Boolean(activeTask)
 
   const loadCandidates = useCallback(async (libValue: string, queryText: string) => {
     const seq = ++loadSeqRef.current
@@ -58,49 +67,98 @@ export function AiBatchTranslateDialog({ open, configured, onClose, onCompleted 
     setError('')
     try {
       const parsedLib = libValue === 'all' ? undefined : Number(libValue)
-      const res = await bridge.aiTranslateCandidates({
+      const trimmed = queryText.trim() || undefined
+      const movieRes = await bridge.aiTranslateCandidates({
         libraryId: parsedLib && Number.isFinite(parsedLib) ? parsedLib : undefined,
-        query: queryText.trim() || undefined,
+        query: trimmed,
         limit: 100,
         offset: 0,
       })
       if (seq !== loadSeqRef.current) return
-      setItems(res.items)
-      setTotal(res.total)
-      setSelectedIds(new Set(res.items.map(i => i.movieId)))
+      setAppliedQuery(queryText.trim())
+      setMovieItems(movieRes.items)
+      setMovieTotal(movieRes.total)
+      setSelectedMovieIds(new Set())
     } catch (reason) {
       if (seq !== loadSeqRef.current) return
-      setError(reason instanceof Error ? reason.message : '加载待翻译影片列表失败。')
+      setError(reason instanceof Error ? reason.message : '加载待翻译候选列表失败。')
     } finally {
       if (seq === loadSeqRef.current) setLoading(false)
     }
   }, [])
 
-  useEffect(() => {
-    if (!open) {
-      abortRef.current?.abort()
-      abortRef.current = null
-      return
+  const applyLatestState = useCallback((state: AiBatchTranslateLatestState) => {
+    const wasRunningId = prevActiveIdRef.current
+    const nextActive = state.activeTask ?? null
+    prevActiveIdRef.current = nextActive?.id ?? null
+
+    setActiveTask(nextActive)
+    setLastFinishedTask(state.latestFinishedTask ?? null)
+    setTaskResult(state.result ?? null)
+
+    if (!nextActive && state.latestFinishedTask?.status === 'Failed' && state.latestFinishedTask.errorMessage) {
+      setError(state.latestFinishedTask.errorMessage)
     }
-    setResults([])
-    setSummary(null)
+
+    if (wasRunningId !== null && !nextActive) {
+      window.dispatchEvent(new CustomEvent(LMM_DATA_CHANGED_EVENT))
+      onCompleted?.()
+      if (state.latestFinishedTask?.status === 'Completed') {
+        showToast({ message: state.latestFinishedTask.summary || 'AI 一键翻译已完成。', severity: 'success' })
+        void loadCandidates(libraryId, query)
+      } else if (state.latestFinishedTask?.status === 'Cancelled') {
+        showToast({ message: 'AI 一键翻译已取消，已译内容已保留。', severity: 'info' })
+        void loadCandidates(libraryId, query)
+      }
+    }
+  }, [libraryId, loadCandidates, onCompleted, query])
+
+  const pollLatest = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const state = await bridge.getLatestAiBatchTranslate(signal)
+      applyLatestState(state)
+    } catch {
+      // Ignore transient poll errors while dialog is open.
+    }
+  }, [applyLatestState])
+
+  useEffect(() => {
+    if (!open) return
     setError('')
-    bridge.libraries().then(setLibraries).catch(() => {})
+    bridge.libraries()
+      .then((libs) => {
+        const standardLibs = libs.filter(lib => lib.enabled && (lib.libraryType ?? 'Standard') === 'Standard')
+        setLibraries(standardLibs)
+        setLibraryId(prev => (prev === 'all' || standardLibs.some(l => String(l.id) === prev)) ? prev : 'all')
+      })
+      .catch(() => {})
     void loadCandidates(libraryId, query)
+    void pollLatest()
   }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const allSelected = useMemo(() => items.length > 0 && items.every(item => selectedIds.has(item.movieId)), [items, selectedIds])
-
-  const toggleAll = () => {
-    if (allSelected) {
-      setSelectedIds(new Set())
-    } else {
-      setSelectedIds(new Set(items.map(i => i.movieId)))
+  useEffect(() => {
+    if (!open || !running) return
+    const controller = new AbortController()
+    const timer = window.setInterval(() => {
+      void pollLatest(controller.signal)
+    }, 1500)
+    return () => {
+      controller.abort()
+      window.clearInterval(timer)
     }
+  }, [open, pollLatest, running])
+
+  const allMoviesSelected = useMemo(
+    () => movieItems.length > 0 && movieItems.every(item => selectedMovieIds.has(item.movieId)),
+    [movieItems, selectedMovieIds],
+  )
+
+  const toggleAllMovies = () => {
+    setSelectedMovieIds(allMoviesSelected ? new Set() : new Set(movieItems.map(i => i.movieId)))
   }
 
-  const toggleOne = (movieId: number) => {
-    setSelectedIds((prev) => {
+  const toggleOneMovie = (movieId: number) => {
+    setSelectedMovieIds((prev) => {
       const next = new Set(prev)
       if (next.has(movieId)) next.delete(movieId)
       else next.add(movieId)
@@ -108,90 +166,75 @@ export function AiBatchTranslateDialog({ open, configured, onClose, onCompleted 
     })
   }
 
-  const startBatch = async () => {
-    const targetIds = items.filter(item => selectedIds.has(item.movieId)).map(item => item.movieId)
-    if (running || targetIds.length === 0 || (!translateTitle && !translateDescription)) return
+  const anyTargetChecked = translateTitle || translateDescription
+  const effectiveSelectedMovieIds = useMemo(
+    () => anyTargetChecked ? movieItems.filter(i => selectedMovieIds.has(i.movieId)).map(i => i.movieId) : [],
+    [anyTargetChecked, movieItems, selectedMovieIds],
+  )
+  const allScopeEstimate = anyTargetChecked ? movieTotal : 0
+  const selectedScopeCount = effectiveSelectedMovieIds.length
+  const selectedScopeLabel = selectedScopeCount === 0
+    ? '仅翻译已勾选 (0)'
+    : `仅翻译已勾选 (${selectedScopeCount} 部影片)`
 
-    abortRef.current?.abort()
-    const controller = new AbortController()
-    abortRef.current = controller
-    setRunning(true)
+  const startTranslate = async (scope: 'all' | 'selected') => {
+    if (running || starting || !anyTargetChecked) return
+    if (scope === 'selected' && selectedScopeCount === 0) return
+    if (scope === 'all' && allScopeEstimate === 0) return
+
+    setStarting(true)
     setError('')
-    setResults([])
-    setSummary(null)
-    setProgress({ done: 0, total: targetIds.length })
-
-    let done = 0
-    let translatedTotal = 0
-    let skippedTotal = 0
-    let elapsedTotal = 0
-    let lastModel = ''
-    const accumulated: AiBatchTranslateItemResult[] = []
-
     try {
-      for (let offset = 0; offset < targetIds.length; offset += CHUNK_SIZE) {
-        if (controller.signal.aborted) break
-        const slice = targetIds.slice(offset, offset + CHUNK_SIZE)
-        const res = await bridge.aiTranslateBatch({
-          movieIds: slice,
-          translateTitle,
-          translateDescription,
-        }, controller.signal)
-        if (controller.signal.aborted) break
-
-        done += slice.length
-        translatedTotal += res.translatedCount
-        skippedTotal += res.skippedCount
-        elapsedTotal += res.elapsedMs
-        lastModel = res.model || lastModel
-        accumulated.push(...res.results)
-
-        setProgress({ done, total: targetIds.length })
-        setResults([...accumulated])
-        setSummary({
-          model: lastModel,
-          translated: translatedTotal,
-          skipped: skippedTotal,
-          elapsedMs: elapsedTotal,
-        })
+      const parsedLib = libraryId === 'all' ? undefined : Number(libraryId)
+      const started = await bridge.startAiBatchTranslate({
+        scope,
+        libraryId: parsedLib && Number.isFinite(parsedLib) ? parsedLib : undefined,
+        query: appliedQuery || undefined,
+        movieIds: scope === 'selected' && effectiveSelectedMovieIds.length > 0 ? effectiveSelectedMovieIds : undefined,
+        translateTitle,
+        translateDescription,
+        translateActorName: false,
+        translateActorDescription: false,
+      })
+      prevActiveIdRef.current = started.id
+      setActiveTask(started)
+      if (started.alreadyRunning) {
+        showToast({ message: '已有 AI 一键翻译任务在后台运行，已自动接管进度展示。', severity: 'info' })
+      } else {
+        showToast({ message: started.summary || '已启动后台 AI 一键翻译任务，关闭弹窗也会继续执行。', severity: 'info' })
       }
-
-      if (translatedTotal > 0) {
-        window.dispatchEvent(new CustomEvent(LMM_DATA_CHANGED_EVENT))
-        onCompleted?.()
-        showToast({ message: `批量纯翻译完成：成功更新 ${translatedTotal} 部影片。`, severity: 'success' })
-        void loadCandidates(libraryId, query)
-      } else if (!controller.signal.aborted) {
-        showToast({ message: `本次共检查 ${done} 部影片，无需更新或均已跳过。`, severity: 'info' })
-      }
+      void pollLatest()
     } catch (reason) {
-      if (!controller.signal.aborted) {
-        const msg = reason instanceof Error ? reason.message : '批量翻译执行失败。'
-        setError(done > 0 ? `${msg}（已完成前 ${done} 部处理）` : msg)
-      }
+      setError(reason instanceof Error ? reason.message : '启动 AI 翻译任务失败。')
     } finally {
-      if (abortRef.current === controller) abortRef.current = null
-      setRunning(false)
-      setProgress(null)
+      setStarting(false)
     }
   }
 
-  const handleClose = () => {
-    if (running) {
-      abortRef.current?.abort()
+  const cancelTask = async () => {
+    if (!activeTask) return
+    try {
+      await bridge.cancelTask(activeTask.id)
+      showToast({ message: '已请求取消 AI 一键翻译任务，已完成条目将保留。', severity: 'info' })
+      void pollLatest()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '取消任务失败。')
     }
-    onClose()
   }
+
+  const progressPct = activeTask && activeTask.progressTotal > 0
+    ? Math.min(100, Math.round((activeTask.progressCurrent / activeTask.progressTotal) * 100))
+    : 0
 
   return (
-    <Dialog open={open} onClose={handleClose} maxWidth="md" fullWidth>
-      <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
+      <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, flexWrap: 'wrap' }}>
         <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
           <TranslateRoundedIcon color="primary"/>
-          <span>批量标题 / 简介纯翻译</span>
+          <span>AI 一键翻译（影片标题与简介）</span>
         </Stack>
         <Typography variant="caption" color="text.secondary">
-          仅翻译为简体中文并自动保留原片名，不额外联网检索
+          纯简体中文翻译 · 自动保留原片名 · 后台持久执行
         </Typography>
       </DialogTitle>
 
@@ -202,12 +245,57 @@ export function AiBatchTranslateDialog({ open, configured, onClose, onCompleted 
           )}
           {error && <Alert severity="error">{error}</Alert>}
 
+          {/* Translation Target Checkboxes */}
+          <Paper variant="outlined" sx={{ px: 1.5, py: 1, borderRadius: 1.5 }}>
+            <Stack direction="row" spacing={1.5} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+              <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>翻译目标：</Typography>
+              <FormControlLabel
+                control={<Checkbox size="small" checked={translateTitle} disabled={running} onChange={e => setTranslateTitle(e.target.checked)}/>}
+                label={<Typography variant="body2">影片标题</Typography>}
+                sx={{ m: 0 }}
+              />
+              <FormControlLabel
+                control={<Checkbox size="small" checked={translateDescription} disabled={running} onChange={e => setTranslateDescription(e.target.checked)}/>}
+                label={<Typography variant="body2">影片简介</Typography>}
+                sx={{ m: 0 }}
+              />
+            </Stack>
+          </Paper>
+
+          {/* Active Background Task Progress */}
+          {activeTask && (
+            <Paper variant="outlined" sx={{ p: 1.25, borderRadius: 1.5, bgcolor: 'action.hover' }}>
+              <Stack spacing={0.75}>
+                <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                  <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                    <CircularProgress size={14}/>
+                    <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                      {activeTask.summary || '正在后台执行 AI 翻译…'}
+                    </Typography>
+                  </Stack>
+                  <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                    <Typography variant="caption" color="text.secondary">
+                      {activeTask.progressCurrent} / {activeTask.progressTotal} ({progressPct}%)
+                    </Typography>
+                    <Button size="small" color="warning" variant="outlined" onClick={() => void cancelTask()}>
+                      取消任务
+                    </Button>
+                  </Stack>
+                </Stack>
+                <LinearProgress variant={activeTask.progressTotal > 0 ? 'determinate' : 'indeterminate'} value={progressPct}/>
+                <Typography variant="caption" color="text.secondary">
+                  任务运行在服务端后台，您可以随时关闭此弹窗并在「任务中心」或重新打开本弹窗查看实时进度。
+                </Typography>
+              </Stack>
+            </Paper>
+          )}
+
           {/* Filter & Search Bar */}
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'center' } }}>
             <TextField
               select
               size="small"
-              label="媒体库"
+              label="标准媒体库"
               value={libraryId}
               disabled={running}
               onChange={(event) => {
@@ -215,9 +303,9 @@ export function AiBatchTranslateDialog({ open, configured, onClose, onCompleted 
                 setLibraryId(next)
                 void loadCandidates(next, query)
               }}
-              sx={{ minWidth: 160 }}
+              sx={{ minWidth: 180 }}
             >
-              <MenuItem value="all">全部媒体库</MenuItem>
+              <MenuItem value="all">全部标准媒体库</MenuItem>
               {libraries.map(lib => (
                 <MenuItem key={lib.id} value={String(lib.id)}>{lib.name}</MenuItem>
               ))}
@@ -227,7 +315,7 @@ export function AiBatchTranslateDialog({ open, configured, onClose, onCompleted 
               size="small"
               fullWidth
               label="关键词筛选"
-              placeholder="按番号或片名搜索待翻译影片…"
+              placeholder="按番号或片名筛选待翻译影片…"
               value={query}
               disabled={running}
               onChange={event => setQuery(event.target.value)}
@@ -247,61 +335,40 @@ export function AiBatchTranslateDialog({ open, configured, onClose, onCompleted 
             </Button>
           </Stack>
 
-          {/* Translation Options & Select All */}
-          <Stack direction="row" spacing={1.5} useFlexGap sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
-            <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
-              <FormControlLabel
-                control={<Checkbox size="small" checked={allSelected} indeterminate={selectedIds.size > 0 && !allSelected} disabled={running || items.length === 0} onChange={toggleAll}/>}
-                label={<Typography variant="body2" sx={{ fontWeight: 700 }}>全选当前 ({selectedIds.size}/{items.length}{total > items.length ? ` · 总待译 ${total}` : ''})</Typography>}
-              />
-              <FormControlLabel
-                control={<Checkbox size="small" checked={translateTitle} disabled={running} onChange={e => setTranslateTitle(e.target.checked)}/>}
-                label={<Typography variant="body2">翻译标题</Typography>}
-              />
-              <FormControlLabel
-                control={<Checkbox size="small" checked={translateDescription} disabled={running} onChange={e => setTranslateDescription(e.target.checked)}/>}
-                label={<Typography variant="body2">翻译简介</Typography>}
-              />
-            </Stack>
-
-            {summary && (
-              <Typography variant="caption" color="text.secondary">
-                {summary.model ? `${summary.model} · ` : ''}已译 {summary.translated} 部 · 跳过 {summary.skipped} 部 · {(summary.elapsedMs / 1000).toFixed(1)}s
-              </Typography>
-            )}
+          {/* Header Bar */}
+          <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', borderBottom: 1, borderColor: 'divider', pb: 0.75 }}>
+            <Typography variant="subtitle2" sx={{ fontWeight: 700, color: 'primary.main' }}>
+              待译影片 ({movieTotal})
+            </Typography>
+            <FormControlLabel
+              control={<Checkbox size="small" checked={allMoviesSelected} indeterminate={selectedMovieIds.size > 0 && !allMoviesSelected} disabled={running || movieItems.length === 0} onChange={toggleAllMovies}/>}
+              label={<Typography variant="caption" sx={{ fontWeight: 700 }}>勾选本页 ({selectedMovieIds.size}/{movieItems.length})</Typography>}
+              sx={{ mr: 0.5 }}
+            />
           </Stack>
 
-          {running && progress && (
-            <Stack spacing={0.5}>
-              <LinearProgress variant="determinate" value={progress.total > 0 ? (progress.done / progress.total) * 100 : 0}/>
-              <Typography variant="caption" color="text.secondary">
-                正在批量纯翻译：已完成 {progress.done} / {progress.total} 部（每批 10 部）…
-              </Typography>
-            </Stack>
-          )}
-
           {/* Candidate List */}
-          <Paper variant="outlined" sx={{ maxHeight: 300, overflowY: 'auto', borderRadius: 1.5 }}>
+          <Paper variant="outlined" sx={{ maxHeight: 260, overflowY: 'auto', borderRadius: 1.5 }}>
             {loading ? (
               <Stack direction="row" spacing={1} sx={{ py: 4, alignItems: 'center', justifyContent: 'center' }}>
                 <CircularProgress size={18}/>
-                <Typography variant="body2" color="text.secondary">正在扫描需要翻译的外语标题与简介…</Typography>
+                <Typography variant="body2" color="text.secondary">正在扫描需要翻译的影片…</Typography>
               </Stack>
-            ) : items.length === 0 ? (
+            ) : movieItems.length === 0 ? (
               <Box sx={{ py: 4, px: 2, textAlign: 'center' }}>
-                <Typography variant="body2" color="text.secondary">当前筛选条件下没有检测到待翻译的外语标题或简介。</Typography>
+                <Typography variant="body2" color="text.secondary">当前筛选条件下没有检测到待翻译的外语影片标题或简介。</Typography>
               </Box>
             ) : (
-              items.map((item, idx) => (
+              movieItems.map((item, idx) => (
                 <Box key={item.movieId}>
                   {idx > 0 && <Divider/>}
                   <Stack
                     direction="row"
                     spacing={1}
-                    onClick={() => !running && toggleOne(item.movieId)}
+                    onClick={() => !running && toggleOneMovie(item.movieId)}
                     sx={{
                       px: 1.5,
-                      py: 1,
+                      py: 0.85,
                       alignItems: 'flex-start',
                       cursor: running ? 'default' : 'pointer',
                       '&:hover': running ? undefined : { bgcolor: 'action.hover' },
@@ -309,8 +376,10 @@ export function AiBatchTranslateDialog({ open, configured, onClose, onCompleted 
                   >
                     <Checkbox
                       size="small"
-                      checked={selectedIds.has(item.movieId)}
+                      checked={selectedMovieIds.has(item.movieId)}
                       disabled={running}
+                      onClick={e => e.stopPropagation()}
+                      onChange={() => !running && toggleOneMovie(item.movieId)}
                       sx={{ p: 0.25, mt: 0.2 }}
                     />
                     <Stack spacing={0.25} sx={{ minWidth: 0, flex: 1 }}>
@@ -320,17 +389,11 @@ export function AiBatchTranslateDialog({ open, configured, onClose, onCompleted 
                         </Typography>
                         {item.titleNeedsTranslation && <Chip size="small" label="标题" color="info" variant="outlined" sx={{ height: 18, fontSize: '0.68rem' }}/>}
                         {item.descriptionNeedsTranslation && <Chip size="small" label="简介" color="secondary" variant="outlined" sx={{ height: 18, fontSize: '0.68rem' }}/>}
-                        {item.libraryName && (
-                          <Typography variant="caption" color="text.secondary">· {item.libraryName}</Typography>
-                        )}
+                        {item.libraryName && <Typography variant="caption" color="text.secondary">· {item.libraryName}</Typography>}
                       </Stack>
-                      <Typography variant="body2" noWrap title={item.title}>
-                        {item.title || '（无标题）'}
-                      </Typography>
+                      <Typography variant="body2" noWrap title={item.title}>{item.title || '（无标题）'}</Typography>
                       {item.descriptionPreview && (
-                        <Typography variant="caption" color="text.secondary" noWrap title={item.descriptionPreview}>
-                          {item.descriptionPreview}
-                        </Typography>
+                        <Typography variant="caption" color="text.secondary" noWrap title={item.descriptionPreview}>{item.descriptionPreview}</Typography>
                       )}
                     </Stack>
                   </Stack>
@@ -339,19 +402,25 @@ export function AiBatchTranslateDialog({ open, configured, onClose, onCompleted 
             )}
           </Paper>
 
-          {/* Execution Results */}
-          {results.length > 0 && (
-            <Paper variant="outlined" sx={{ maxHeight: 160, overflowY: 'auto', p: 1.25, borderRadius: 1.5, bgcolor: 'background.default' }}>
-              <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, display: 'block', mb: 0.5 }}>
-                最近执行结果（{results.length}）
-              </Typography>
-              <Stack spacing={0.5}>
-                {results.slice(-20).reverse().map((r) => (
-                  <Stack key={r.movieId} direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
+          {/* Latest / Live Execution Results */}
+          {taskResult && (taskResult.recentMovieResults.length > 0 || lastFinishedTask?.summary) && (
+            <Paper variant="outlined" sx={{ maxHeight: 170, overflowY: 'auto', p: 1.25, borderRadius: 1.5, bgcolor: 'background.default' }}>
+              <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between', mb: 0.5, flexWrap: 'wrap' }}>
+                <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
+                  {running ? '实时翻译结果' : '最近一次翻译结果'}
+                  {taskResult.model ? ` · ${taskResult.model}` : ''}
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  影片已译 {taskResult.translatedMovies}/{taskResult.totalMovies} · {(taskResult.elapsedMs / 1000).toFixed(1)}s
+                </Typography>
+              </Stack>
+              <Stack spacing={0.4}>
+                {taskResult.recentMovieResults.slice(-15).reverse().map((r) => (
+                  <Stack key={`m-${r.movieId}`} direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
                     <Typography variant="caption" sx={{ fontFamily: 'monospace', fontWeight: 700, flexShrink: 0 }}>
                       {r.code || `#${r.movieId}`}
                     </Typography>
-                    <Typography variant="caption" color={r.changed ? 'success.main' : 'text.secondary'} noWrap sx={{ flex: 1 }}>
+                    <Typography variant="caption" color={r.changed ? 'success.main' : 'text.secondary'} noWrap sx={{ flex: 1, textAlign: 'right' }}>
                       {r.newTitle ? `${r.newTitle} · ` : ''}{r.message}
                     </Typography>
                   </Stack>
@@ -362,25 +431,26 @@ export function AiBatchTranslateDialog({ open, configured, onClose, onCompleted 
         </Stack>
       </DialogContent>
 
-      <DialogActions sx={{ px: 2.5, py: 1.5 }}>
-        {running && (
-          <Button
-            color="warning"
-            onClick={() => abortRef.current?.abort()}
-          >
-            停止后续批次
-          </Button>
-        )}
-        <Button onClick={handleClose} disabled={running}>
-          关闭
+      <DialogActions sx={{ px: 2, py: 1.25, flexWrap: 'wrap', gap: 1 }}>
+        <Button onClick={onClose}>
+          {running ? '后台运行（关闭弹窗）' : '关闭'}
+        </Button>
+        <Button
+          variant="outlined"
+          disabled={!configured || running || starting || !anyTargetChecked || selectedScopeCount === 0}
+          onClick={() => void startTranslate('selected')}
+        >
+          {selectedScopeLabel}
         </Button>
         <Button
           variant="contained"
-          startIcon={running ? <CircularProgress size={14} color="inherit"/> : <TranslateRoundedIcon/>}
-          disabled={!configured || running || selectedIds.size === 0 || (!translateTitle && !translateDescription)}
-          onClick={() => void startBatch()}
+          startIcon={running || starting ? <CircularProgress size={14} color="inherit"/> : <TranslateRoundedIcon/>}
+          disabled={!configured || running || starting || !anyTargetChecked || allScopeEstimate === 0}
+          onClick={() => void startTranslate('all')}
         >
-          {running ? '翻译中…' : `开始批量翻译 (${selectedIds.size})`}
+          {running
+            ? `翻译进行中 (${activeTask?.progressCurrent ?? 0}/${activeTask?.progressTotal ?? 0})`
+            : `一键翻译全部 (${allScopeEstimate})`}
         </Button>
       </DialogActions>
     </Dialog>

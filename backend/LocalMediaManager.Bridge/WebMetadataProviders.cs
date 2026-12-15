@@ -12,10 +12,10 @@ internal static class ProviderParsing
     private static readonly Regex Digits = new(@"\d+", RegexOptions.Compiled);
     private static readonly Regex HeadingH1 = new(@"<h1[^>]*>([\s\S]*?)</h1>", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
     private static readonly Regex HeadingTitle = new(@"<title[^>]*>([\s\S]*?)</title>", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
-    private static readonly Regex BlockedPattern = new("captcha|cf-chl|cloudflare|turnstile|年齢認証|age.?check|sign.?in|login|not-available-in-your-region|This content is not available in your region|region", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex BlockedPattern = new("captcha|cf-chl|cloudflare|turnstile|年齢認証|age.?check|sign.?in|login|not-available-in-your-region|This content is not available in your region", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex Code = new(@"(?<![A-Z0-9])([A-Z]{2,10})[-_\s]?(\d{2,7})(?![A-Z0-9])", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    public static string NormalizeCode(string value) { string decoded = WebUtility.HtmlDecode(value) ?? ""; Match match = Code.Match(decoded.ToUpperInvariant()); return match.Success ? $"{match.Groups[1].Value}-{match.Groups[2].Value}" : decoded.Trim().ToUpperInvariant().Replace('_', '-'); }
-    public static string Comparable(string value) => NormalizeCode(value).Replace("-", "").Replace(" ", "");
+    public static string NormalizeCode(string value) { string decoded = WebUtility.HtmlDecode(value) ?? ""; if (JavBusCode.TryParseUncensoredDateCode(decoded, out _, out _, out _, out _)) return JavBusCode.NormalizePreservingUncensoredSeparator(decoded); Match match = Code.Match(decoded.ToUpperInvariant()); return match.Success ? $"{match.Groups[1].Value}-{match.Groups[2].Value}" : decoded.Trim().ToUpperInvariant().Replace('_', '-'); }
+    public static string Comparable(string value) => JavBusCode.ComparableKeyPreservingUncensoredSeparator(NormalizeCode(value));
     public static string? FindCode(string value) => Code.Match(Text(value)) is { Success: true } match ? NormalizeCode(match.Value) : null;
     public static string Text(string value) => Whitespace.Replace(WebUtility.HtmlDecode(Tags.Replace(value ?? "", " ")), " ").Trim();
     public static string? Meta(string html, string key) => Match(html, $@"<meta[^>]*(?:property|name)=[""']{Regex.Escape(key)}[""'][^>]*content=[""']([^""']+)[""']");

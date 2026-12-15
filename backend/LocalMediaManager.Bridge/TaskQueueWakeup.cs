@@ -20,6 +20,9 @@ internal static class TaskQueueWakeup
     internal const string FileOrganizer = "FileOrganizer";
     internal const string SidecarImport = "SidecarImport";
     internal const string AiActorDuplicate = "AiActorDuplicate";
+    internal const string AiActorRecommendFilter = "AiActorRecommendFilter";
+    internal const string AiBatchTranslate = "AiBatchTranslate";
+    internal const string ActorMovieRecalibration = "ActorMovieRecalibration";
 
     private sealed class SignalChannel
     {

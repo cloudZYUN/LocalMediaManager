@@ -121,9 +121,6 @@ public sealed class ScraperVersionServiceTests : IDisposable
         Assert.Equal("up-to-date", first.MetaTube.Status);
         Assert.Equal("1.4.0", first.MetaTube.CurrentVersion);
         Assert.Equal("1.4.0", first.MetaTube.LatestVersion);
-        Assert.NotNull(first.Javinizer);
-        Assert.Equal("javinizer", first.Javinizer!.Key);
-        Assert.Equal("Javinizer-Go", first.Javinizer.Name);
 
         int callsAfterFirst = upstreamCalls + localCalls;
         amaneLatestTag = "v0.31.0";

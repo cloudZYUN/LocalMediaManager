@@ -1,7 +1,12 @@
+import ContentCopyRoundedIcon from '@mui/icons-material/ContentCopyRounded'
+import LanguageRoundedIcon from '@mui/icons-material/LanguageRounded'
 import LockRoundedIcon from '@mui/icons-material/LockRounded'
-import { Alert, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, InputLabel, MenuItem, Paper, Select, Stack, TextField, Typography } from '@mui/material'
+import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded'
+import { Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, InputLabel, MenuItem, Paper, Select, Stack, Switch, TextField, Typography } from '@mui/material'
 import { useEffect, useState } from 'react'
 import { accessLock, ACCESS_LOCK_CHANGED_EVENT, type AccessLockStatus } from '@/services/accessLock'
+import { bridge } from '@/services/bridge'
+import type { DirectWebAccessStatus } from '@/types/media'
 
 const presets = [
   '你最喜欢的一部电影是？',
@@ -27,6 +32,10 @@ export function AccessLockSettingsSection() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [directWeb, setDirectWeb] = useState<DirectWebAccessStatus>()
+  const [directWebBusy, setDirectWebBusy] = useState(false)
+  const [directWebError, setDirectWebError] = useState('')
+  const [directWebNotice, setDirectWebNotice] = useState('')
 
   const refresh = async () => {
     setLoading(true)
@@ -39,8 +48,41 @@ export function AccessLockSettingsSection() {
     } finally {
       setLoading(false)
     }
+    bridge.directWebAccessStatus()
+      .then((res) => { setDirectWeb(res); setDirectWebError('') })
+      .catch(() => { /* optional fnOS-only capability */ })
   }
   useEffect(() => { void refresh() }, [])
+
+  const toggleDirectWeb = async (nextEnabled: boolean) => {
+    if (directWebBusy) return
+    setDirectWebBusy(true)
+    setDirectWebError('')
+    setDirectWebNotice('')
+    try {
+      const updated = await bridge.setDirectWebAccess(nextEnabled)
+      setDirectWeb(updated)
+      setDirectWebNotice(updated.message ?? (nextEnabled ? '独立网页直连已开启。' : '独立网页直连已关闭。'))
+    } catch (reason) {
+      setDirectWebError(reason instanceof Error ? reason.message : '更新独立网页直连开关失败。')
+    } finally {
+      setDirectWebBusy(false)
+    }
+  }
+
+  const directWebUrl = directWeb?.port
+    ? `http://${window.location.hostname || '127.0.0.1'}:${directWeb.port}`
+    : ''
+
+  const copyDirectWebUrl = async () => {
+    if (!directWebUrl) return
+    try {
+      await navigator.clipboard.writeText(directWebUrl)
+      setDirectWebNotice(`已复制直连地址：${directWebUrl}`)
+    } catch {
+      setDirectWebNotice(`直连地址：${directWebUrl}`)
+    }
+  }
 
   const save = async () => {
     setBusy(true); setError(''); setNotice('')
@@ -65,7 +107,8 @@ export function AccessLockSettingsSection() {
     finally { setBusy(false) }
   }
 
-  return <Paper variant="outlined" sx={{ p: { xs: 1.75, sm: 2.25 }, borderRadius: 2.5 }}>
+  return <Stack spacing={2}>
+  <Paper variant="outlined" sx={{ p: { xs: 1.75, sm: 2.25 }, borderRadius: 2.5 }}>
     <Stack spacing={1.5}>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.2} sx={{ alignItems: { xs: 'flex-start', sm: 'center' }, justifyContent: 'space-between', flexWrap: 'wrap' }}>
         <Stack direction="row" spacing={1.2} sx={{ alignItems: 'center', minWidth: 0 }}>
@@ -115,4 +158,54 @@ export function AccessLockSettingsSection() {
       </Dialog>
     </Stack>
   </Paper>
+
+  {directWeb?.available && (
+    <Paper variant="outlined" sx={{ p: { xs: 1.75, sm: 2.25 }, borderRadius: 2.5 }}>
+      <Stack spacing={1.5}>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.2} sx={{ alignItems: { xs: 'flex-start', sm: 'center' }, justifyContent: 'space-between', flexWrap: 'wrap' }}>
+          <Stack direction="row" spacing={1.2} sx={{ alignItems: 'center', minWidth: 0 }}>
+            <LanguageRoundedIcon color={directWeb.enabled ? 'primary' : 'disabled'}/>
+            <div>
+              <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>独立网页直连访问</Typography>
+              <Typography variant="body2" color="text.secondary">
+                {directWeb.enabled
+                  ? `已开启（端口 ${directWeb.port}）；可在局域网浏览器直接访问，无需经过飞牛桌面入口。`
+                  : `默认关闭；开启后可通过局域网浏览器直接访问（专属端口 ${directWeb.port}），无需重启容器即时生效。`}
+              </Typography>
+            </div>
+          </Stack>
+          <Switch
+            checked={directWeb.enabled}
+            disabled={directWebBusy}
+            onChange={(_, checked) => void toggleDirectWeb(checked)}
+            slotProps={{ input: { 'aria-label': '开启独立网页直连访问' } }}
+          />
+        </Stack>
+
+        {!status?.enabled && (
+          <Alert severity="warning">
+            建议先开启上方「访问密码锁」，再开启独立网页直连，避免局域网内他人免密访问。
+          </Alert>
+        )}
+
+        {directWeb.enabled && directWebUrl && (
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', p: 1.25, borderRadius: 2, bgcolor: 'action.hover' }}>
+            <Typography variant="body2" sx={{ fontFamily: 'monospace', fontWeight: 700, flex: 1, minWidth: 180 }}>
+              {directWebUrl}
+            </Typography>
+            <Button size="small" variant="outlined" startIcon={<ContentCopyRoundedIcon fontSize="small"/>} onClick={() => void copyDirectWebUrl()}>
+              复制地址
+            </Button>
+            <Button size="small" variant="contained" startIcon={<OpenInNewRoundedIcon fontSize="small"/>} onClick={() => window.open(directWebUrl, '_blank', 'noopener,noreferrer')}>
+              新标签打开
+            </Button>
+          </Box>
+        )}
+
+        {directWebError && <Alert severity="error">{directWebError}</Alert>}
+        {directWebNotice && <Alert severity="success">{directWebNotice}</Alert>}
+      </Stack>
+    </Paper>
+  )}
+  </Stack>
 }

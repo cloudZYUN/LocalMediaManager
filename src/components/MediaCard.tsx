@@ -206,6 +206,7 @@ export const MediaCard = memo(function MediaCard({ item, display = defaultMovieW
   const recent = isRecent(item.importedAt)
   const compact = movieWallCompactCard(display.cardScale ?? 100)
   const isCollection = Boolean(item.isFolderCollection)
+  const isStandardLibrary = !item.libraryType || item.libraryType === 'Standard'
   const displayTitle = item.title && !item.title.includes('\uFFFD') ? item.title : ''
   const primaryText = isCollection
     ? (displayTitle || item.folderPath || item.code || `合集 ${item.dataId}`)
@@ -331,7 +332,7 @@ export const MediaCard = memo(function MediaCard({ item, display = defaultMovieW
               }}
             />
           )}
-          {!isCollection && !isMobile && metadataStatus.state !== 'complete' && <Tooltip title={metadataStatusTooltip}>
+          {!isCollection && !isMobile && isStandardLibrary && metadataStatus.state !== 'complete' && <Tooltip title={metadataStatusTooltip}>
             <Chip
               size="small"
               variant="outlined"

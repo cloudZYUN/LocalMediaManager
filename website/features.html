@@ -147,10 +147,10 @@
         </div>
 
         <div class="toc-group" data-toc-group>
-          <a class="toc-link" href="#metadata-sync" data-toc-link data-keywords="同步元数据 重新同步 强制覆盖重同步 候选匹配 智能猜号 Amane MetaTube Javinizer JavBus 镜像 Cookie 代理 同步源调试">06 · 元数据同步与多源协作</a>
+          <a class="toc-link" href="#metadata-sync" data-toc-link data-keywords="同步元数据 重新同步 强制覆盖重同步 候选匹配 智能猜号 Amane MetaTube JavBus 镜像 Cookie 代理 同步源调试">06 · 元数据同步与多源协作</a>
           <div class="toc-sub">
             <a class="toc-link" href="#sync-modes" data-toc-link data-keywords="自动多源同步 选择候选匹配 强制覆盖重同步 智能猜号 Amane MetaTube JavBus">同步菜单 5 项与候选匹配</a>
-            <a class="toc-link" href="#scraper-plugins" data-toc-link data-keywords="Amane MetaTube Javinizer-Go JavBus 镜像测速 站点Cookie 代理 同步源调试 失败3次暂停">多源配置、Cookie 与调试</a>
+            <a class="toc-link" href="#scraper-plugins" data-toc-link data-keywords="Amane MetaTube JavBus 镜像测速 站点Cookie 代理 同步源调试 失败3次暂停">多源配置、Cookie 与调试</a>
           </div>
         </div>
 
@@ -373,7 +373,7 @@
               <tr>
                 <td><strong>标准影片库</strong></td>
                 <td>带规范编号/番号的影片</td>
-                <td>自动提取标准编号，支持 Amane / MetaTube / Javinizer-Go / JavBus 多源刮削海报、背景图、剧照、演员与 NFO。</td>
+                <td>自动提取标准编号，支持 Amane / MetaTube / JavBus 多源刮削海报、背景图、剧照、演员与 NFO。</td>
                 <td><strong>默认不移动原片</strong>，所有图片与 NFO 集中保存在软件存储目录；仅显式开启「自动归档影片」才会按单片目录归档。</td>
               </tr>
               <tr>
@@ -701,7 +701,7 @@
           <div>
             <p class="eyebrow">METADATA SYNC &amp; SCRAPERS</p>
             <h2>元数据同步、多源协作与候选匹配</h2>
-            <p>内置 JavBus 直连并可零门槛接入 Amane、MetaTube 与 Javinizer-Go，多个来源按优先级聚合补全；同时严格区分「补缺同步」与「强制覆盖重同步」，保护所有手工资料。</p>
+            <p>内置 JavBus 直连并可零门槛接入 Amane 与 MetaTube，多个来源按优先级聚合补全；同时严格区分「补缺同步」与「强制覆盖重同步」，保护所有手工资料。</p>
           </div>
         </div>
 
@@ -710,10 +710,10 @@
             <span class="manual-figure-title"><span class="manual-figure-dots" aria-hidden="true"><i></i><i></i><i></i></span>设置 · 插件中心（多源同步、站点 Cookie 与网络代理）</span>
             <span class="manual-figure-hint">点击放大</span>
           </div>
-          <button type="button" class="manual-figure-media" data-lightbox data-caption="设置 → 插件中心：集中管理 Amane、MetaTube、Javinizer-Go 与内置 JavBus 开关、测连、站点 Cookie 同步、外网刮削代理与 Docker/NAS 独立部署模板。">
-            <img src="assets/manual/14-settings-plugins.webp" alt="设置插件中心页面展示四个外部同步服务与外网代理" width="1280" height="820" loading="lazy">
+          <button type="button" class="manual-figure-media" data-lightbox data-caption="设置 → 插件中心：集中管理 Amane、MetaTube 与内置 JavBus 开关、测连、站点 Cookie 同步、外网刮削代理与 Docker/NAS 独立部署模板。">
+            <img src="assets/manual/14-settings-plugins.webp" alt="设置插件中心页面展示外部同步服务与外网代理" width="1280" height="820" loading="lazy">
           </button>
-          <figcaption><strong>一键部署与诊断：</strong>Windows 桌面端支持本机 Docker Desktop 一键拉起三件套，飞牛 fnOS 支持一键托管部署，通用 NAS 可直接复制/下载独立 <code>lmm-scraper</code> Compose 模板。</figcaption>
+          <figcaption><strong>一键部署与诊断：</strong>Windows 桌面端支持本机 Docker Desktop 一键拉起 Amane + MetaTube，飞牛 fnOS 支持一键托管部署，通用 NAS 可直接复制/下载独立 <code>lmm-scraper</code> Compose 模板。</figcaption>
         </figure>
 
         <h3 class="subheading" id="sync-modes" data-spy>「重新同步」下拉菜单 5 项与候选匹配弹窗 <a class="anchor-link" href="#sync-modes" aria-label="本节链接">#</a></h3>
@@ -770,7 +770,7 @@
               <tr>
                 <td><strong>外部同步服务与内置兜底</strong></td>
                 <td><span class="ui-btn">站点 Cookie</span> · <span class="ui-btn">检测全部来源</span> · 每行 <code>开关 / 测试同步 / 设置</code> · 上游 <code>有新版本</code> 徽章</td>
-                <td>不部署任何 Docker 插件也可仅用内置 <strong>JavBus</strong>（支持 <code>镜像域名 / 批量测通镜像池</code>）与默认开启的 <strong>Wikipedia JP（日文维基百科演员兜底）</strong> 开箱即用；不想用的外部插件直接关闭该行开关并保存即可跳过。启用 <strong>Amane</strong> 可配置地址、Token、<code>单次等待超时（秒）</code>、<code>最大同步并发数</code> 与 <code>打开 Amane 网页</code>，并自动过滤男优；<strong>Javinizer-Go</strong> 与 <strong>MetaTube</strong> 均支持独立开关与测连。</td>
+                <td>不部署任何 Docker 插件也可仅用内置 <strong>JavBus</strong>（支持 <code>镜像域名 / 批量测通镜像池</code>）与默认开启的 <strong>Wikipedia JP（日文维基百科演员兜底）</strong> 开箱即用；不想用的外部插件直接关闭该行开关并保存即可跳过。启用 <strong>Amane</strong> 可配置地址、Token、<code>单次等待超时（秒）</code>、<code>最大同步并发数</code> 与 <code>打开 Amane 网页</code>，并自动过滤男优；<strong>MetaTube</strong> 支持独立开关与测连。</td>
               </tr>
               <tr>
                 <td><strong>站点 Cookie 集中管理</strong></td>

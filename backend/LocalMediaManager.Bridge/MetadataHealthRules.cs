@@ -93,7 +93,7 @@ public static class MetadataHealthRules
         FieldByKey.TryGetValue(key, out MetadataHealthFieldDefinition? def) ? def.Label : key;
 
     /// <summary>Maps internal provider/field names to end-user Chinese labels.
-    /// Keep external service names (Amane/MetaTube/Javinizer/JavBus) untouched.</summary>
+    /// Keep external service names (Amane/MetaTube/JavBus) untouched.</summary>
     public static string UserLabelFor(string? field) => (field ?? "").Trim() switch
     {
         "Title" => "标题",

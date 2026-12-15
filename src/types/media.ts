@@ -21,6 +21,26 @@ export interface AiActorDuplicateLatestState {
   latestFinishedTask?: AiActorDuplicateTaskSnapshot | null
 }
 
+export interface AiActorRecommendFilterTaskSnapshot {
+  id: number
+  status: string
+  progressCurrent: number
+  progressTotal: number
+  summary?: string | null
+  errorMessage?: string | null
+}
+
+export interface AiActorRecommendFilterStartResult extends AiActorRecommendFilterTaskSnapshot {
+  alreadyRunning: boolean
+}
+
+export interface AiActorRecommendFilterLatestState {
+  activeTask?: AiActorRecommendFilterTaskSnapshot | null
+  latestCompletedAt?: string | null
+  result?: AiActorRecommendationFilterResult | null
+  latestFinishedTask?: AiActorRecommendFilterTaskSnapshot | null
+}
+
 export interface TagOption { id: number; name: string; movieCount: number; isRating: boolean; categoryId: number }
 export interface TagCategory { id: number; name: string; sortOrder: number; isSystem: boolean; tags: TagOption[] }
 
@@ -55,6 +75,7 @@ export interface MediaItem {
   folderSubfolderCount?: number
   folderTotalBytes?: number
   storageType?: 'local' | 'cloud_mount' | 'remote_cloud'
+  libraryType?: LibraryType
 }
 
 export interface MediaPageResult {
@@ -94,6 +115,7 @@ export interface FolderCollectionDetail {
 export interface BridgeHealth {
   product?: string
   version?: string
+  devTag?: string | null
   status: string
   databaseAvailable: boolean
   databasePath: string
@@ -504,8 +526,155 @@ export interface EntityCard { id: number; name: string; movieCount: number; imag
 export interface TypedEntityCard extends EntityCard { entityType: string }
 export interface ActorProfileFieldSource { source: string; updatedAt: string; userEdited: boolean }
 export interface ActorDetail { id: number; name: string; alias?: string; gender?: number; birthDate?: string; description?: string; heightCm?: number; cup?: string; birthPlace?: string; activityPeriod?: string; source?: string; categoryId?: number; avatarFetchStatus?: string; avatarFetchReason?: string; measurements?: string; bloodType?: string; debutDate?: string; sourceUrl?: string; fieldSources?: Record<string, ActorProfileFieldSource>; isFavorite?: boolean }
-export interface CustomActorOption { id: number; name: string; alias?: string; movieCount: number; categoryId: number; imageUrl?: string; isFavorite?: boolean }
+export interface CustomActorOption {
+  id: number
+  name: string
+  alias?: string
+  movieCount: number
+  categoryId: number
+  imageUrl?: string
+  isFavorite?: boolean
+  standardMovieCount?: number
+  nonStandardMovieCount?: number
+}
+export interface ActorUnlinkMoviesResult {
+  actorId: number
+  unlinkedCount: number
+  remainingMovies: number
+  auditId?: number | null
+  message: string
+}
+export interface ActorDemoteResult {
+  demotedCount: number
+  skippedCount: number
+  auditId?: number | null
+  message: string
+}
+export interface MisclassifiedCustomActorItem {
+  id: number
+  name: string
+  alias?: string | null
+  categoryId: number
+  categoryName: string
+  standardMovieCount: number
+  nonStandardMovieCount: number
+  totalMovieCount: number
+  imageUrl?: string | null
+}
+export interface MisclassifiedCustomActorPreview {
+  totalCustomActors: number
+  totalAffected: number
+  items: MisclassifiedCustomActorItem[]
+}
+export interface MislinkedActorMovieItem {
+  actorId: number
+  actorName: string
+  movieId: number
+  movieTitle: string
+  filePath: string
+  libraryName: string
+  libraryType: string
+  reason: string
+  reasonLabel: string
+  matchedAlias?: string | null
+}
+export interface MislinkedActorMoviesPreview {
+  totalScannedRelations: number
+  totalAffected: number
+  affectedActorCount: number
+  confirmationToken: string
+  items: MislinkedActorMovieItem[]
+  truncated: boolean
+}
+export interface MislinkedActorMoviesUnlinkPair {
+  actorId: number
+  movieId: number
+}
+export interface MislinkedActorMoviesUnlinkCommand {
+  confirmationToken: string
+  pairs?: MislinkedActorMoviesUnlinkPair[]
+  allMatching?: boolean
+  excludedPairs?: MislinkedActorMoviesUnlinkPair[]
+}
+export interface MislinkedActorMoviesUnlinkResult {
+  unlinkedCount: number
+  affectedActorCount: number
+  skippedCount: number
+  auditId?: number | null
+  message: string
+}
+export interface ActorMovieRecalibrationCandidate {
+  actorId: number
+  actorName: string
+  codedMovieCount: number
+  suspectReason: 'CurrentPollution' | 'ShortKanaOrUltraShort' | 'EmptyProfileMultiMovie' | string
+  suspectReasonLabel: string
+  sampleCodes: string[]
+  hasAvatar: boolean
+}
+export interface ActorMovieRecalibrationPreview {
+  totalScannedActors: number
+  suspectActorCount: number
+  totalUniqueCodedMovies: number
+  candidates: ActorMovieRecalibrationCandidate[]
+}
+export interface ActorMovieRecalibrationTaskSnapshot {
+  id: number
+  status: string
+  progressCurrent: number
+  progressTotal: number
+  summary?: string | null
+  errorMessage?: string | null
+}
+export interface ActorMovieRecalibrationStartResult extends ActorMovieRecalibrationTaskSnapshot {
+  alreadyRunning: boolean
+}
+export interface ActorMovieRecalibrationChange {
+  movieId: number
+  code: string
+  movieTitle: string
+  previousActors: string[]
+  updatedActors: string[]
+  provider: string
+}
+export interface ActorMovieRecalibrationResult {
+  totalMovies: number
+  checkedMovies: number
+  updatedMovies: number
+  unchangedMovies: number
+  skippedMovies: number
+  failedMovies: number
+  elapsedMs: number
+  recentChanges: ActorMovieRecalibrationChange[]
+}
+export interface ActorMovieRecalibrationLatestState {
+  activeTask?: ActorMovieRecalibrationTaskSnapshot | null
+  latestCompletedAt?: string | null
+  result?: ActorMovieRecalibrationResult | null
+  latestFinishedTask?: ActorMovieRecalibrationTaskSnapshot | null
+}
 export interface ActorCategory { id: number; name: string; sortOrder: number; isSystem: boolean; actors: CustomActorOption[] }
+export interface LibraryFolderOption {
+  libraryId: number
+  libraryName: string
+  libraryType: string
+  folderPath: string
+  displayPath: string
+  movieCount: number
+}
+export interface ActorLinkFoldersResult {
+  actorId: number
+  linkedCount: number
+  folderCount: number
+  auditId?: number | null
+  message: string
+}
+export interface DirectWebAccessStatus {
+  available: boolean
+  enabled: boolean
+  port: number
+  message?: string | null
+}
 export interface ActorRecommendation {
   name: string
   source: string
@@ -1165,7 +1334,7 @@ export interface EmptyActorItem {
   hasAvatar: boolean
   createdAt?: string | null
   isFavorite?: boolean
-  reason?: 'Empty' | 'Male' | 'DirtyName' | string
+  reason?: 'Empty' | 'Male' | 'DirtyName' | 'AmateurName' | 'ShortKanaBucket' | string
   movieCount?: number
 }
 
@@ -1185,8 +1354,13 @@ export interface EmptyActorCleanPreview {
   includeFavorites?: boolean
   maleActorCount?: number
   dirtyNameCount?: number
+  amateurNameCount?: number
+  shortKanaBucketCount?: number
   includeMaleActors?: boolean
   includeDirtyNames?: boolean
+  includeAmateurNames?: boolean
+  includeShortKanaBuckets?: boolean
+  protectedSkippedCount?: number
 }
 
 export interface EmptyActorCleanCommand {
@@ -1199,12 +1373,61 @@ export interface EmptyActorCleanCommand {
   includeFavorites?: boolean
   includeMaleActors?: boolean
   includeDirtyNames?: boolean
+  includeAmateurNames?: boolean
+  includeShortKanaBuckets?: boolean
+  protectedSkippedCount?: number
 }
 
 export interface EmptyActorCleanResult {
   deletedCount: number
   skippedCount: number
   retainedAvatarCount: number
+  auditId?: number | null
+  message: string
+}
+
+export interface PollutedActorItem {
+  id: number
+  name: string
+  movieCount: number
+  aliasCount: number
+  safeFullAliasCount: number
+  aliasSample?: string | null
+  reason: 'AliasExplosion' | 'ShortNamePolluted' | 'InvalidZeroDate' | string
+  reasonLabel: string
+  repairAction: 'ResetAutoProfile' | 'ClearZeroDatesOnly' | string
+  hasAutoAvatar: boolean
+  hasUserEditedProfile: boolean
+  invalidBirthDate?: string | null
+  invalidDebutDate?: string | null
+}
+
+export interface ActorProfilePollutionPreview {
+  totalScanned: number
+  totalAffected: number
+  aliasExplosionCount: number
+  shortNamePollutedCount: number
+  zeroDateOnlyCount: number
+  autoAvatarCount: number
+  confirmationToken: string
+  items: PollutedActorItem[]
+  truncated: boolean
+}
+
+export interface ActorProfilePollutionRepairCommand {
+  confirmationToken: string
+  actorIds?: number[]
+  allMatching?: boolean
+  excludedIds?: number[]
+  clearAutoAvatars?: boolean
+}
+
+export interface ActorProfilePollutionRepairResult {
+  repairedCount: number
+  resetProfileCount: number
+  clearedZeroDateCount: number
+  clearedAvatarCount: number
+  skippedCount: number
   auditId?: number | null
   message: string
 }

@@ -12,9 +12,9 @@ test('Release 3.4.5 QA fixes cover Settings single-line rows, proxy mismatch war
   const template = read('src/utils/scraperComposeTemplate.ts')
   const controller = read('fnos/cmd/scraper_deploy_controller.py')
 
-  // #1: Single-line concise descriptions on external sync providers (Crawl4AI UI removed in 3.5.0)
-  assert.match(settings, /description="多站聚合：影片元数据、演员、封面与预览图补充。"/)
+  // #1: Single-line concise descriptions on external sync providers (Crawl4AI & Javinizer UI removed)
   assert.doesNotMatch(settings, /Crawl4AI 联网补缺/)
+  assert.doesNotMatch(settings, /Javinizer-Go/)
 
   // #2: TasksPage human-readable formatter for legacy JSON summaries
   assert.match(tasks, /function formatTaskResultSummary/)
@@ -25,5 +25,4 @@ test('Release 3.4.5 QA fixes cover Settings single-line rows, proxy mismatch war
   assert.match(controller, /'no_proxy:' in text/)
   assert.match(template, /no_proxy:\s*"localhost,127\.0\.0\.1/)
   assert.match(settings, /UNIFIED_CONTAINER_PROXY_RELAY_URL/)
-  assert.match(settings, /LMM 统一代理中继/)
 })

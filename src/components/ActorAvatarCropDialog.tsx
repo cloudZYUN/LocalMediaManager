@@ -268,7 +268,9 @@ export function ActorAvatarCropper({ imageUrl, title, busy, onBack, onConfirm }:
             {!loaded && !imageError && (
               <Stack spacing={1} sx={{ alignItems: 'center', justifyContent: 'center', py: 5, color: 'grey.300' }}>
                 <CircularProgress size={26} color="inherit"/>
-                <Typography variant="caption" color="inherit">正在加载封面源图…</Typography>
+                <Typography variant="caption" color="inherit">
+                  {imageUrl.startsWith('blob:') ? '正在加载本地图片…' : '正在加载封面源图…'}
+                </Typography>
               </Stack>
             )}
             {imageError && (
@@ -289,7 +291,9 @@ export function ActorAvatarCropper({ imageUrl, title, busy, onBack, onConfirm }:
               onLoad={() => { setImageError(''); applyNaturalSize() }}
               onError={() => {
                 if (!fallbackUsed && preferredSourceUrl !== imageUrl) setFallbackUsed(true)
-                else setImageError('封面源图加载失败，请重试或选择其他作品。')
+                else setImageError(imageUrl.startsWith('blob:')
+                  ? '本地图片预览加载失败，请重试或重新选择其他图片。'
+                  : '封面源图加载失败，请重试或选择其他作品。')
               }}
               sx={{
                 display: imageError ? 'none' : 'block',

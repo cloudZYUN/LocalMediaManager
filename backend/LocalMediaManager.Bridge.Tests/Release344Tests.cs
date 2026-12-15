@@ -24,38 +24,6 @@ public sealed class Release344Tests : IDisposable
     }
 
     [Fact]
-    public async Task JavinizerTestConnectionDistinguishesUninitialized503AndMissingToken401()
-    {
-        var uninitHandler = new StubHttpHandler(req =>
-        {
-            if (req.RequestUri!.AbsolutePath == "/health")
-                return JsonResponse("""{"status":"ok"}""", HttpStatusCode.OK);
-            return JsonResponse("""{"error":"authentication is not initialized"}""", HttpStatusCode.ServiceUnavailable);
-        });
-        var uninitProvider = new JavinizerProvider((_, _) => new HttpClient(uninitHandler, disposeHandler: false) { BaseAddress = new Uri("http://127.0.0.1:8765/") });
-        var context = new MetadataProviderContext(SettingsDefaults.Unified.MetaTube, SettingsDefaults.JavBus)
-        {
-            Javinizer = new JavinizerSettingsDto(true, "http://127.0.0.1:8765/", "", 10, true, true),
-        };
-        ProviderConnectionResult uninitRes = await uninitProvider.TestConnectionAsync(context, CancellationToken.None);
-        Assert.False(uninitRes.Success);
-        Assert.Contains("首次初始化", uninitRes.Message);
-        Assert.Equal("Initializing", uninitRes.DiagnosticCode);
-
-        var authHandler = new StubHttpHandler(req =>
-        {
-            if (req.RequestUri!.AbsolutePath == "/health")
-                return JsonResponse("""{"status":"ok"}""", HttpStatusCode.OK);
-            return JsonResponse("""{"error":"authentication required"}""", HttpStatusCode.Unauthorized);
-        });
-        var authProvider = new JavinizerProvider((_, _) => new HttpClient(authHandler, disposeHandler: false) { BaseAddress = new Uri("http://127.0.0.1:8765/") });
-        ProviderConnectionResult missingTokRes = await authProvider.TestConnectionAsync(context, CancellationToken.None);
-        Assert.False(missingTokRes.Success);
-        Assert.Contains("需要 API Token", missingTokRes.Message);
-        Assert.Equal("AuthenticationFailed", missingTokRes.DiagnosticCode);
-    }
-
-    [Fact]
     public async Task Crawl4AiBatchSkipsPreviouslyAttemptedMoviesAndOrganizationReaderMarksLatestStatus()
     {
         string t1 = "2026-12-07T01:00:00Z";

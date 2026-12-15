@@ -117,7 +117,8 @@ public sealed record AiActorDuplicateItemDto(
     long ActorId,
     string Name,
     string? Alias,
-    long MovieCount);
+    long MovieCount,
+    string? BirthDate = null);
 
 public sealed record AiActorDuplicateGroupSuggestionDto(
     long RecommendedPrimaryId,
@@ -244,6 +245,44 @@ public sealed record AiBatchTranslateResultDto(
     int SkippedCount,
     long ElapsedMs,
     IReadOnlyList<AiBatchTranslateItemResultDto> Results);
+
+public sealed record AiUntranslatedActorCandidateDto(
+    long ActorId,
+    string Name,
+    string? Alias,
+    string DescriptionPreview,
+    string? BirthPlace,
+    bool NameNeedsTranslation,
+    bool DescriptionNeedsTranslation,
+    bool BirthPlaceNeedsTranslation,
+    long MovieCount);
+
+public sealed record AiUntranslatedActorsPageDto(
+    IReadOnlyList<AiUntranslatedActorCandidateDto> Items,
+    int Total);
+
+public sealed record AiActorBatchTranslateCommand(
+    IReadOnlyList<long> ActorIds,
+    bool TranslateName = false,
+    bool TranslateDescription = true);
+
+public sealed record AiActorBatchTranslateItemResultDto(
+    long ActorId,
+    string OriginalName,
+    bool Changed,
+    bool NameTranslated,
+    bool DescriptionTranslated,
+    bool BirthPlaceTranslated,
+    string? NewName,
+    string Message);
+
+public sealed record AiActorBatchTranslateResultDto(
+    string Model,
+    int RequestedCount,
+    int TranslatedCount,
+    int SkippedCount,
+    long ElapsedMs,
+    IReadOnlyList<AiActorBatchTranslateItemResultDto> Results);
 
 public sealed class AiMetadataService(
     string databasePath,
@@ -1402,6 +1441,9 @@ public sealed class AiMetadataService(
     {
         string cleanName = CleanText(name);
         if (string.IsNullOrWhiteSpace(cleanName)) return null;
+        if (ActorNameSanitizer.IsUltraShortGenericName(cleanName)) return null;
+        if (!manualRequest && (ActorNameSanitizer.IsDirtyUiActorName(cleanName) || ActorNameSanitizer.IsAmateurPersonaName(cleanName)))
+            return null;
         try
         {
             AiProviderSettingsDto cfg = MetadataProviderSettingsService.NormalizeAiProvider(
@@ -1522,14 +1564,17 @@ public sealed class AiMetadataService(
             return new(cfg.Model, actors.Count, [], 0, orderedActors.Count, safeOffset, nextOffset, hasMore);
 
         var actorById = actors.ToDictionary(a => a.ActorId);
-        string actorLines = string.Join("\n", actors.Select(a => $"{a.ActorId}|{a.Name}|{a.Alias ?? ""}|{a.MovieCount}"));
+        string actorLines = string.Join("\n", actors.Select(a => $"{a.ActorId}|{a.Name}|{a.Alias ?? ""}|{a.BirthDate ?? ""}|{a.MovieCount}"));
 
         string systemPrompt = """
             You are an actor identity verifier for a personal media library.
+            Input format per line: actorId|name|aliases|birthDate|movieCount.
             Find ONLY actor records that are 100% certain to represent the SAME real person
             (official stage-name changes, official aliases, or confirmed Japanese/Chinese/English name variants).
-            Strictly verify identity: do NOT merge distinct people who merely share a surname, nickname, similar spelling, or a broad translingual transliteration.
-            If there is any doubt or conflicting evidence, leave the actors ungrouped.
+            Strictly verify identity:
+            - NEVER group two actors who have DIFFERENT known birthDates!
+            - Do NOT merge distinct people who merely share a surname, short nickname, similar spelling, or a broad translingual transliteration.
+            - If there is any doubt or conflicting evidence, leave the actors ungrouped.
             Use ONLY the provided numeric actorIds. The "reason" must be concise Simplified Chinese (简体中文).
             Reply strictly with valid JSON:
             {
@@ -1576,6 +1621,8 @@ public sealed class AiMetadataService(
                     }
                 }
                 if (validMembers.Count < 2) continue;
+                // Hard birthday conflict circuit breaker: NEVER allow merging actors with different valid BirthDates.
+                if (HasBirthDateConflict(validMembers)) continue;
 
                 double confidence = Math.Clamp(TryGetDouble(item, "confidence"), 0, 1);
                 if (confidence < 0.7) continue;
@@ -1658,7 +1705,7 @@ public sealed class AiMetadataService(
             string verificationLines = string.Join("\n", batch.Select((group, index) =>
             {
                 string memberLines = string.Join("\n", group.Actors.Select(a =>
-                    $"- id={a.ActorId} | name={a.Name} | aliases={a.Alias ?? ""} | movies={a.MovieCount}"));
+                    $"- id={a.ActorId} | name={a.Name} | aliases={a.Alias ?? ""} | birthDate={a.BirthDate ?? ""} | movies={a.MovieCount}"));
                 return $"[groupIndex={index}] pass1TargetName=\"{group.TargetName}\" pass1Confidence={group.Confidence:0.00} recommendedPrimaryId={group.RecommendedPrimaryId}\n{memberLines}";
             }));
 
@@ -1724,11 +1771,29 @@ public sealed class AiMetadataService(
         return new(cfg.Model, actors.Count, confirmedGroups, call.ElapsedMs + verifyElapsedMs, orderedActors.Count, safeOffset, nextOffset, hasMore);
     }
 
+    private static bool HasBirthDateConflict(IReadOnlyList<AiActorDuplicateItemDto> actors)
+    {
+        string? firstValid = null;
+        foreach (AiActorDuplicateItemDto actor in actors)
+        {
+            if (string.IsNullOrWhiteSpace(actor.BirthDate)) continue;
+            string? norm = ActorProfileService.NormalizeDate(actor.BirthDate);
+            if (norm is null) continue;
+            if (firstValid is null) firstValid = norm;
+            else if (!string.Equals(firstValid, norm, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
     private static bool IsTrivialActorDuplicateNameMatch(IReadOnlyList<AiActorDuplicateItemDto> actors)
     {
-        if (actors.Count < 2) return false;
+        if (actors.Count < 2 || HasBirthDateConflict(actors)) return false;
+        // Ultra-short generic names or 1-3 char pure-kana first-name buckets (e.g. "あい (A)" vs "あい (B)",
+        // "ほのか (22)" vs "ほのか (25)") must NEVER bypass Pass-2 verification!
+        if (actors.Any(a => ActorNameSanitizer.IsUltraShortGenericName(a.Name) || ActorNameSanitizer.IsShortPureKanaName(a.Name))) return false;
         string first = NormalizeActorNameForVerification(actors[0].Name);
-        return first.Length > 0 && actors.All(a => NormalizeActorNameForVerification(a.Name) == first);
+        if (first.Length < 3 || ActorNameSanitizer.IsUltraShortGenericName(first, first) || ActorNameSanitizer.IsShortPureKanaName(first, first)) return false;
+        return actors.All(a => NormalizeActorNameForVerification(a.Name) == first);
     }
 
     private static string NormalizeActorNameForVerification(string? value)
@@ -2430,12 +2495,16 @@ public sealed class AiMetadataService(
     {
         var list = new List<AiActorDuplicateItemDto>();
         await using var conn = await OpenReadOnlyAsync(ct).ConfigureAwait(false);
+        bool hasBirthDate = await SqlitePriority.ColumnExistsAsync(conn, "Actors", "BirthDate", ct).ConfigureAwait(false);
+        bool hasGender = await SqlitePriority.ColumnExistsAsync(conn, "Actors", "Gender", ct).ConfigureAwait(false);
+        string birthExpr = hasBirthDate ? "a.BirthDate" : "NULL";
+        string genderExpr = hasGender ? "a.Gender" : "NULL";
         await using var cmd = conn.CreateCommand();
         string filter = string.IsNullOrWhiteSpace(query)
-            ? ""
-            : "WHERE a.Name LIKE $like OR COALESCE(a.Alias,'') LIKE $like";
+            ? "WHERE a.Id > 0"
+            : "WHERE a.Id > 0 AND (a.Name LIKE $like OR COALESCE(a.Alias,'') LIKE $like)";
         cmd.CommandText = $"""
-            SELECT a.Id, a.Name, a.Alias, COUNT(ma.MovieId) AS MovieCount
+            SELECT a.Id, a.Name, a.Alias, COUNT(ma.MovieId) AS MovieCount, {birthExpr}, {genderExpr}
               FROM Actors a
               LEFT JOIN MovieActors ma ON ma.ActorId=a.Id
               {filter}
@@ -2447,7 +2516,27 @@ public sealed class AiMetadataService(
         await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await r.ReadAsync(ct).ConfigureAwait(false))
         {
-            list.Add(new(r.GetInt64(0), r.GetString(1).Trim(), r.IsDBNull(2) ? null : r.GetString(2).Trim(), r.GetInt64(3)));
+            long id = r.GetInt64(0);
+            string name = r.GetString(1).Trim();
+            string? alias = r.IsDBNull(2) ? null : r.GetString(2).Trim();
+            long movieCount = r.GetInt64(3);
+            string? rawBirth = r.IsDBNull(4) ? null : r.GetString(4).Trim();
+            object? rawGender = r.IsDBNull(5) ? null : r.GetValue(5);
+            string? validBirth = ActorProfileService.IsValidStoredDate(rawBirth)
+                ? ActorProfileService.NormalizeDate(rawBirth) ?? rawBirth
+                : null;
+            bool isMale = ActorNameSanitizer.IsMaleActor(rawGender, alias);
+            bool hasConfirmedIdentity = !string.IsNullOrWhiteSpace(validBirth)
+                || (!string.IsNullOrWhiteSpace(alias) && ActorCatalogService.SplitAliases(alias).Any(a => !ActorNameSanitizer.IsGenericShortAliasToken(a)));
+            bool skipAmateur = ActorNameSanitizer.IsAmateurPersonaName(name)
+                && !(ActorNameSanitizer.IsHonorificAmateurHandle(name) && hasConfirmedIdentity);
+            if (isMale
+                || ActorNameSanitizer.IsDirtyUiActorName(name)
+                || skipAmateur
+                || ActorNameSanitizer.IsUltraShortGenericName(name)
+                || (ActorNameSanitizer.IsShortPureKanaName(name) && string.IsNullOrWhiteSpace(validBirth)))
+                continue;
+            list.Add(new(id, name, alias, movieCount, validBirth));
         }
         return list;
     }
@@ -3764,14 +3853,59 @@ public sealed class AiMetadataService(
     private static readonly Regex HangulCharPattern = new(@"[\uac00-\ud7af]", RegexOptions.Compiled);
     private static readonly Regex CjkIdeographPattern = new(@"[\u4e00-\u9fff]", RegexOptions.Compiled);
     private static readonly Regex LatinWordPattern = new(@"[A-Za-z]{2,}", RegexOptions.Compiled);
-    private static readonly Regex MovieCodeTokenStripPattern = new(
-        @"\b(?:FC2(?:-?PPV)?-?\d+|[A-Z]{2,8}-?\d{2,7}(?:-[A-Z0-9]{1,4})?|4K|8K|1080P|720P|2160P|HDR|FHD|UHD|VR|MP4|MKV|AVI|WMV|ISO|UC|CH)\b",
+    // Parenthetical glosses inside already-Chinese text (e.g. "凉森玲梦（日语：凉森 れむ / すずもり れむ...）")
+    // should not cause the surrounding Chinese prose to be falsely classified as untranslated Japanese.
+    private static readonly Regex ParentheticalForeignGlossPattern = new(
+        @"[（(]\s*(?:日语|日語|日文|假名|仮名|罗马化|羅馬化|罗马字|羅馬字|原名|英语|英語|英文)\s*[:：][^）)]{1,200}[）)]",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex MovieCodeTokenStripPattern = new(
+        @"\b(?:FC2(?:-?PPV)?-?\d+|[A-Z]{2,8}-?\d{2,7}(?:-(?:LTXMAX|RESTORED|UNCENSORED|[A-Z0-9]{1,4}))*|4K|8K|1080P|720P|2160P|HDR|FHD|UHD|VR|MP4|MKV|AVI|WMV|ISO|UC|CH|CHS|CHT|SUB|LTX|LTXMAX|LXT|UMR|PJ|UNC|LEAK|RESTORED)\b",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex CompactLowerDigitHashPattern = new(
+        @"^(?=[a-z0-9_-]{10,36}$)(?=.*[a-z])(?=.*\d)[a-z0-9_-]+$",
+        RegexOptions.Compiled);
+
+    private static readonly Regex JapaneseOrTraditionalKanjiPattern = new(
+        @"[亜桜沢絵実恵愛優葉華夢遙綾紗紀純聖麗藍蘭響楓鈴東國學楽気辺斉斎黒広廣瀬瀨観関駅聴豊満濱澤櫻結織穂涼島鳥橋長岡塚宮浜滝蓮陽輝風飛馬戸歩環]",
+        RegexOptions.Compiled);
+
+    internal static bool IsUntranslatableMovieTitle(string? title, string? code)
+    {
+        if (string.IsNullOrWhiteSpace(title)) return true;
+        string trimmed = title.Trim();
+        // Pass moviePath: null so legitimate untranslated Japanese titles matching fileStem are NOT treated as placeholders.
+        if (MetadataTitlePolicy.IsPlaceholderTitle(trimmed, code, moviePath: null))
+            return true;
+        if (UncodedTitleCleaner.TryDetectGibberish(trimmed, out _))
+            return true;
+        // Also catch 10-36 char all-lowercase+digit random hashes (e.g. f9a3k2m8x1q4) with no spaces.
+        if (!trimmed.Contains(' ') && !trimmed.Contains('-') && CompactLowerDigitHashPattern.IsMatch(trimmed))
+            return true;
+        return false;
+    }
+
+    internal static bool NeedsMovieTitleTranslation(string? title, string? code) =>
+        !IsUntranslatableMovieTitle(title, code) && NeedsChineseTranslation(title);
+
+    internal static bool NeedsActorNameTranslation(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        string trimmed = text.Trim();
+        if (ActorNameSanitizer.IsDirtyUiActorName(trimmed) || ActorNameSanitizer.IsAmateurPersonaName(trimmed))
+            return false;
+        string canon = ActorCatalogService.CanonicalKey(trimmed);
+        // Never translate ultra-short generic names (e.g. "あい" -> "爱") or short ASCII stage names (e.g. "JULIA" -> "朱莉娅").
+        if (!ActorCatalogService.IsSafeFullActorNameForGlobalAlias(trimmed, canon))
+            return false;
+        return NeedsChineseTranslation(trimmed) || JapaneseOrTraditionalKanjiPattern.IsMatch(trimmed);
+    }
 
     internal static bool NeedsChineseTranslation(string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) return false;
-        string trimmed = text.Trim();
+        string trimmed = ParentheticalForeignGlossPattern.Replace(text.Trim(), " ").Trim();
+        if (trimmed.Length == 0) return false;
         if (KanaCharPattern.IsMatch(trimmed) || HangulCharPattern.IsMatch(trimmed))
             return true;
 
@@ -3906,11 +4040,18 @@ public sealed class AiMetadataService(
         var candidates = new List<AiUntranslatedMovieCandidateDto>();
         await using (SqliteConnection conn = await OpenReadOnlyAsync(cancellationToken).ConfigureAwait(false))
         {
+            bool hasLibType = await SqlitePriority.ColumnExistsAsync(conn, "Libraries", "LibraryType", cancellationToken).ConfigureAwait(false);
+            bool hasIsFolder = await SqlitePriority.ColumnExistsAsync(conn, "Libraries", "IsFolder", cancellationToken).ConfigureAwait(false);
+            bool hasIsReadOnly = await SqlitePriority.ColumnExistsAsync(conn, "Libraries", "IsReadOnlySidecar", cancellationToken).ConfigureAwait(false);
+            string libTypeExpr = MediaLibraryType.SqlEffectiveTypeExpression("l", hasLibType, hasIsFolder, hasIsReadOnly);
+            bool hasManualEdits = await SqlitePriority.TableExistsAsync(conn, "MovieManualEdits", cancellationToken).ConfigureAwait(false);
+
             var conditions = new List<string>
             {
                 "mf.IsPrimary=1",
                 "mf.MediaType='Video'",
                 "l.IsEnabled=1",
+                $"{libTypeExpr}='Standard'",
                 "COALESCE(mf.ExistsState,'')<>'Missing'",
                 "(trim(COALESCE(m.Title,''))<>'' OR trim(COALESCE(m.Description,''))<>'')",
             };
@@ -3925,8 +4066,15 @@ public sealed class AiMetadataService(
                 conditions.Add("(COALESCE(m.Code,'') LIKE $kw OR COALESCE(m.Title,'') LIKE $kw OR COALESCE(m.Description,'') LIKE $kw)");
                 cmd.Parameters.AddWithValueSafe("$kw", $"%{trimmedQuery}%");
             }
+            string titleLockExpr = hasManualEdits
+                ? "EXISTS(SELECT 1 FROM MovieManualEdits me WHERE me.MovieId=m.Id AND me.FieldName='Title')"
+                : "0";
+            string descLockExpr = hasManualEdits
+                ? "EXISTS(SELECT 1 FROM MovieManualEdits me WHERE me.MovieId=m.Id AND me.FieldName='Description')"
+                : "0";
             cmd.CommandText = $"""
-                SELECT m.Id, COALESCE(m.Code,''), COALESCE(m.Title,''), COALESCE(m.Description,''), mf.LibraryId, l.Name
+                SELECT m.Id, COALESCE(m.Code,''), COALESCE(m.Title,''), COALESCE(m.Description,''), mf.LibraryId, l.Name,
+                       {titleLockExpr}, {descLockExpr}
                   FROM Movies m
                   JOIN MediaFiles mf ON mf.MovieId=m.Id
                   JOIN Libraries l ON l.Id=mf.LibraryId
@@ -3943,9 +4091,11 @@ public sealed class AiMetadataService(
                 string desc = r.GetString(3).Trim();
                 long? libId = r.IsDBNull(4) ? null : r.GetInt64(4);
                 string? libName = r.IsDBNull(5) ? null : r.GetString(5);
+                bool titleLocked = !r.IsDBNull(6) && r.GetInt64(6) == 1;
+                bool descLocked = !r.IsDBNull(7) && r.GetInt64(7) == 1;
 
-                bool titleNeeds = NeedsChineseTranslation(title);
-                bool descNeeds = NeedsChineseTranslation(desc);
+                bool titleNeeds = !titleLocked && NeedsMovieTitleTranslation(title, code);
+                bool descNeeds = !descLocked && NeedsChineseTranslation(desc);
                 if (!titleNeeds && !descNeeds) continue;
 
                 string descPreview = desc.Length > 100 ? desc[..100] + "…" : desc;
@@ -3973,11 +4123,23 @@ public sealed class AiMetadataService(
 
         await using (SqliteConnection conn = await OpenReadOnlyAsync(cancellationToken).ConfigureAwait(false))
         {
+            bool hasLibType = await SqlitePriority.ColumnExistsAsync(conn, "Libraries", "LibraryType", cancellationToken).ConfigureAwait(false);
+            bool hasIsFolder = await SqlitePriority.ColumnExistsAsync(conn, "Libraries", "IsFolder", cancellationToken).ConfigureAwait(false);
+            bool hasIsReadOnly = await SqlitePriority.ColumnExistsAsync(conn, "Libraries", "IsReadOnlySidecar", cancellationToken).ConfigureAwait(false);
+            string libTypeExpr = MediaLibraryType.SqlEffectiveTypeExpression("l", hasLibType, hasIsFolder, hasIsReadOnly);
+
             await using SqliteCommand cmd = conn.CreateCommand();
-            cmd.CommandText = """
-                SELECT Id, COALESCE(Code,''), COALESCE(Title,''), COALESCE(OriginalTitle,''), COALESCE(Description,'')
-                  FROM Movies
-                 WHERE Id IN (SELECT value FROM json_each($ids))
+            cmd.CommandText = $"""
+                SELECT m.Id, COALESCE(m.Code,''), COALESCE(m.Title,''), COALESCE(m.OriginalTitle,''), COALESCE(m.Description,''),
+                       EXISTS(
+                           SELECT 1 FROM MediaFiles mf
+                             JOIN Libraries l ON l.Id=mf.LibraryId
+                            WHERE mf.MovieId=m.Id AND mf.IsPrimary=1 AND mf.MediaType='Video'
+                              AND COALESCE(mf.ExistsState,'')<>'Missing'
+                              AND l.IsEnabled=1 AND {libTypeExpr}='Standard'
+                       ) AS InStandardLib
+                  FROM Movies m
+                 WHERE m.Id IN (SELECT value FROM json_each($ids))
                 """;
             cmd.Parameters.AddWithValueSafe("$ids", JsonSerializer.Serialize(ids));
             await using SqliteDataReader r = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -3988,12 +4150,18 @@ public sealed class AiMetadataService(
                 string title = r.GetString(2).Trim();
                 string original = r.GetString(3).Trim();
                 string desc = r.GetString(4).Trim();
+                bool inStandardLib = !r.IsDBNull(5) && r.GetInt64(5) == 1;
+                if (!inStandardLib)
+                {
+                    skippedResults[id] = new(id, code, false, false, false, null, "非标准媒体库影片，已跳过");
+                    continue;
+                }
                 HashSet<string> locks = await MovieManualEditLocks.ReadLockedFieldsAsync(conn, null, id, cancellationToken).ConfigureAwait(false);
-                bool wantTitle = command.TranslateTitle && !MovieManualEditLocks.IsLocked(locks, "Title") && NeedsChineseTranslation(title);
+                bool wantTitle = command.TranslateTitle && !MovieManualEditLocks.IsLocked(locks, "Title") && NeedsMovieTitleTranslation(title, code);
                 bool wantDesc = command.TranslateDescription && !MovieManualEditLocks.IsLocked(locks, "Description") && NeedsChineseTranslation(desc);
                 if (!wantTitle && !wantDesc)
                 {
-                    skippedResults[id] = new(id, code, false, false, false, null, "已为中文或字段已锁定，已跳过");
+                    skippedResults[id] = new(id, code, false, false, false, null, "已为中文、占位名或字段已锁定，已跳过");
                     continue;
                 }
                 loaded.Add((id, code, title, original, desc, wantTitle, wantDesc));
@@ -4018,14 +4186,12 @@ public sealed class AiMetadataService(
         string lines = string.Join("\n", loaded.Select(item =>
             $"- movieId={item.MovieId} | code={item.Code} | title={(item.WantTitle ? item.Title : "")} | description={(item.WantDesc ? (item.Description.Length > 450 ? item.Description[..450] : item.Description) : "")}"));
 
-        AiCallResult call = await client.CompleteJsonAsync(
+        AiCallResult call = await CompleteJsonWithTransientRetryAsync(
             cfg,
             network,
             systemPrompt,
             $"Movies:\n{lines}",
-            images: null,
             allowWebSearch: false,
-            timeoutOverrideSeconds: Math.Clamp(cfg.TimeoutSeconds, 30, 90),
             cancellationToken: cancellationToken,
             taskTier: AiReasoningTaskTier.Low,
             feature: "movie_translate_batch").ConfigureAwait(false);
@@ -4134,6 +4300,553 @@ public sealed class AiMetadataService(
         SmartOrganizationReader.Invalidate(databasePath);
         LibraryCacheVersion.BumpMetadata(databasePath);
     }
+
+    public async Task<IReadOnlyList<long>> ListAllUntranslatedMovieIdsAsync(
+        long? libraryId = null,
+        string? query = null,
+        bool translateTitle = true,
+        bool translateDescription = true,
+        CancellationToken cancellationToken = default)
+    {
+        if (!translateTitle && !translateDescription) return [];
+        string trimmedQuery = (query ?? string.Empty).Trim();
+        var ids = new List<long>();
+        await using SqliteConnection conn = await OpenReadOnlyAsync(cancellationToken).ConfigureAwait(false);
+        bool hasLibType = await SqlitePriority.ColumnExistsAsync(conn, "Libraries", "LibraryType", cancellationToken).ConfigureAwait(false);
+        bool hasIsFolder = await SqlitePriority.ColumnExistsAsync(conn, "Libraries", "IsFolder", cancellationToken).ConfigureAwait(false);
+        bool hasIsReadOnly = await SqlitePriority.ColumnExistsAsync(conn, "Libraries", "IsReadOnlySidecar", cancellationToken).ConfigureAwait(false);
+        string libTypeExpr = MediaLibraryType.SqlEffectiveTypeExpression("l", hasLibType, hasIsFolder, hasIsReadOnly);
+        bool hasManualEdits = await SqlitePriority.TableExistsAsync(conn, "MovieManualEdits", cancellationToken).ConfigureAwait(false);
+
+        var conditions = new List<string>
+        {
+            "mf.IsPrimary=1",
+            "mf.MediaType='Video'",
+            "l.IsEnabled=1",
+            $"{libTypeExpr}='Standard'",
+            "COALESCE(mf.ExistsState,'')<>'Missing'",
+            "(trim(COALESCE(m.Title,''))<>'' OR trim(COALESCE(m.Description,''))<>'')",
+        };
+        await using SqliteCommand cmd = conn.CreateCommand();
+        if (libraryId is > 0)
+        {
+            conditions.Add("mf.LibraryId=$libId");
+            cmd.Parameters.AddWithValueSafe("$libId", libraryId.Value);
+        }
+        if (!string.IsNullOrWhiteSpace(trimmedQuery))
+        {
+            conditions.Add("(COALESCE(m.Code,'') LIKE $kw OR COALESCE(m.Title,'') LIKE $kw OR COALESCE(m.Description,'') LIKE $kw)");
+            cmd.Parameters.AddWithValueSafe("$kw", $"%{trimmedQuery}%");
+        }
+        string titleLockExpr = hasManualEdits
+            ? "EXISTS(SELECT 1 FROM MovieManualEdits me WHERE me.MovieId=m.Id AND me.FieldName='Title')"
+            : "0";
+        string descLockExpr = hasManualEdits
+            ? "EXISTS(SELECT 1 FROM MovieManualEdits me WHERE me.MovieId=m.Id AND me.FieldName='Description')"
+            : "0";
+        cmd.CommandText = $"""
+            SELECT m.Id, COALESCE(m.Code,''), COALESCE(m.Title,''), COALESCE(m.Description,''),
+                   {titleLockExpr}, {descLockExpr}
+              FROM Movies m
+              JOIN MediaFiles mf ON mf.MovieId=m.Id
+              JOIN Libraries l ON l.Id=mf.LibraryId
+             WHERE {string.Join(" AND ", conditions)}
+             GROUP BY m.Id
+             ORDER BY m.Id DESC
+            """;
+        await using SqliteDataReader r = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await r.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            long id = r.GetInt64(0);
+            string code = r.GetString(1).Trim();
+            string title = r.GetString(2).Trim();
+            string desc = r.GetString(3).Trim();
+            bool titleLocked = !r.IsDBNull(4) && r.GetInt64(4) == 1;
+            bool descLocked = !r.IsDBNull(5) && r.GetInt64(5) == 1;
+            bool titleNeeds = translateTitle && !titleLocked && NeedsMovieTitleTranslation(title, code);
+            bool descNeeds = translateDescription && !descLocked && NeedsChineseTranslation(desc);
+            if (titleNeeds || descNeeds) ids.Add(id);
+        }
+        return ids;
+    }
+
+    public async Task<AiUntranslatedActorsPageDto> ListUntranslatedActorsAsync(
+        string? query = null,
+        int limit = 100,
+        int offset = 0,
+        CancellationToken cancellationToken = default)
+    {
+        int clampedLimit = Math.Clamp(limit, 1, 200);
+        int clampedOffset = Math.Max(0, offset);
+        string trimmedQuery = (query ?? string.Empty).Trim();
+
+        var candidates = new List<AiUntranslatedActorCandidateDto>();
+        await using (SqliteConnection conn = await OpenReadOnlyAsync(cancellationToken).ConfigureAwait(false))
+        {
+            bool hasSourcesJson = await SqlitePriority.ColumnExistsAsync(conn, "Actors", "ProfileFieldSourcesJson", cancellationToken).ConfigureAwait(false);
+            bool hasBirthPlace = await SqlitePriority.ColumnExistsAsync(conn, "Actors", "BirthPlace", cancellationToken).ConfigureAwait(false);
+            bool hasSourceCol = await SqlitePriority.ColumnExistsAsync(conn, "Actors", "Source", cancellationToken).ConfigureAwait(false);
+            bool hasGenderCol = await SqlitePriority.ColumnExistsAsync(conn, "Actors", "Gender", cancellationToken).ConfigureAwait(false);
+            bool hasLibType = await SqlitePriority.ColumnExistsAsync(conn, "Libraries", "LibraryType", cancellationToken).ConfigureAwait(false);
+            bool hasIsFolder = await SqlitePriority.ColumnExistsAsync(conn, "Libraries", "IsFolder", cancellationToken).ConfigureAwait(false);
+            bool hasIsReadOnly = await SqlitePriority.ColumnExistsAsync(conn, "Libraries", "IsReadOnlySidecar", cancellationToken).ConfigureAwait(false);
+            string libTypeExpr = MediaLibraryType.SqlEffectiveTypeExpression("l", hasLibType, hasIsFolder, hasIsReadOnly);
+            string sourcesExpr = hasSourcesJson ? "COALESCE(a.ProfileFieldSourcesJson,'')" : "''";
+            string birthPlaceExpr = hasBirthPlace ? "COALESCE(a.BirthPlace,'')" : "''";
+            string sourceFilter = hasSourceCol ? " AND COALESCE(a.Source,'Scraper')<>'User'" : "";
+            string genderFilter = hasGenderCol ? " AND COALESCE(a.Gender,0)<>1" : "";
+
+            await using SqliteCommand cmd = conn.CreateCommand();
+            string kwClause = string.IsNullOrWhiteSpace(trimmedQuery)
+                ? ""
+                : " AND (a.Name LIKE $kw OR COALESCE(a.Alias,'') LIKE $kw OR COALESCE(a.Description,'') LIKE $kw)";
+            if (!string.IsNullOrWhiteSpace(trimmedQuery))
+                cmd.Parameters.AddWithValueSafe("$kw", $"%{trimmedQuery}%");
+            cmd.CommandText = $"""
+                SELECT a.Id, a.Name, COALESCE(a.Alias,''), COALESCE(a.Description,''), {birthPlaceExpr}, {sourcesExpr},
+                       (SELECT COUNT(DISTINCT ma2.MovieId)
+                          FROM MovieActors ma2
+                          JOIN MediaFiles mf2 ON mf2.MovieId=ma2.MovieId AND mf2.IsPrimary=1 AND mf2.MediaType='Video' AND COALESCE(mf2.ExistsState,'')<>'Missing'
+                          JOIN Libraries l2 ON l2.Id=mf2.LibraryId AND l2.IsEnabled=1
+                         WHERE ma2.ActorId=a.Id AND {libTypeExpr.Replace("l.", "l2.")}='Standard') AS StdMovieCnt
+                  FROM Actors a
+                 WHERE a.Id > 0{sourceFilter}{genderFilter}{kwClause}
+                   AND EXISTS (
+                       SELECT 1 FROM MovieActors ma
+                         JOIN MediaFiles mf ON mf.MovieId=ma.MovieId AND mf.IsPrimary=1 AND mf.MediaType='Video' AND COALESCE(mf.ExistsState,'')<>'Missing'
+                         JOIN Libraries l ON l.Id=mf.LibraryId AND l.IsEnabled=1
+                        WHERE ma.ActorId=a.Id AND {libTypeExpr}='Standard'
+                   )
+                 ORDER BY StdMovieCnt DESC, a.Id DESC
+                """;
+            await using SqliteDataReader r = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await r.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                long id = r.GetInt64(0);
+                string name = r.GetString(1).Trim();
+                if (ActorNameSanitizer.IsDirtyUiActorName(name) || ActorNameSanitizer.IsAmateurPersonaName(name))
+                    continue;
+                string alias = r.GetString(2).Trim();
+                string desc = r.GetString(3).Trim();
+                string birthPlace = r.GetString(4).Trim();
+                string sourcesJson = r.GetString(5);
+                long movieCount = r.IsDBNull(6) ? 0 : r.GetInt64(6);
+
+                Dictionary<string, ActorProfileFieldSource> sources = ActorProfileService.ParseSources(sourcesJson);
+                bool descLocked = sources.TryGetValue("Description", out var dSrc) && dSrc.UserEdited;
+                bool bpLocked = sources.TryGetValue("BirthPlace", out var bpSrc) && bpSrc.UserEdited;
+
+                // Actor primary names are intentionally NOT translated by AI (keeps official stage names intact).
+                const bool nameNeeds = false;
+                bool descNeeds = !descLocked && NeedsChineseTranslation(desc);
+                bool bpNeeds = !bpLocked && NeedsChineseTranslation(birthPlace);
+                if (!descNeeds && !bpNeeds) continue;
+
+                string descPreview = desc.Length > 100 ? desc[..100] + "…" : desc;
+                candidates.Add(new(
+                    id,
+                    name,
+                    string.IsNullOrWhiteSpace(alias) ? null : alias,
+                    descPreview,
+                    string.IsNullOrWhiteSpace(birthPlace) ? null : birthPlace,
+                    nameNeeds,
+                    descNeeds,
+                    bpNeeds,
+                    movieCount));
+            }
+        }
+
+        AiUntranslatedActorCandidateDto[] pageItems = candidates.Skip(clampedOffset).Take(clampedLimit).ToArray();
+        return new(pageItems, candidates.Count);
+    }
+
+    public async Task<IReadOnlyList<long>> ListAllUntranslatedActorIdsAsync(
+        string? query = null,
+        bool translateName = false,
+        bool translateDescription = true,
+        CancellationToken cancellationToken = default)
+    {
+        _ = translateName;
+        if (!translateDescription) return [];
+        string trimmedQuery = (query ?? string.Empty).Trim();
+        var ids = new List<long>();
+        await using SqliteConnection conn = await OpenReadOnlyAsync(cancellationToken).ConfigureAwait(false);
+        bool hasSourcesJson = await SqlitePriority.ColumnExistsAsync(conn, "Actors", "ProfileFieldSourcesJson", cancellationToken).ConfigureAwait(false);
+        bool hasBirthPlace = await SqlitePriority.ColumnExistsAsync(conn, "Actors", "BirthPlace", cancellationToken).ConfigureAwait(false);
+        bool hasSourceCol = await SqlitePriority.ColumnExistsAsync(conn, "Actors", "Source", cancellationToken).ConfigureAwait(false);
+        bool hasGenderCol = await SqlitePriority.ColumnExistsAsync(conn, "Actors", "Gender", cancellationToken).ConfigureAwait(false);
+        bool hasLibType = await SqlitePriority.ColumnExistsAsync(conn, "Libraries", "LibraryType", cancellationToken).ConfigureAwait(false);
+        bool hasIsFolder = await SqlitePriority.ColumnExistsAsync(conn, "Libraries", "IsFolder", cancellationToken).ConfigureAwait(false);
+        bool hasIsReadOnly = await SqlitePriority.ColumnExistsAsync(conn, "Libraries", "IsReadOnlySidecar", cancellationToken).ConfigureAwait(false);
+        string libTypeExpr = MediaLibraryType.SqlEffectiveTypeExpression("l", hasLibType, hasIsFolder, hasIsReadOnly);
+        string sourcesExpr = hasSourcesJson ? "COALESCE(a.ProfileFieldSourcesJson,'')" : "''";
+        string birthPlaceExpr = hasBirthPlace ? "COALESCE(a.BirthPlace,'')" : "''";
+        string sourceFilter = hasSourceCol ? " AND COALESCE(a.Source,'Scraper')<>'User'" : "";
+        string genderFilter = hasGenderCol ? " AND COALESCE(a.Gender,0)<>1" : "";
+
+        await using SqliteCommand cmd = conn.CreateCommand();
+        string kwClause = string.IsNullOrWhiteSpace(trimmedQuery)
+            ? ""
+            : " AND (a.Name LIKE $kw OR COALESCE(a.Alias,'') LIKE $kw OR COALESCE(a.Description,'') LIKE $kw)";
+        if (!string.IsNullOrWhiteSpace(trimmedQuery))
+            cmd.Parameters.AddWithValueSafe("$kw", $"%{trimmedQuery}%");
+        cmd.CommandText = $"""
+            SELECT a.Id, a.Name, COALESCE(a.Description,''), {birthPlaceExpr}, {sourcesExpr},
+                   (SELECT COUNT(DISTINCT ma2.MovieId)
+                      FROM MovieActors ma2
+                      JOIN MediaFiles mf2 ON mf2.MovieId=ma2.MovieId AND mf2.IsPrimary=1 AND mf2.MediaType='Video' AND COALESCE(mf2.ExistsState,'')<>'Missing'
+                      JOIN Libraries l2 ON l2.Id=mf2.LibraryId AND l2.IsEnabled=1
+                     WHERE ma2.ActorId=a.Id AND {libTypeExpr.Replace("l.", "l2.")}='Standard') AS StdMovieCnt
+              FROM Actors a
+             WHERE a.Id > 0{sourceFilter}{genderFilter}{kwClause}
+               AND EXISTS (
+                   SELECT 1 FROM MovieActors ma
+                     JOIN MediaFiles mf ON mf.MovieId=ma.MovieId AND mf.IsPrimary=1 AND mf.MediaType='Video' AND COALESCE(mf.ExistsState,'')<>'Missing'
+                     JOIN Libraries l ON l.Id=mf.LibraryId AND l.IsEnabled=1
+                    WHERE ma.ActorId=a.Id AND {libTypeExpr}='Standard'
+               )
+             ORDER BY StdMovieCnt DESC, a.Id DESC
+            """;
+        await using SqliteDataReader r = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await r.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            long id = r.GetInt64(0);
+            string name = r.GetString(1).Trim();
+            if (ActorNameSanitizer.IsDirtyUiActorName(name) || ActorNameSanitizer.IsAmateurPersonaName(name))
+                continue;
+            string desc = r.GetString(2).Trim();
+            string birthPlace = r.GetString(3).Trim();
+            string sourcesJson = r.GetString(4);
+
+            Dictionary<string, ActorProfileFieldSource> sources = ActorProfileService.ParseSources(sourcesJson);
+            bool descLocked = sources.TryGetValue("Description", out var dSrc) && dSrc.UserEdited;
+            bool bpLocked = sources.TryGetValue("BirthPlace", out var bpSrc) && bpSrc.UserEdited;
+
+            bool descNeeds = translateDescription && !descLocked && NeedsChineseTranslation(desc);
+            bool bpNeeds = translateDescription && !bpLocked && NeedsChineseTranslation(birthPlace);
+            if (descNeeds || bpNeeds) ids.Add(id);
+        }
+        return ids;
+    }
+
+    public async Task<AiActorBatchTranslateResultDto> TranslateActorsBatchAsync(
+        AiActorBatchTranslateCommand command,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        long[] ids = (command.ActorIds ?? []).Where(id => id > 0).Distinct().Take(20).ToArray();
+        if (ids.Length == 0 || !command.TranslateDescription)
+            return new("", 0, 0, 0, 0, []);
+
+        (AiProviderSettingsDto cfg, ProviderNetworkSettingsDto network) = await ReadRequiredSettingsAsync().ConfigureAwait(false);
+
+        var loaded = new List<(long ActorId, string Name, string? Alias, string Description, string BirthPlace, string SourcesJson, bool WantName, bool WantDesc, bool WantBirthPlace)>();
+        var skippedResults = new Dictionary<long, AiActorBatchTranslateItemResultDto>();
+
+        await using (SqliteConnection conn = await OpenReadOnlyAsync(cancellationToken).ConfigureAwait(false))
+        {
+            bool hasSourcesJson = await SqlitePriority.ColumnExistsAsync(conn, "Actors", "ProfileFieldSourcesJson", cancellationToken).ConfigureAwait(false);
+            bool hasBirthPlace = await SqlitePriority.ColumnExistsAsync(conn, "Actors", "BirthPlace", cancellationToken).ConfigureAwait(false);
+            bool hasSourceCol = await SqlitePriority.ColumnExistsAsync(conn, "Actors", "Source", cancellationToken).ConfigureAwait(false);
+            bool hasGenderCol = await SqlitePriority.ColumnExistsAsync(conn, "Actors", "Gender", cancellationToken).ConfigureAwait(false);
+            bool hasLibType = await SqlitePriority.ColumnExistsAsync(conn, "Libraries", "LibraryType", cancellationToken).ConfigureAwait(false);
+            bool hasIsFolder = await SqlitePriority.ColumnExistsAsync(conn, "Libraries", "IsFolder", cancellationToken).ConfigureAwait(false);
+            bool hasIsReadOnly = await SqlitePriority.ColumnExistsAsync(conn, "Libraries", "IsReadOnlySidecar", cancellationToken).ConfigureAwait(false);
+            string libTypeExpr = MediaLibraryType.SqlEffectiveTypeExpression("l", hasLibType, hasIsFolder, hasIsReadOnly);
+            string sourcesExpr = hasSourcesJson ? "COALESCE(ProfileFieldSourcesJson,'')" : "''";
+            string birthPlaceExpr = hasBirthPlace ? "COALESCE(BirthPlace,'')" : "''";
+            string sourceExpr = hasSourceCol ? "COALESCE(Source,'Scraper')" : "'Scraper'";
+            string genderExpr = hasGenderCol ? "COALESCE(Gender,0)" : "0";
+
+            await using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = $"""
+                SELECT Id, Name, COALESCE(Alias,''), COALESCE(Description,''), {birthPlaceExpr}, {sourcesExpr}, {sourceExpr}, {genderExpr},
+                       EXISTS(
+                           SELECT 1 FROM MovieActors ma
+                             JOIN MediaFiles mf ON mf.MovieId=ma.MovieId AND mf.IsPrimary=1 AND mf.MediaType='Video' AND COALESCE(mf.ExistsState,'')<>'Missing'
+                             JOIN Libraries l ON l.Id=mf.LibraryId AND l.IsEnabled=1
+                            WHERE ma.ActorId=Actors.Id
+                       ) AS HasActiveMovie,
+                       EXISTS(
+                           SELECT 1 FROM MovieActors ma
+                             JOIN MediaFiles mf ON mf.MovieId=ma.MovieId AND mf.IsPrimary=1 AND mf.MediaType='Video' AND COALESCE(mf.ExistsState,'')<>'Missing'
+                             JOIN Libraries l ON l.Id=mf.LibraryId AND l.IsEnabled=1
+                            WHERE ma.ActorId=Actors.Id AND {libTypeExpr}='Standard'
+                       ) AS InStandardLib
+                  FROM Actors
+                 WHERE Id IN (SELECT value FROM json_each($ids))
+                """;
+            cmd.Parameters.AddWithValueSafe("$ids", JsonSerializer.Serialize(ids));
+            await using SqliteDataReader r = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await r.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                long id = r.GetInt64(0);
+                string name = r.GetString(1).Trim();
+                string alias = r.GetString(2).Trim();
+                string desc = r.GetString(3).Trim();
+                string birthPlace = r.GetString(4).Trim();
+                string sourcesJson = r.GetString(5);
+                string source = r.GetString(6);
+                int gender = r.GetInt32(7);
+                bool hasActiveMovie = !r.IsDBNull(8) && r.GetInt64(8) == 1;
+                bool inStandardLib = !r.IsDBNull(9) && r.GetInt64(9) == 1;
+
+                if (string.Equals(source, "User", StringComparison.OrdinalIgnoreCase))
+                {
+                    skippedResults[id] = new(id, name, false, false, false, false, null, "自定义演员不参与 AI 自动翻译，已跳过");
+                    continue;
+                }
+                if (hasActiveMovie && !inStandardLib)
+                {
+                    skippedResults[id] = new(id, name, false, false, false, false, null, "未关联标准媒体库影片，已跳过");
+                    continue;
+                }
+                if (gender == 1 || ActorNameSanitizer.IsDirtyUiActorName(name) || ActorNameSanitizer.IsAmateurPersonaName(name))
+                {
+                    skippedResults[id] = new(id, name, false, false, false, false, null, "非标准女优名称，已跳过");
+                    continue;
+                }
+
+                Dictionary<string, ActorProfileFieldSource> sources = ActorProfileService.ParseSources(sourcesJson);
+                bool descLocked = sources.TryGetValue("Description", out var dSrc) && dSrc.UserEdited;
+                bool bpLocked = sources.TryGetValue("BirthPlace", out var bpSrc) && bpSrc.UserEdited;
+
+                // Never overwrite actor primary names with AI translations; only translate description and birthPlace.
+                const bool wantName = false;
+                bool wantDesc = command.TranslateDescription && !descLocked && NeedsChineseTranslation(desc);
+                bool wantBp = command.TranslateDescription && !bpLocked && NeedsChineseTranslation(birthPlace);
+                if (!wantDesc && !wantBp)
+                {
+                    skippedResults[id] = new(id, name, false, false, false, false, null, "简介与出生地已为中文、为空或已锁定，已跳过");
+                    continue;
+                }
+                loaded.Add((id, name, string.IsNullOrWhiteSpace(alias) ? null : alias, desc, birthPlace, sourcesJson, wantName, wantDesc, wantBp));
+            }
+        }
+
+        if (loaded.Count == 0)
+        {
+            AiActorBatchTranslateItemResultDto[] orderedOnlySkipped = ids
+                .Select(id => skippedResults.TryGetValue(id, out var s) ? s : new(id, "", false, false, false, false, null, "演员不存在"))
+                .ToArray();
+            return new(cfg.Model, ids.Length, 0, orderedOnlySkipped.Length, 0, orderedOnlySkipped);
+        }
+
+        string systemPrompt = """
+            You are a professional Japanese/English-to-Simplified-Chinese actor biography & birthplace translator.
+            Rules:
+            - Do NOT translate or modify actor stage names; always return `"name": ""`.
+            - For `description` and `birthPlace` (when requested): translate naturally into fluent Simplified Chinese (e.g., 東京都 -> 日本东京都).
+            - Leave unrequested or empty fields as "".
+            Reply strictly with valid JSON:
+            {"items":[{"actorId":1,"name":"","description":"...","birthPlace":"..."}]}
+            """;
+        string lines = string.Join("\n", loaded.Select(item =>
+            $"- actorId={item.ActorId} | actor={item.Name} | birthPlace={(item.WantBirthPlace ? item.BirthPlace : "")} | description={(item.WantDesc ? (item.Description.Length > 450 ? item.Description[..450] : item.Description) : "")}"));
+
+        AiCallResult call = await CompleteJsonWithTransientRetryAsync(
+            cfg,
+            network,
+            systemPrompt,
+            $"Actors:\n{lines}",
+            allowWebSearch: false,
+            cancellationToken: cancellationToken,
+            taskTier: AiReasoningTaskTier.Low,
+            feature: "actor_translate_batch").ConfigureAwait(false);
+
+        if (!call.Success || string.IsNullOrWhiteSpace(call.JsonText))
+            throw new InvalidOperationException(call.ErrorMessage ?? "AI 批量翻译演员失败。");
+
+        var parsedByActor = new Dictionary<long, (string Name, string Description, string BirthPlace)>();
+        using (JsonDocument doc = JsonDocument.Parse(call.JsonText, new JsonDocumentOptions { AllowTrailingCommas = true }))
+        {
+            if (doc.RootElement.TryGetProperty("items", out JsonElement itemsEl) && itemsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement entry in itemsEl.EnumerateArray())
+                {
+                    if (entry.ValueKind != JsonValueKind.Object || !entry.TryGetProperty("actorId", out JsonElement idEl)) continue;
+                    long aid = 0;
+                    bool okId = idEl.ValueKind == JsonValueKind.Number
+                        ? idEl.TryGetInt64(out aid)
+                        : idEl.ValueKind == JsonValueKind.String && long.TryParse(idEl.GetString(), out aid);
+                    if (!okId || aid <= 0) continue;
+                    parsedByActor[aid] = (
+                        CleanText(TryGetString(entry, "name")),
+                        CleanText(TryGetString(entry, "description")),
+                        CleanText(TryGetString(entry, "birthPlace")));
+                }
+            }
+        }
+
+        var resultById = new Dictionary<long, AiActorBatchTranslateItemResultDto>(skippedResults);
+        bool anyPersisted = false;
+        string now = DateTimeOffset.UtcNow.ToString("O");
+
+        await SqliteBusyRetry.ExecuteAsync(async ct =>
+        {
+            await using var conn = await SqlitePriority.OpenAsync(databasePath, SqliteOpenMode.ReadWrite, ct).ConfigureAwait(false);
+            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            bool hasSourcesJson = await SqlitePriority.ColumnExistsAsync(conn, "Actors", "ProfileFieldSourcesJson", ct, tx).ConfigureAwait(false);
+            bool hasBirthPlace = await SqlitePriority.ColumnExistsAsync(conn, "Actors", "BirthPlace", ct, tx).ConfigureAwait(false);
+
+            // Preload canonical keys of all actors so collision checks catch spacing/case variants & alias conflicts.
+            var existingByCanon = new Dictionary<string, long>(StringComparer.Ordinal);
+            await using (var allCmd = conn.CreateCommand())
+            {
+                allCmd.Transaction = tx;
+                allCmd.CommandText = "SELECT Id, Name FROM Actors WHERE Id > 0";
+                await using var ar = await allCmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                while (await ar.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    string c = ActorCatalogService.CanonicalKey(ar.GetString(1));
+                    if (c.Length > 0 && !existingByCanon.ContainsKey(c))
+                        existingByCanon[c] = ar.GetInt64(0);
+                }
+            }
+
+            foreach (var item in loaded)
+            {
+                if (!parsedByActor.TryGetValue(item.ActorId, out var translated))
+                {
+                    resultById[item.ActorId] = new(item.ActorId, item.Name, false, false, false, false, null, "AI 未返回该演员译文");
+                    continue;
+                }
+
+                string candidateName = translated.Name.Length is >= 2 and <= 100 ? translated.Name : "";
+                bool candidateSafe = !string.IsNullOrWhiteSpace(candidateName)
+                    && !ActorNameSanitizer.IsDirtyUiActorName(candidateName)
+                    && !ActorNameSanitizer.IsAmateurPersonaName(candidateName)
+                    && !ActorNameSanitizer.IsUltraShortGenericName(candidateName)
+                    && candidateName.IndexOfAny(['(', ')', '（', '）', '[', ']', '【', '】']) < 0;
+                bool applyName = item.WantName && candidateSafe
+                    && !string.Equals(candidateName, item.Name, StringComparison.Ordinal)
+                    && !string.Equals(ActorCatalogService.CanonicalKey(candidateName), ActorCatalogService.CanonicalKey(item.Name), StringComparison.Ordinal);
+                bool applyDesc = item.WantDesc && !string.IsNullOrWhiteSpace(translated.Description)
+                    && !string.Equals(translated.Description, item.Description, StringComparison.Ordinal);
+                bool applyBp = hasBirthPlace && item.WantBirthPlace && !string.IsNullOrWhiteSpace(translated.BirthPlace)
+                    && !string.Equals(translated.BirthPlace, item.BirthPlace, StringComparison.Ordinal);
+
+                string? collisionNote = null;
+                if (item.WantName && !string.IsNullOrWhiteSpace(translated.Name) && !candidateSafe)
+                {
+                    collisionNote = $"AI 返回的姓名「{translated.Name}」过短或含括号注释，已拦截";
+                }
+                if (applyName)
+                {
+                    string normalizedTarget = NormalizeActorKey(candidateName);
+                    string targetCanon = ActorCatalogService.CanonicalKey(candidateName);
+                    bool canonCollision = existingByCanon.TryGetValue(targetCanon, out long canonOwnerId) && canonOwnerId != item.ActorId;
+                    if (!canonCollision)
+                    {
+                        await using var dupCmd = conn.CreateCommand();
+                        dupCmd.Transaction = tx;
+                        dupCmd.CommandText = "SELECT Id FROM Actors WHERE NormalizedName=$norm AND Id<>$id LIMIT 1";
+                        dupCmd.Parameters.AddWithValueSafe("$norm", normalizedTarget);
+                        dupCmd.Parameters.AddWithValueSafe("$id", item.ActorId);
+                        object? dup = await dupCmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+                        canonCollision = dup is not null and not DBNull;
+                    }
+                    if (canonCollision)
+                    {
+                        applyName = false;
+                        collisionNote = $"目标中文名「{candidateName}」已存在，请先使用演员查重合并";
+                    }
+                }
+
+                if (!applyName && !applyDesc && !applyBp)
+                {
+                    resultById[item.ActorId] = new(item.ActorId, item.Name, false, false, false, false, null, collisionNote ?? "译文与原文一致，未修改");
+                    continue;
+                }
+
+                string finalName = applyName ? candidateName : item.Name;
+                string? finalAlias = applyName
+                    ? ActorCatalogService.MergeAliasStrings(item.Alias, item.Name, finalName)
+                    : item.Alias;
+                string finalNormalized = NormalizeActorKey(finalName);
+
+                Dictionary<string, ActorProfileFieldSource> sources = ActorProfileService.ParseSources(item.SourcesJson);
+                if (applyName)
+                {
+                    sources["Name"] = new("AI", now, false);
+                    existingByCanon[ActorCatalogService.CanonicalKey(finalName)] = item.ActorId;
+                }
+                if (applyDesc) sources["Description"] = new("AI", now, false);
+                if (applyBp) sources["BirthPlace"] = new("AI", now, false);
+
+                var setClauses = new List<string> { "UpdatedAt=$at" };
+                await using (var updateCmd = conn.CreateCommand())
+                {
+                    updateCmd.Transaction = tx;
+                    updateCmd.Parameters.AddWithValueSafe("$at", now);
+                    updateCmd.Parameters.AddWithValueSafe("$id", item.ActorId);
+                    if (applyName)
+                    {
+                        setClauses.Add("Name=$name");
+                        setClauses.Add("NormalizedName=$norm");
+                        setClauses.Add("SortName=$name");
+                        setClauses.Add("Alias=$alias");
+                        updateCmd.Parameters.AddWithValueSafe("$name", finalName);
+                        updateCmd.Parameters.AddWithValueSafe("$norm", finalNormalized);
+                        updateCmd.Parameters.AddWithValueSafe("$alias", (object?)finalAlias ?? DBNull.Value);
+                    }
+                    if (applyDesc)
+                    {
+                        setClauses.Add("Description=$desc");
+                        updateCmd.Parameters.AddWithValueSafe("$desc", translated.Description);
+                    }
+                    if (applyBp)
+                    {
+                        setClauses.Add("BirthPlace=$bp");
+                        updateCmd.Parameters.AddWithValueSafe("$bp", translated.BirthPlace);
+                    }
+                    if (hasSourcesJson)
+                    {
+                        setClauses.Add("ProfileFieldSourcesJson=$sources");
+                        updateCmd.Parameters.AddWithValueSafe("$sources", JsonSerializer.Serialize(sources, JsonOptions));
+                    }
+                    updateCmd.CommandText = $"UPDATE Actors SET {string.Join(", ", setClauses)} WHERE Id=$id";
+                    await updateCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                }
+
+                await using (var audit = conn.CreateCommand())
+                {
+                    audit.Transaction = tx;
+                    audit.CommandText = "INSERT INTO OperationAudit(OperationType,EntityType,EntityId,BeforeJson,AfterJson,CreatedAt) VALUES('AiTranslate','Actor',$id,$before,$after,$at)";
+                    audit.Parameters.AddWithValueSafe("$id", item.ActorId);
+                    audit.Parameters.AddWithValueSafe("$before", JsonSerializer.Serialize(new { Name = item.Name, Alias = item.Alias }));
+                    audit.Parameters.AddWithValueSafe("$after", JsonSerializer.Serialize(new { Name = applyName ? finalName : null, Alias = applyName ? finalAlias : null, Description = applyDesc ? translated.Description : null, BirthPlace = applyBp ? translated.BirthPlace : null }));
+                    audit.Parameters.AddWithValueSafe("$at", now);
+                    await audit.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                }
+
+                anyPersisted = true;
+                var labels = new List<string>();
+                if (applyName) labels.Add("姓名");
+                if (applyDesc) labels.Add("简介");
+                if (applyBp) labels.Add("出生地");
+                string msg = $"已译：{string.Join("、", labels)}" + (collisionNote is not null ? $"（{collisionNote}）" : "");
+                resultById[item.ActorId] = new(item.ActorId, item.Name, true, applyName, applyDesc, applyBp, applyName ? finalName : null, msg);
+            }
+
+            await tx.CommitAsync(ct).ConfigureAwait(false);
+        }, cancellationToken, maxAttempts: 4).ConfigureAwait(false);
+
+        if (anyPersisted)
+        {
+            SmartOrganizationReader.Invalidate(databasePath);
+            LibraryCacheVersion.BumpMetadata(databasePath);
+        }
+
+        AiActorBatchTranslateItemResultDto[] ordered = ids
+            .Select(id => resultById.TryGetValue(id, out var res) ? res : new(id, "", false, false, false, false, null, "演员不存在"))
+            .ToArray();
+        int translatedCount = ordered.Count(r => r.Changed);
+        return new(cfg.Model, ids.Length, translatedCount, ordered.Length - translatedCount, call.ElapsedMs, ordered);
+    }
+
+    private static string NormalizeActorKey(string value) =>
+        string.Join(' ', value.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToUpperInvariant();
 
     private sealed record CachedSharedEnrichFact(
         string? Code,

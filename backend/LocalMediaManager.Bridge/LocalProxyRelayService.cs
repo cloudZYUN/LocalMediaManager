@@ -7,7 +7,7 @@ namespace LocalMediaManager.Bridge;
 
 /// <summary>
 /// Lightweight, private-network-only HTTP/HTTPS forward proxy relay built into Bridge.
-/// Docker scraper containers (Amane / MetaTube / Javinizer) point their HTTP_PROXY / HTTPS_PROXY
+/// Docker scraper containers (Amane / MetaTube) point their HTTP_PROXY / HTTPS_PROXY
 /// to http://host.docker.internal:47839 once, and this relay dynamically follows LMM's live
 /// ProviderNetworkSettings (System / Manual / Direct + directBypassDomains) without container
 /// recreation or Clash LAN-toggle requirements.

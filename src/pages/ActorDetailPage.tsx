@@ -9,11 +9,13 @@ import CallMergeRoundedIcon from '@mui/icons-material/CallMergeRounded'
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded'
 import CollectionsRoundedIcon from '@mui/icons-material/CollectionsRounded'
 import ContentCopyRoundedIcon from '@mui/icons-material/ContentCopyRounded'
+import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded'
 import EditRoundedIcon from '@mui/icons-material/EditRounded'
 import EventAvailableRoundedIcon from '@mui/icons-material/EventAvailableRounded'
 import ExpandLessRoundedIcon from '@mui/icons-material/ExpandLessRounded'
 import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded'
 import FitnessCenterRoundedIcon from '@mui/icons-material/FitnessCenterRounded'
+import LinkOffRoundedIcon from '@mui/icons-material/LinkOffRounded'
 import LinkRoundedIcon from '@mui/icons-material/LinkRounded'
 import LocalOfferRoundedIcon from '@mui/icons-material/LocalOfferRounded'
 import LockOpenRoundedIcon from '@mui/icons-material/LockOpenRounded'
@@ -39,6 +41,7 @@ import {
   Dialog,
   DialogActions,
   DialogContent,
+  DialogContentText,
   DialogTitle,
   Divider,
   FormControlLabel,
@@ -58,7 +61,8 @@ import {
   Typography,
 } from '@mui/material'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate, useParams } from 'react-router'
+import { useNavigate, useParams, useSearchParams } from 'react-router'
+import { appConfirm } from '@/components/AppConfirmDialog'
 import { ResourceAvatar } from '@/components/ResourceAvatar'
 import { SmartImage } from '@/components/SmartImage'
 import { ActorAvatarCropper, type NormalizedCropRect } from '@/components/ActorAvatarCropDialog'
@@ -1035,12 +1039,16 @@ function ActorEditDialog({
 export default function ActorDetailPage() {
   const { id } = useParams()
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
   const actorId = Number(id || 0)
   const validActorId = Number.isFinite(actorId) && actorId > 0
   const [actor, setActor] = useState<ActorDetail>()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [completing, setCompleting] = useState(false)
+  const [activeCompleteTaskId, setActiveCompleteTaskId] = useState<number | null>(null)
+  const [recalibrating, setRecalibrating] = useState(false)
+  const [activeRecalibrateTaskId, setActiveRecalibrateTaskId] = useState<number | null>(null)
   const [aiCompleting, setAiCompleting] = useState(false)
   const [completionMessage, setCompletionMessage] = useState('')
   const [completionTone, setCompletionTone] = useState<'info' | 'warning' | 'error'>('info')
@@ -1056,6 +1064,11 @@ export default function ActorDetailPage() {
   const [mergePrimaryName, setMergePrimaryName] = useState('')
   const [mergingActor, setMergingActor] = useState(false)
   const [mergeError, setMergeError] = useState('')
+  const [unlinkingMovies, setUnlinkingMovies] = useState(false)
+  const [deletePreview, setDeletePreview] = useState<{ token: string; count: number; name: string } | null>(null)
+  const [deleteUnlinkChecked, setDeleteUnlinkChecked] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
+  const [deletePending, setDeletePending] = useState(false)
   const setNotice = useCallback((msg: string) => { if (msg) showToast({ message: msg, severity: 'info' }) }, [])
   const [linkingMatched, setLinkingMatched] = useState(false)
   const [uploadingAvatar, setUploadingAvatar] = useState(false)
@@ -1073,6 +1086,8 @@ export default function ActorDetailPage() {
   const bioRef = useRef<HTMLDivElement | null>(null)
   const [wallReloadSignal, setWallReloadSignal] = useState(0)
   const loadSeq = useRef(0)
+  const deletedRef = useRef(false)
+  const clearSelectionRef = useRef<() => void>(() => undefined)
 
   useEffect(() => {
     setSelectedCoverMovie(undefined)
@@ -1109,7 +1124,7 @@ export default function ActorDetailPage() {
   }, [actorId, mergeOpen, mergeQuery])
 
   useEffect(() => {
-    if (editOpen || mergeOpen || Boolean(candidateDialog) || coverPickerOpen || Boolean(pendingAvatarUpload)) return
+    if (editOpen || mergeOpen || Boolean(candidateDialog) || coverPickerOpen || Boolean(pendingAvatarUpload) || Boolean(deletePreview) || Boolean(deleteError)) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey || event.key !== 'Escape') return
       if (document.querySelector('.MuiModal-root, .MuiPopover-root')) return
@@ -1120,7 +1135,7 @@ export default function ActorDetailPage() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [candidateDialog, coverPickerOpen, editOpen, mergeOpen, navigate, pendingAvatarUpload])
+  }, [candidateDialog, coverPickerOpen, deleteError, deletePreview, editOpen, mergeOpen, navigate, pendingAvatarUpload])
 
   const copyActorName = (value: string) => {
     if (!value) return
@@ -1137,6 +1152,12 @@ export default function ActorDetailPage() {
     setMergeTarget(null)
     setMergePrimaryName('')
     setMergeError('')
+    deletedRef.current = false
+    setUnlinkingMovies(false)
+    setDeletePreview(null)
+    setDeleteUnlinkChecked(false)
+    setDeleteError('')
+    setDeletePending(false)
     setAliasesExpanded(false)
     setBioExpanded(false)
     setBioOverflowing(false)
@@ -1146,6 +1167,10 @@ export default function ActorDetailPage() {
     setMoreMenuAnchor(null)
     setAvatarMenuAnchor(null)
     setHasActionableConflict(false)
+    setActiveCompleteTaskId(null)
+    setCompleting(false)
+    setActiveRecalibrateTaskId(null)
+    setRecalibrating(false)
     if (!validActorId) {
       setError('演员不存在。')
       setLoading(false)
@@ -1160,6 +1185,14 @@ export default function ActorDetailPage() {
       .finally(() => { if (seq === loadSeq.current) setLoading(false) })
     return () => { loadSeq.current += 1 }
   }, [actorId, validActorId])
+
+  useEffect(() => {
+    if (!actor || actor.id !== actorId || searchParams.get('edit') !== '1') return
+    setEditOpen(true)
+    const next = new URLSearchParams(searchParams)
+    next.delete('edit')
+    setSearchParams(next, { replace: true })
+  }, [actor, actorId, searchParams, setSearchParams])
 
   useLayoutEffect(() => {
     const el = bioRef.current
@@ -1209,11 +1242,12 @@ export default function ActorDetailPage() {
   const movieWallDefaults = useMemo(() => ({ actorId: validActorId ? actorId : 0 }), [actorId, validActorId])
 
   const refreshActorAndWall = useCallback(() => {
+    if (deletedRef.current) return
     setWallReloadSignal(value => value + 1)
     if (!validActorId) return
     const seq = ++loadSeq.current
     bridge.actor(actorId)
-      .then(value => { if (seq === loadSeq.current) setActor(value) })
+      .then(value => { if (seq === loadSeq.current && !deletedRef.current) setActor(value) })
       .catch(() => undefined)
   }, [actorId, validActorId])
 
@@ -1235,13 +1269,49 @@ export default function ActorDetailPage() {
     }
   }, [refreshActorAndWall])
 
+  const unlinkMoviesFromActor = useCallback(async (movieIds: number[], fromBatch = false) => {
+    if (!actor || !movieIds.length || unlinkingMovies) return
+    const confirmed = await appConfirm({
+      title: '确认移出关联影片',
+      message: movieIds.length === 1
+        ? `确定将这 1 部影片从演员「${actor.name}」的关联中移出吗？仅解除数据库中的演员关联，绝不会删除或修改任何影片文件。`
+        : `确定将已选的 ${movieIds.length} 部影片从演员「${actor.name}」的关联中移出吗？仅解除数据库中的演员关联，绝不会删除或修改任何影片文件。`,
+      confirmText: '移出此演员',
+    })
+    if (!confirmed) return
+    setUnlinkingMovies(true)
+    try {
+      const result = await bridge.unlinkActorMovies(actor.id, movieIds)
+      showToast({ message: result.message || `已从「${actor.name}」移出 ${result.unlinkedCount} 部影片关联。`, severity: 'success' })
+      if (fromBatch) clearSelectionRef.current()
+      refreshActorAndWall()
+    } catch (reason) {
+      showToast({ message: (reason as Error).message || '移出关联影片失败。', severity: 'error' })
+    } finally {
+      setUnlinkingMovies(false)
+    }
+  }, [actor, refreshActorAndWall, unlinkingMovies])
+
   const controls = useMovieWallBatchControls({
     resetKey: validActorId ? `actor:${actorId}` : 'actor:invalid',
     onNotice: (message) => { if (message) setNotice(message) },
     onBatchUpdated: refreshActorAndWall,
     enableEditEscape: true,
-    hasBlockingModal: Boolean(editOpen) || mergeOpen || Boolean(candidateDialog) || coverPickerOpen || Boolean(pendingAvatarUpload),
+    hasBlockingModal: Boolean(editOpen) || mergeOpen || Boolean(candidateDialog) || coverPickerOpen || Boolean(pendingAvatarUpload) || Boolean(deletePreview) || Boolean(deleteError),
+    extraBatchActions: (_context, selectedIds) => (
+      <Button
+        size="small"
+        variant="outlined"
+        color="warning"
+        startIcon={<LinkOffRoundedIcon fontSize="small"/>}
+        disabled={selectedIds.length === 0 || unlinkingMovies || !actor}
+        onClick={() => { void unlinkMoviesFromActor(selectedIds, true) }}
+      >
+        {unlinkingMovies ? '移出中…' : '移出此演员'}
+      </Button>
+    ),
   })
+  clearSelectionRef.current = controls.clearSelection
   const { selected } = controls
 
   if (!validActorId || (!loading && (error || !actor))) {
@@ -1398,6 +1468,79 @@ export default function ActorDetailPage() {
     }
   }
 
+  useEffect(() => {
+    if (!activeCompleteTaskId || !validActorId) return
+    let stopped = false
+    let timer: number | undefined
+    const controller = new AbortController()
+    const terminal = new Set(['Completed', 'CompletedWithErrors', 'CompletedWithWarnings', 'Failed', 'Cancelled'])
+
+    const poll = async () => {
+      try {
+        const task = await bridge.task(activeCompleteTaskId, controller.signal)
+        if (stopped) return
+        if (terminal.has(task.status)) {
+          setActiveCompleteTaskId(null)
+          setCompleting(false)
+          invalidateImageResource({ type: 'actor', id: actorId, path: `/api/actors/${actorId}/image?variant=thumbnail` })
+          invalidateActorAvatar(actorId)
+          setAvatarVersion(value => value + 1)
+          const summary = task.resultSummary || task.errorMessage || '演员资料补全任务已结束。'
+          const severity = task.status === 'Failed' ? 'error' : task.status === 'Completed' ? 'info' : 'warning'
+          setCompletionTone(severity)
+          setCompletionMessage(summary)
+          showToast({ message: summary, severity: task.status === 'Completed' ? 'success' : severity })
+          try { setActor(await bridge.actor(actorId)) } catch { }
+          return
+        }
+      } catch {
+        // Keep polling on transient read errors while background task runs.
+      }
+      if (!stopped) timer = window.setTimeout(() => { void poll() }, 1500)
+    }
+    timer = window.setTimeout(() => { void poll() }, 900)
+    return () => {
+      stopped = true
+      controller.abort()
+      if (timer !== undefined) window.clearTimeout(timer)
+    }
+  }, [activeCompleteTaskId, actorId, validActorId])
+
+  useEffect(() => {
+    if (!activeRecalibrateTaskId || !validActorId) return
+    let stopped = false
+    let timer: number | undefined
+    const controller = new AbortController()
+    const terminal = new Set(['Completed', 'CompletedWithErrors', 'CompletedWithWarnings', 'Failed', 'Cancelled'])
+
+    const poll = async () => {
+      try {
+        const task = await bridge.task(activeRecalibrateTaskId, controller.signal)
+        if (stopped) return
+        if (terminal.has(task.status)) {
+          setActiveRecalibrateTaskId(null)
+          setRecalibrating(false)
+          const summary = task.resultSummary || task.errorMessage || '按番号校正关联影片任务已结束。'
+          const severity = task.status === 'Failed' ? 'error' : task.status === 'Completed' ? 'info' : 'warning'
+          setCompletionTone(severity)
+          setCompletionMessage(summary)
+          showToast({ message: summary, severity: task.status === 'Completed' ? 'success' : severity })
+          refreshActorAndWall()
+          return
+        }
+      } catch {
+        // Keep polling while background task runs.
+      }
+      if (!stopped) timer = window.setTimeout(() => { void poll() }, 1500)
+    }
+    timer = window.setTimeout(() => { void poll() }, 1000)
+    return () => {
+      stopped = true
+      controller.abort()
+      if (timer !== undefined) window.clearTimeout(timer)
+    }
+  }, [activeRecalibrateTaskId, refreshActorAndWall, validActorId])
+
   const completeProfile = async () => {
     if (!actor || completing) return
     setCompleting(true)
@@ -1405,22 +1548,45 @@ export default function ActorDetailPage() {
     setHasActionableConflict(false)
     setCompletionTone('info')
     try {
-      const preview = await bridge.actorProfilePreview(actor.id)
-      if (preview.candidates.length === 0) {
-        setCompletionTone('warning')
-        setCompletionMessage(preview.warnings[0] || '未找到可匹配的来源候选。')
-        return
-      }
-      if (preview.candidates.length > 1) {
-        setCandidateDialog(preview.candidates)
-        return
-      }
-      await applyCandidate(preview.candidates[0])
+      const launched = await bridge.completeSingleActorProfile(actor.id)
+      setActiveCompleteTaskId(launched.taskId)
+      const msg = launched.message || `已将「${actor.name}」加入任务中心，正在后台补全资料与头像。`
+      setCompletionTone('info')
+      setCompletionMessage(msg)
+      showToast({ message: msg, severity: 'info' })
     } catch (reason) {
+      setCompleting(false)
       setCompletionTone('error')
       setCompletionMessage((reason as Error).message)
-    } finally {
-      setCompleting(false)
+    }
+  }
+
+  const recalibrateActorMovies = async () => {
+    if (!actor || recalibrating) return
+    const confirmed = await appConfirm({
+      title: '按番号校正该演员关联影片',
+      message: `将按番号向已配置的 Amane / MetaTube / JavBus 重新核对「${actor.name}」名下所有未锁定标准库有番号影片的演员名单（如历史上因串并错绑他人的影片将自动移回真实演员）。绝不修改标题、封面、评分、NFO 或任何磁盘文件。`,
+      confirmText: '开始后台校正',
+    })
+    if (!confirmed) return
+    setRecalibrating(true)
+    setCompletionMessage('')
+    setHasActionableConflict(false)
+    try {
+      const launched = await bridge.startActorMovieRecalibration([actor.id], false)
+      setActiveRecalibrateTaskId(launched.id)
+      const msg = launched.alreadyRunning
+        ? '已有按番号校正任务正在后台执行，请在任务中心查看进度。'
+        : (launched.summary || `已提交「${actor.name}」的关联影片校正任务，正在后台核对。`)
+      setCompletionTone('info')
+      setCompletionMessage(msg)
+      showToast({ message: msg, severity: 'info' })
+    } catch (reason) {
+      setRecalibrating(false)
+      const msg = (reason as Error).message || '提交按番号校正任务失败。'
+      setCompletionTone('warning')
+      setCompletionMessage(msg)
+      showToast({ message: msg, severity: 'warning' })
     }
   }
 
@@ -1492,6 +1658,40 @@ export default function ActorDetailPage() {
         setActor(current => current ? { ...current, isFavorite: !nextFavorite } : current)
         setNotice(reason.message)
       })
+  }
+
+  const requestDeleteCurrentActor = async () => {
+    if (!actor || deletePending) return
+    setDeleteError('')
+    setDeleteUnlinkChecked(false)
+    try {
+      const preview = await bridge.previewDeleteActor(actor.id)
+      setDeletePreview({ token: preview.confirmationToken, count: preview.affectedMovies, name: actor.name })
+    } catch (reason) {
+      setDeleteError((reason as Error).message || '无法获取删除预览。')
+    }
+  }
+
+  const confirmDeleteCurrentActor = async () => {
+    if (!actor || !deletePreview || deletePending) return
+    const unlinkMovies = deletePreview.count > 0 && deleteUnlinkChecked
+    if (deletePreview.count > 0 && !unlinkMovies) return
+    setDeletePending(true)
+    try {
+      deletedRef.current = true
+      const result = await bridge.deleteActor(actor.id, deletePreview.token, unlinkMovies)
+      invalidateActorAvatar(actor.id)
+      setDeletePreview(null)
+      setDeleteUnlinkChecked(false)
+      showToast({ message: result.message || `已删除演员「${deletePreview.name}」。`, severity: 'success' })
+      navigate('/actors', { replace: true })
+    } catch (reason) {
+      deletedRef.current = false
+      setDeletePreview(null)
+      setDeleteError((reason as Error).message || '删除演员失败。')
+    } finally {
+      setDeletePending(false)
+    }
   }
 
   return <Stack spacing={isMobile ? 1.25 : 2}>
@@ -1566,7 +1766,7 @@ export default function ActorDetailPage() {
             disabled={completing || aiCompleting || !actor}
             onClick={() => void completeProfile()}
           >
-            {completing ? '检查来源中…' : '补全缺失资料与头像'}
+            {completing ? '后台补全中…' : '补全缺失资料与头像'}
           </Button>
         )}
         <Button
@@ -1645,6 +1845,10 @@ export default function ActorDetailPage() {
         <ListItemIcon sx={{ minWidth: 32 }}><LinkRoundedIcon fontSize="small"/></ListItemIcon>
         <ListItemText primary={linkingMatched ? '扫描关联中…' : '扫描关联匹配影片'}/>
       </MenuItem>
+      <MenuItem disabled={recalibrating || !actor} onClick={() => { setMoreMenuAnchor(null); void recalibrateActorMovies() }}>
+        <ListItemIcon sx={{ minWidth: 32 }}><RestoreRoundedIcon fontSize="small"/></ListItemIcon>
+        <ListItemText primary={recalibrating ? '按番号校正中…' : '按番号校正关联影片'}/>
+      </MenuItem>
       <MenuItem
         disabled={!actor || mergingActor}
         onClick={() => {
@@ -1659,6 +1863,15 @@ export default function ActorDetailPage() {
         <ListItemIcon sx={{ minWidth: 32 }}><CallMergeRoundedIcon fontSize="small"/></ListItemIcon>
         <ListItemText primary="合并到其他演员…"/>
       </MenuItem>
+      <Divider/>
+      <MenuItem
+        disabled={!actor || deletePending}
+        onClick={() => { setMoreMenuAnchor(null); void requestDeleteCurrentActor() }}
+        sx={{ color: 'error.main' }}
+      >
+        <ListItemIcon sx={{ minWidth: 32, color: 'error.main' }}><DeleteOutlineRoundedIcon fontSize="small"/></ListItemIcon>
+        <ListItemText primary="删除演员…"/>
+      </MenuItem>
     </Menu>
 
     {completionMessage && (
@@ -1668,6 +1881,10 @@ export default function ActorDetailPage() {
         action={hasActionableConflict && actor ? (
           <Button color="inherit" size="small" onClick={() => setEditOpen(true)}>
             编辑核对
+          </Button>
+        ) : (activeCompleteTaskId || activeRecalibrateTaskId) ? (
+          <Button color="inherit" size="small" onClick={() => navigate('/tasks')}>
+            查看任务中心
           </Button>
         ) : undefined}
       >
@@ -1945,7 +2162,34 @@ export default function ActorDetailPage() {
       primaryActions={controls.buildPrimaryActions}
       batchBar={controls.renderBatchBar}
     />
-    <MovieWallContextOverlay controls={controls} showSingleRename/>
+    <MovieWallContextOverlay
+      controls={controls}
+      showSingleRename
+      extraSingleMenu={(item) => [
+        <MenuItem
+          key="unlink-from-actor"
+          disabled={unlinkingMovies || !actor}
+          onClick={() => {
+            controls.closeContextMenu()
+            void unlinkMoviesFromActor([item.dataId], false)
+          }}
+        >
+          移出此演员
+        </MenuItem>,
+      ]}
+      extraBatchMenuAfterRename={[
+        <MenuItem
+          key="batch-unlink-from-actor"
+          disabled={unlinkingMovies || !actor || selected.length === 0}
+          onClick={() => {
+            controls.closeContextMenu()
+            void unlinkMoviesFromActor([...selected], true)
+          }}
+        >
+          移出此演员 ({selected.length})
+        </MenuItem>,
+      ]}
+    />
 
     <Dialog open={Boolean(candidateDialog)} onClose={() => setCandidateDialog(undefined)} fullWidth maxWidth="sm">
       <DialogTitle>选择演员资料候选</DialogTitle>
@@ -1993,8 +2237,8 @@ export default function ActorDetailPage() {
             {coverCandidates.map((item) => (
               <Card key={item.dataId} variant="outlined">
                 <CardActionArea disabled={uploadingAvatar} onClick={() => setSelectedCoverMovie(item)}>
-                  <Box sx={{ width: '100%', aspectRatio: '16 / 10', overflow: 'hidden', bgcolor: 'action.hover' }}>
-                    <SmartImage src={item.coverUrl} alt={item.title || item.code} fit="cover"/>
+                  <Box sx={{ width: '100%', aspectRatio: '3 / 4', overflow: 'hidden', bgcolor: 'action.hover' }}>
+                    <SmartImage src={item.coverUrl} alt={item.title || item.code} fit="cover" position="center 18%"/>
                   </Box>
                   <CardContent sx={{ p: 1, '&:last-child': { pb: 1 } }}>
                     <Typography noWrap variant="caption" sx={{ fontWeight: 700, display: 'block' }} title={item.title || item.code}>
@@ -2179,6 +2423,48 @@ export default function ActorDetailPage() {
         >
           {mergingActor ? '合并中…' : '确认合并'}
         </Button>
+      </DialogActions>
+    </Dialog>
+
+    <Dialog
+      open={Boolean(deletePreview || deleteError)}
+      onClose={() => { if (!deletePending) { setDeletePreview(null); setDeleteError('') } }}
+      fullWidth
+      maxWidth="xs"
+    >
+      <DialogTitle>{deleteError ? '无法删除演员' : '删除演员'}</DialogTitle>
+      <DialogContent dividers>
+        <DialogContentText>
+          {deletePending
+            ? '正在处理，请稍候…'
+            : deleteError || (deletePreview && deletePreview.count > 0
+              ? `演员「${deletePreview.name}」当前关联 ${deletePreview.count} 部影片。如需删除该演员卡，请勾选下方确认解除关联（仅删除演员卡与关联关系，绝不删除或修改任何影片文件）。`
+              : `确定删除演员「${deletePreview?.name ?? ''}」吗？当前没有关联影片，仅删除演员档案与缓存头像，不影响任何影片文件。`)}
+        </DialogContentText>
+        {!deletePending && !deleteError && deletePreview && deletePreview.count > 0 && (
+          <FormControlLabel
+            sx={{ mt: 1.5, alignItems: 'flex-start' }}
+            control={<Checkbox size="small" checked={deleteUnlinkChecked} onChange={(e) => setDeleteUnlinkChecked(e.target.checked)} sx={{ pt: 0.25 }}/>}
+            label={<Typography variant="body2">解除全部影片关联并删除（仅删演员卡与关联，绝不动影片文件）</Typography>}
+          />
+        )}
+      </DialogContent>
+      <DialogActions>
+        {deleteError ? (
+          <Button onClick={() => setDeleteError('')}>关闭</Button>
+        ) : (
+          <>
+            <Button disabled={deletePending} onClick={() => setDeletePreview(null)}>取消</Button>
+            <Button
+              color="error"
+              variant="contained"
+              disabled={deletePending || Boolean(deletePreview && deletePreview.count > 0 && !deleteUnlinkChecked)}
+              onClick={() => void confirmDeleteCurrentActor()}
+            >
+              {deletePending ? '删除中…' : (deletePreview && deletePreview.count > 0 ? '解除关联并删除' : '确认删除')}
+            </Button>
+          </>
+        )}
       </DialogActions>
     </Dialog>
   </Stack>

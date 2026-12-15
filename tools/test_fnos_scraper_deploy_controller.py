@@ -1,4 +1,4 @@
-"""Unit tests for the isolated fnOS lmm-scraper deploy controller."""
+"""Unit tests for the isolated fnOS lmm-scraper deploy controller (Amane + MetaTube + legacy Javinizer auto-cleanup)."""
 import importlib.util
 import json
 from pathlib import Path
@@ -34,13 +34,11 @@ class ScraperDeployValidationTests(unittest.TestCase):
             'requestId': 'req-123',
             'amanePort': 18086,
             'metaTubePort': 8080,
-            'javinizerPort': 8765,
             'proxyUrl': 'http://192.168.1.50:7890',
         })
         self.assertEqual(valid['action'], 'deploy')
         self.assertEqual(valid['amanePort'], 18086)
         self.assertEqual(valid['metaTubePort'], 8080)
-        self.assertEqual(valid['javinizerPort'], 8765)
 
         with self.assertRaises(s.ScraperError):
             s.validate_request({'action': 'exec', 'requestId': 'r1'})
@@ -49,24 +47,18 @@ class ScraperDeployValidationTests(unittest.TestCase):
         with self.assertRaises(s.ScraperError):
             s.validate_request({'action': 'deploy', 'amanePort': 18086, 'metaTubePort': 18086})
         with self.assertRaises(s.ScraperError):
-            s.validate_request({'action': 'deploy', 'amanePort': 18086, 'metaTubePort': 8080, 'javinizerPort': 8080})
-        with self.assertRaises(s.ScraperError):
             s.validate_request({'action': 'deploy', 'requestId': '../bad'})
 
-    def test_render_compose_and_env_are_isolated_from_core_lmm(self):
-        yaml_text = s.render_scraper_compose(18086, 8080, 8765)
+    def test_render_compose_and_env_are_isolated_from_core_lmm_and_exclude_javinizer(self):
+        yaml_text = s.render_scraper_compose(18086, 8080)
         self.assertIn('name: lmm-scraper', yaml_text)
         self.assertIn('container_name: lmm-amane', yaml_text)
         self.assertIn('container_name: lmm-metatube', yaml_text)
-        self.assertIn('container_name: lmm-javinizer', yaml_text)
         self.assertIn('ghcr.io/metatube-community/metatube-server:latest', yaml_text)
-        self.assertIn('ghcr.io/javinizer/javinizer-go:latest', yaml_text)
         self.assertIn('./amane-data:/data', yaml_text)
         self.assertIn('./metatube-data:/config', yaml_text)
-        self.assertIn('./javinizer-data:/javinizer', yaml_text)
-        self.assertIn('JAVINIZER_SETUP_TRUSTED_CIDRS:', yaml_text)
-        self.assertIn('192.168.0.0/16', yaml_text)
         self.assertIn('urllib.request.urlopen', yaml_text)
+        self.assertNotIn('javinizer', yaml_text.lower())
         self.assertNotIn('wget -qO- http://127.0.0.1:8000', yaml_text)
         self.assertNotIn('flaresolverr', yaml_text.lower())
         self.assertNotIn('localmediamanager-server', yaml_text)
@@ -79,7 +71,7 @@ class ScraperDeployValidationTests(unittest.TestCase):
             failed = {
                 'state': 'failed', 'stage': 'failed', 'message': '第一次更新失败',
                 'error': 'pull timeout', 'action': 'pull', 'requestId': 'req-failed',
-                'updatedAt': 123, 'serviceDiagnostics': {'javinizer': 'pull failed'},
+                'updatedAt': 123, 'serviceDiagnostics': {'amane': 'pull failed'},
             }
             s.write_status(root, failed)
             saved_failed = json.loads((run_dir / 'scraper-deploy-status.json').read_text(encoding='utf-8'))
@@ -106,9 +98,9 @@ class ScraperDeployValidationTests(unittest.TestCase):
                 return subprocess.CompletedProcess(args, 0, stdout='', stderr='')
 
             with patch.object(s, 'run_docker', side_effect=fake_docker):
-                s.refresh_live_service_log(str(run_dir), 'javinizer', s.JAVINIZER_CONTAINER)
-            self.assertIn(['logs', '--tail', '150', s.JAVINIZER_CONTAINER], calls)
-            live = (run_dir / 'scraper-javinizer-logs.txt').read_text(encoding='utf-8')
+                s.refresh_live_service_log(str(run_dir), 'amane', s.AMANE_CONTAINER)
+            self.assertIn(['logs', '--tail', '150', s.AMANE_CONTAINER], calls)
+            live = (run_dir / 'scraper-amane-logs.txt').read_text(encoding='utf-8')
             self.assertIn('reason=live-status', live)
             self.assertIn('last line', live)
 
@@ -152,22 +144,10 @@ class ScraperDeployExecutionTests(unittest.TestCase):
             if args[:1] == ['image'] and len(args) >= 3 and args[1] == 'inspect':
                 return subprocess.CompletedProcess(args, 0, stdout='[]\n', stderr='')
             if args[:1] == ['inspect']:
+                if args[-1] == s.LEGACY_JAVINIZER_CONTAINER:
+                    return subprocess.CompletedProcess(args, 1, stdout='', stderr='No such container')
                 return subprocess.CompletedProcess(args, 0, stdout='true|running\n', stderr='')
             return subprocess.CompletedProcess(args, 0, stdout='', stderr='')
-
-        http_calls = []
-
-        def fake_http(method, url, payload=None, headers=None, timeout=6.0):
-            http_calls.append((method, url, payload, headers))
-            if url.endswith('/api/v1/auth/status'):
-                return 200, None, {'initialized': False, 'authenticated': False}
-            if url.endswith('/api/v1/auth/setup'):
-                return 200, None, {'initialized': True, 'authenticated': True, 'session_id': 'sess-jav-1', 'username': 'admin'}
-            if url.endswith('/api/v1/tokens') and method == 'POST':
-                return 201, None, {'token': 'jvz_auto_token_987654', 'id': 'tok-1', 'name': 'lmm-auto'}
-            if '/api/v1/movies' in url:
-                return 200, None, {'movies': []}
-            return 404, None, {}
 
         req_path = self.pkgvar / 'run' / 'scraper-deploy-request.json'
         req_path.write_text(json.dumps({
@@ -175,13 +155,11 @@ class ScraperDeployExecutionTests(unittest.TestCase):
             'requestId': 'deploy01',
             'amanePort': 18087,
             'metaTubePort': 8081,
-            'javinizerPort': 8766,
             'proxyUrl': 'http://192.168.1.50:7890',
         }), encoding='utf-8')
 
         with (patch.object(s, 'run_docker', side_effect=fake_docker),
               patch.object(s, 'is_host_port_occupied', return_value=False),
-              patch.object(s, '_http_json_request', side_effect=fake_http),
               patch.object(s, 'wait_http_ready', return_value=True),
               patch.object(s, 'detect_host_lan_ip', return_value='192.168.1.88')):
             rc = s.process_request(str(self.pkgvar))
@@ -191,122 +169,76 @@ class ScraperDeployExecutionTests(unittest.TestCase):
         compose_text = (self.pkgvar / 'scraper' / 'docker-compose.yml').read_text(encoding='utf-8')
         self.assertIn('"18087:8000"', compose_text)
         self.assertIn('"8081:8080"', compose_text)
-        self.assertIn('"8766:8765"', compose_text)
-        self.assertIn('JAVINIZER_SETUP_TRUSTED_CIDRS', compose_text)
+        self.assertNotIn('javinizer', compose_text.lower())
         self.assertNotIn('flaresolverr', compose_text.lower())
         env_text = (self.pkgvar / 'scraper' / '.env').read_text(encoding='utf-8')
         self.assertEqual(env_text, 'SCRAPER_PROXY=http://192.168.1.50:7890\n')
 
         token_handoff = (self.pkgvar / 'run' / 'scraper-amane-token').read_text(encoding='utf-8').strip()
         self.assertEqual(token_handoff, 'secret-amane-token-xyz')
-        jav_token_handoff = (self.pkgvar / 'run' / 'scraper-javinizer-token').read_text(encoding='utf-8').strip()
-        self.assertEqual(jav_token_handoff, 'jvz_auto_token_987654')
-
-        creds_text = (self.pkgvar / 'scraper' / 'javinizer-data' / 'lmm-admin-credentials.txt').read_text(encoding='utf-8')
-        self.assertIn('username=admin', creds_text)
 
         status_text = (self.pkgvar / 'run' / 'scraper-deploy-status.json').read_text(encoding='utf-8')
         self.assertNotIn('secret-amane-token-xyz', status_text)
-        self.assertNotIn('jvz_auto_token_987654', status_text)
-        self.assertNotIn('Lmm9!', status_text)
         status_json = json.loads(status_text)
         self.assertEqual(status_json['state'], 'succeeded')
         self.assertEqual(status_json['projectName'], 'lmm-scraper')
         self.assertEqual(status_json['hostLanIp'], '192.168.1.88')
         self.assertTrue(status_json['amaneRunning'])
         self.assertTrue(status_json['metaTubeRunning'])
-        self.assertTrue(status_json['javinizerRunning'])
         self.assertTrue(status_json['amaneImageExists'])
         self.assertTrue(status_json['metaTubeImageExists'])
-        self.assertTrue(status_json['javinizerImageExists'])
         self.assertEqual(status_json['missingImages'], [])
         self.assertEqual(status_json['missingServices'], [])
         self.assertFalse(status_json['composeOutdated'])
-        self.assertEqual(status_json['javinizerPort'], 8766)
         self.assertTrue(status_json['amaneTokenReady'])
-        self.assertTrue(status_json['javinizerTokenReady'])
         self.assertTrue(any(args[:3] == ['compose', '-p', 'lmm-scraper'] and 'up' in args for args, _ in commands))
 
-    def test_legacy_compose_reports_missing_javinizer_and_start_upgrades_compose(self):
+    def test_cleanup_legacy_javinizer_removes_container_data_and_rewrites_compose_preserving_amane_metatube(self):
         stack_dir = self.pkgvar / 'scraper'
+        run_dir = self.pkgvar / 'run'
         stack_dir.mkdir(parents=True, exist_ok=True)
+        (stack_dir / 'amane-data').mkdir(parents=True, exist_ok=True)
+        (stack_dir / 'amane-data' / 'token').write_text('keep-amane-token', encoding='utf-8')
+        (stack_dir / 'javinizer-data').mkdir(parents=True, exist_ok=True)
+        (stack_dir / 'javinizer-data' / 'javinizer.db').write_bytes(b'old')
+        (run_dir / 'scraper-javinizer-token').write_text('old-tok', encoding='utf-8')
+        (run_dir / 'scraper-javinizer-logs.txt').write_text('old-log', encoding='utf-8')
+        (stack_dir / '.env').write_text('SCRAPER_PROXY=http://host.docker.internal:47839\n', encoding='utf-8')
         (stack_dir / 'docker-compose.yml').write_text(
-            'name: lmm-scraper\n\nservices:\n  amane:\n    ports:\n      - "18090:8000"\n  metatube:\n    ports:\n      - "8090:8080"\n',
+            'name: lmm-scraper\n\nservices:\n'
+            '  amane:\n    ports:\n      - "18091:8000"\n'
+            '  metatube:\n    ports:\n      - "8091:8080"\n'
+            '  javinizer:\n    image: ghcr.io/javinizer/javinizer-go:latest\n'
+            '    container_name: lmm-javinizer\n    ports:\n      - "8765:8765"\n',
             encoding='utf-8',
         )
 
-        def legacy_docker(args, cwd=None, timeout=30):
-            if args[:1] == ['--version']:
-                return subprocess.CompletedProcess(args, 0, stdout='Docker version 27.0.0\n', stderr='')
-            if args[:1] == ['info']:
-                return subprocess.CompletedProcess(args, 0, stdout='27.0.0\n', stderr='')
-            if args[:2] == ['compose', 'version']:
-                return subprocess.CompletedProcess(args, 0, stdout='Docker Compose version v2.29.0\n', stderr='')
-            if args[:2] == ['image', 'inspect']:
-                if args[2] == s.JAVINIZER_IMAGE:
-                    return subprocess.CompletedProcess(args, 1, stdout='', stderr='No such image')
-                return subprocess.CompletedProcess(args, 0, stdout='[]\n', stderr='')
-            if args[:1] == ['inspect']:
-                if args[-1] == s.JAVINIZER_CONTAINER:
-                    return subprocess.CompletedProcess(args, 1, stdout='', stderr='No such container')
+        docker_calls = []
+
+        def fake_docker(args, cwd=None, timeout=30):
+            docker_calls.append(list(args))
+            if args[:1] == ['inspect'] and args[-1] == s.LEGACY_JAVINIZER_CONTAINER:
                 return subprocess.CompletedProcess(args, 0, stdout='true|running\n', stderr='')
-            if args[:1] == ['compose'] and 'up' in args:
-                return subprocess.CompletedProcess(args, 0, stdout='Started\n', stderr='')
+            if args[:2] == ['image', 'inspect'] and args[2] == s.LEGACY_JAVINIZER_IMAGE:
+                return subprocess.CompletedProcess(args, 0, stdout='[]\n', stderr='')
             return subprocess.CompletedProcess(args, 0, stdout='', stderr='')
 
-        with (patch.object(s, 'run_docker', side_effect=legacy_docker),
-              patch.object(s, 'detect_host_lan_ip', return_value='192.168.1.88')):
-            st = s.inspect_state(str(self.pkgvar))
+        with patch.object(s, 'run_docker', side_effect=fake_docker):
+            cleaned = s.cleanup_legacy_javinizer(str(stack_dir), str(run_dir))
 
-        self.assertTrue(st['composeOutdated'])
-        self.assertEqual(st['missingServices'], ['Javinizer'])
-        self.assertEqual(st['missingImages'], ['Javinizer'])
-        self.assertIn('Javinizer', st['message'])
+        self.assertTrue(cleaned)
+        self.assertIn(['rm', '-f', s.LEGACY_JAVINIZER_CONTAINER], docker_calls)
+        self.assertIn(['image', 'rm', s.LEGACY_JAVINIZER_IMAGE], docker_calls)
+        self.assertFalse((stack_dir / 'javinizer-data').exists())
+        self.assertFalse((run_dir / 'scraper-javinizer-token').exists())
+        self.assertFalse((run_dir / 'scraper-javinizer-logs.txt').exists())
+        self.assertTrue((stack_dir / 'amane-data' / 'token').exists())
 
-        (self.pkgvar / 'run' / 'scraper-deploy-request.json').write_text(json.dumps({
-            'action': 'start',
-            'requestId': 'start-upgrade',
-        }), encoding='utf-8')
-        with (patch.object(s, 'run_docker', side_effect=legacy_docker),
-              patch.object(s, 'is_host_port_occupied', return_value=False),
-              patch.object(s, 'wait_http_ready', return_value=True),
-              patch.object(s, 'wait_container_http_ready', return_value=True),
-              patch.object(s, '_http_json_request', return_value=(200, None, {'initialized': False})),
-              patch.object(s, 'ensure_javinizer_auth_and_token', return_value=(True, 'test-token')),
-              patch.object(s, 'detect_host_lan_ip', return_value='192.168.1.88')):
-            rc = s.process_request(str(self.pkgvar))
-
-        self.assertEqual(rc, 0)
-        upgraded_compose = (stack_dir / 'docker-compose.yml').read_text(encoding='utf-8')
-        self.assertIn('"18090:8000"', upgraded_compose)
-        self.assertIn('"8090:8080"', upgraded_compose)
-        self.assertIn('"8765:8765"', upgraded_compose)
-        self.assertIn('container_name: lmm-javinizer', upgraded_compose)
-        self.assertIn('JAVINIZER_SETUP_TRUSTED_CIDRS', upgraded_compose)
-
-    def test_ensure_javinizer_token_falls_back_to_cli_exec_with_db_owner(self):
-        jav_dir = self.pkgvar / 'scraper' / 'javinizer-data'
-        jav_dir.mkdir(parents=True, exist_ok=True)
-        (jav_dir / 'javinizer.db').write_bytes(b'')
-        exec_calls = []
-
-        def cli_docker(args, cwd=None, timeout=30):
-            exec_calls.append(list(args))
-            return subprocess.CompletedProcess(
-                args,
-                0,
-                stdout=json.dumps({'token': 'jvz_cli_token_654321'}),
-                stderr='',
-            )
-
-        with (patch.object(s, 'run_docker', side_effect=cli_docker),
-              patch.object(s, '_http_json_request', return_value=(200, None, {'initialized': True, 'authenticated': False}))):
-            initialized, token_ok = s.ensure_javinizer_auth_and_token(str(self.pkgvar / 'run'), str(self.pkgvar / 'scraper'), 8765)
-
-        self.assertTrue(initialized)
-        self.assertTrue(token_ok)
-        self.assertEqual((self.pkgvar / 'run' / 'scraper-javinizer-token').read_text(encoding='utf-8').strip(), 'jvz_cli_token_654321')
-        self.assertTrue(any(call[:2] == ['exec', '-u'] and 'token' in call and 'create' in call for call in exec_calls))
+        rewritten = (stack_dir / 'docker-compose.yml').read_text(encoding='utf-8')
+        self.assertIn('"18091:8000"', rewritten)
+        self.assertIn('"8091:8080"', rewritten)
+        self.assertNotIn('javinizer', rewritten.lower())
+        self.assertEqual((stack_dir / '.env').read_text(encoding='utf-8'), 'SCRAPER_PROXY=http://host.docker.internal:47839\n')
 
     def test_deploy_failure_writes_failed_status_without_affecting_exit_safety(self):
         def failing_docker(args, cwd=None, timeout=30):
@@ -335,38 +267,28 @@ class ScraperDeployExecutionTests(unittest.TestCase):
         self.assertIn('ghcr.io', status_json['error'])
 
     def test_render_compose_includes_lowercase_no_proxy_and_flags_missing_no_proxy_outdated(self):
-        yaml_text = s.render_scraper_compose(18086, 8080, 8765)
-        self.assertEqual(yaml_text.count('no_proxy: localhost,127.0.0.1'), 3)
+        yaml_text = s.render_scraper_compose(18086, 8080)
+        self.assertEqual(yaml_text.count('no_proxy: localhost,127.0.0.1'), 2)
 
         stack_dir = self.pkgvar / 'scraper'
         stack_dir.mkdir(parents=True, exist_ok=True)
         (stack_dir / 'docker-compose.yml').write_text(
-            'name: lmm-scraper\n\nservices:\n  amane:\n    ports:\n      - "18086:8000"\n  metatube:\n    ports:\n      - "8080:8080"\n  javinizer:\n    environment:\n      JAVINIZER_SETUP_TRUSTED_CIDRS: "127.0.0.0/8"\n    ports:\n      - "8765:8765"\n',
+            'name: lmm-scraper\n\nservices:\n  amane:\n    ports:\n      - "18086:8000"\n  metatube:\n    ports:\n      - "8080:8080"\n',
             encoding='utf-8',
         )
-        with patch.object(s, 'detect_host_lan_ip', return_value='192.168.1.88'):
-            services, has_latest_config = s.read_compose_info(stack_dir / 'docker-compose.yml')
-        self.assertEqual(services, {'amane', 'metatube', 'javinizer'})
+        services, has_latest_config = s.read_compose_info(stack_dir / 'docker-compose.yml')
+        self.assertEqual(services, {'amane', 'metatube'})
         self.assertFalse(has_latest_config)
 
-    def test_render_compose_includes_allowed_origins_and_ipv6_cidrs(self):
-        yaml = s.render_scraper_compose(18086, 8080, 8766, host_lan_ip='192.168.10.21')
-        self.assertIn('JAVINIZER_SETUP_TRUSTED_CIDRS:', yaml)
-        self.assertIn('::1/128', yaml)
-        self.assertIn('JAVINIZER_INIT_ALLOWED_ORIGINS:', yaml)
-        self.assertIn('http://127.0.0.1:8766', yaml)
-        self.assertIn('http://192.168.10.21:8766', yaml)
-        compose_path = self.pkgvar / 'scraper' / 'docker-compose.yml'
-        compose_path.parent.mkdir(parents=True, exist_ok=True)
-        compose_path.write_text(yaml, encoding='utf-8')
-        services, has_latest_config = s.read_compose_info(compose_path)
-        self.assertEqual(services, {'amane', 'metatube', 'javinizer'})
-        self.assertTrue(has_latest_config)
+        (stack_dir / 'docker-compose.yml').write_text(yaml_text, encoding='utf-8')
+        services2, has_latest_config2 = s.read_compose_info(stack_dir / 'docker-compose.yml')
+        self.assertEqual(services2, {'amane', 'metatube'})
+        self.assertTrue(has_latest_config2)
 
     def test_pull_image_with_mirror_fallback_rewrites_tags_and_cleans_mirror(self):
         self.assertEqual(
-            s.rewrite_ghcr_mirror(s.JAVINIZER_IMAGE, 'ghcr.nju.edu.cn'),
-            'ghcr.nju.edu.cn/javinizer/javinizer-go:latest',
+            s.rewrite_ghcr_mirror(s.AMANE_IMAGE, 'ghcr.nju.edu.cn'),
+            'ghcr.nju.edu.cn/sqzw-x/amane:latest',
         )
         self.assertIsNone(s.rewrite_ghcr_mirror('nginx:1.27-alpine', 'ghcr.nju.edu.cn'))
 
@@ -374,32 +296,32 @@ class ScraperDeployExecutionTests(unittest.TestCase):
 
         def fake_docker(args, cwd=None, timeout=60):
             calls.append(list(args))
-            if args == ['pull', s.JAVINIZER_IMAGE]:
+            if args == ['pull', s.AMANE_IMAGE]:
                 return subprocess.CompletedProcess(args, 1, '', 'dial tcp ghcr.io:443: i/o timeout')
-            if args == ['pull', 'ghcr.nju.edu.cn/javinizer/javinizer-go:latest']:
+            if args == ['pull', 'ghcr.nju.edu.cn/sqzw-x/amane:latest']:
                 return subprocess.CompletedProcess(args, 0, 'Downloaded newer image', '')
-            if args == ['tag', 'ghcr.nju.edu.cn/javinizer/javinizer-go:latest', s.JAVINIZER_IMAGE]:
+            if args == ['tag', 'ghcr.nju.edu.cn/sqzw-x/amane:latest', s.AMANE_IMAGE]:
                 return subprocess.CompletedProcess(args, 0, '', '')
-            if args == ['rmi', 'ghcr.nju.edu.cn/javinizer/javinizer-go:latest']:
+            if args == ['rmi', 'ghcr.nju.edu.cn/sqzw-x/amane:latest']:
                 return subprocess.CompletedProcess(args, 0, '', '')
             return subprocess.CompletedProcess(args, 1, '', f'unexpected {args}')
 
         with patch.object(s, 'run_docker', side_effect=fake_docker):
-            source = s.pull_image_with_mirror_fallback(s.JAVINIZER_IMAGE, str(self.pkgvar))
+            source = s.pull_image_with_mirror_fallback(s.AMANE_IMAGE, str(self.pkgvar))
 
         self.assertEqual(source, 'ghcr.nju.edu.cn')
         self.assertEqual(calls, [
-            ['pull', s.JAVINIZER_IMAGE],
-            ['pull', 'ghcr.nju.edu.cn/javinizer/javinizer-go:latest'],
-            ['tag', 'ghcr.nju.edu.cn/javinizer/javinizer-go:latest', s.JAVINIZER_IMAGE],
-            ['rmi', 'ghcr.nju.edu.cn/javinizer/javinizer-go:latest'],
+            ['pull', s.AMANE_IMAGE],
+            ['pull', 'ghcr.nju.edu.cn/sqzw-x/amane:latest'],
+            ['tag', 'ghcr.nju.edu.cn/sqzw-x/amane:latest', s.AMANE_IMAGE],
+            ['rmi', 'ghcr.nju.edu.cn/sqzw-x/amane:latest'],
         ])
 
     def test_start_upgrades_legacy_env_to_unified_relay(self):
         stack_dir = self.pkgvar / 'scraper'
         stack_dir.mkdir(parents=True, exist_ok=True)
         (stack_dir / 'docker-compose.yml').write_text(
-            s.render_scraper_compose(18086, 8080, 8765), encoding='utf-8'
+            s.render_scraper_compose(18086, 8080), encoding='utf-8'
         )
         (stack_dir / '.env').write_text('SCRAPER_PROXY=http://192.168.10.21:7890\n', encoding='utf-8')
 
@@ -411,6 +333,8 @@ class ScraperDeployExecutionTests(unittest.TestCase):
             if args[:2] == ['compose', 'version']:
                 return subprocess.CompletedProcess(args, 0, stdout='Docker Compose v2.29.0\n', stderr='')
             if args[:1] == ['inspect']:
+                if args[-1] == s.LEGACY_JAVINIZER_CONTAINER:
+                    return subprocess.CompletedProcess(args, 1, stdout='', stderr='No such container')
                 return subprocess.CompletedProcess(args, 0, stdout='true|running\n', stderr='')
             return subprocess.CompletedProcess(args, 0, stdout='', stderr='')
 
@@ -422,7 +346,6 @@ class ScraperDeployExecutionTests(unittest.TestCase):
         with (patch.object(s, 'run_docker', side_effect=ok_docker),
               patch.object(s, 'is_host_port_occupied', return_value=False),
               patch.object(s, 'wait_container_http_ready', return_value=True),
-              patch.object(s, 'ensure_javinizer_auth_and_token', return_value=(True, True)),
               patch.object(s, 'detect_host_lan_ip', return_value='192.168.1.88')):
             rc = s.process_request(str(self.pkgvar))
 
@@ -442,11 +365,10 @@ class ScraperDeployExecutionTests(unittest.TestCase):
         occupied = {18086, 8080}
         with (patch.object(s, 'run_docker', side_effect=fake_port_docker),
               patch.object(s, 'is_host_port_occupied', side_effect=lambda p: p in occupied)):
-            ap, mp, jp, switches = s.resolve_available_scraper_ports(18086, 8080, 8765)
+            ap, mp, switches = s.resolve_available_scraper_ports(18086, 8080)
 
         self.assertEqual(ap, 18086)
         self.assertEqual(mp, 8081)
-        self.assertEqual(jp, 8765)
         self.assertEqual(switches, ['MetaTube 8080→8081'])
 
 

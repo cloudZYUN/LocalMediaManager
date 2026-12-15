@@ -37,7 +37,7 @@ export const desktopPlatform = {
   deployLocalDockerScrapers: async (
     proxyUrl?: string,
     pullLatest = false,
-    ports?: { amanePort?: number; metaTubePort?: number; javinizerPort?: number },
+    ports?: { amanePort?: number; metaTubePort?: number },
   ) => {
     requireLocalDockerScraperControl()
     return invoke<LocalDockerScrapersStatus>('deploy_local_docker_scrapers', {
@@ -45,14 +45,13 @@ export const desktopPlatform = {
       pullLatest,
       amanePort: ports?.amanePort,
       metaTubePort: ports?.metaTubePort,
-      javinizerPort: ports?.javinizerPort,
     })
   },
-  checkLocalScraperPorts: async (amanePort: number, metaTubePort: number, javinizerPort: number) => {
+  checkLocalScraperPorts: async (amanePort: number, metaTubePort: number) => {
     requireLocalDockerScraperControl()
-    return invoke<ScraperPortCheckResult>('check_local_scraper_ports', { amanePort, metaTubePort, javinizerPort })
+    return invoke<ScraperPortCheckResult>('check_local_scraper_ports', { amanePort, metaTubePort })
   },
-  getLocalDockerScraperLogs: async (service: 'amane' | 'metatube' | 'javinizer' | string, tail = 50) => {
+  getLocalDockerScraperLogs: async (service: 'amane' | 'metatube' | string, tail = 50) => {
     requireLocalDockerScraperControl()
     return invoke<LocalDockerScraperLogs>('get_local_docker_scraper_logs', { service, tail })
   },

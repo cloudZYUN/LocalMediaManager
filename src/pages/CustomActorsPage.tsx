@@ -1,20 +1,22 @@
 import AddRoundedIcon from '@mui/icons-material/AddRounded'
-import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded'
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded'
 import EditRoundedIcon from '@mui/icons-material/EditRounded'
+import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined'
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded'
 import LinkRoundedIcon from '@mui/icons-material/LinkRounded'
 import StarBorderRoundedIcon from '@mui/icons-material/StarBorderRounded'
 import StarRoundedIcon from '@mui/icons-material/StarRounded'
+import UndoRoundedIcon from '@mui/icons-material/UndoRounded'
 import {
   Alert,
+  Autocomplete,
   Box,
   Button,
   Card,
   CardActionArea,
   Checkbox,
+  Chip,
   CircularProgress,
-  Collapse,
   Dialog,
   DialogActions,
   DialogContent,
@@ -30,18 +32,17 @@ import {
   Typography,
 } from '@mui/material'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router'
+import { useNavigate } from 'react-router'
+import { appConfirm } from '@/components/AppConfirmDialog'
 import { EmptyState } from '@/components/ProductComponents'
 import { ResourceAvatar } from '@/components/ResourceAvatar'
 import { UnifiedSearchField } from '@/components/UnifiedSearchField'
-import { StatusBadge } from '@/components/workspace/StatusBadges'
 import { WorkspacePage, refreshAction } from '@/components/workspace/Workspace'
-import { bridge } from '@/services/bridge'
+import { bridge, isUserStateOrPlaybackPath, LMM_DATA_CHANGED_EVENT } from '@/services/bridge'
 import { actorAvatarUrl, prefetchActorImageTickets } from '@/services/imageResources'
 import { showToast } from '@/services/toast'
 import { getMainScrollTop, scrollMainTo } from '@/utils/mainScroll'
-import type { ActorRecommendation, AiActorRecommendationDecision, CustomActorOption } from '@/types/media'
-import type { AiProviderStatus } from '@/types/settings'
+import type { CustomActorOption, LibraryFolderOption } from '@/types/media'
 
 const CUSTOM_ACTORS_BROWSE_KEY = 'lmm:custom-actors-browse-state'
 type CustomActorsBrowseState = { input?: string; query?: string; sort?: 'count' | 'name'; scrollY?: number; restoreScroll?: boolean }
@@ -65,11 +66,9 @@ const cleanAliasesForDisplay = (name?: string, alias?: string) => {
   }
   return result.join(', ')
 }
-const recKey = (item: ActorRecommendation) => item.existingActorId ? `existing:${item.existingActorId}` : `cand:${item.name}`
 
 export interface CustomActorsBoardHandle {
   openCreate: () => void
-  openRecommendations: () => void
   linkAll: () => void
   openMerge: () => void
   toggleMergeMode: () => void
@@ -85,21 +84,16 @@ export interface CustomActorsBoardState {
   error: string
 }
 
-export type ActorCardStyle = 'below' | 'overlay'
-
 export interface CustomActorsBoardProps {
   query: string
   sort: 'count' | 'name'
-  cardStyle?: ActorCardStyle
   onTotalChange?: (count: number) => void
   onStateChange?: (state: CustomActorsBoardState) => void
-  autoOpenRecommendations?: boolean
-  onAutoOpenHandled?: () => void
   onBeforeOpenActor?: () => void
 }
 
 export const CustomActorsBoard = forwardRef<CustomActorsBoardHandle, CustomActorsBoardProps>(function CustomActorsBoard(
-  { query, sort, cardStyle = 'below', onTotalChange, onStateChange, autoOpenRecommendations, onAutoOpenHandled, onBeforeOpenActor },
+  { query, sort, onTotalChange, onStateChange, onBeforeOpenActor },
   ref,
 ) {
   const navigate = useNavigate()
@@ -108,10 +102,12 @@ export const CustomActorsBoard = forwardRef<CustomActorsBoardHandle, CustomActor
   const [error, setError] = useState('')
   const setNotice = useCallback((msg: string) => { if (msg) showToast({ message: msg, severity: 'success' }) }, [])
 
-  // Multi-select for manual merge (opt-in via mergeMode so default view stays clean)
+  // Multi-select for manual merge / demote (opt-in via mergeMode so default view stays clean)
   const [mergeMode, setMergeMode] = useState(false)
   const [batchActorIds, setBatchActorIds] = useState<number[]>([])
   const [linkingAll, setLinkingAll] = useState(false)
+  const [scopeFilter, setScopeFilter] = useState<'all' | 'misclassified'>('all')
+  const [demoteBusy, setDemoteBusy] = useState(false)
 
   // Create / edit custom actor dialog state
   const [editActor, setEditActor] = useState<CustomActorOption | null>(null)
@@ -121,38 +117,21 @@ export const CustomActorsBoard = forwardRef<CustomActorsBoardHandle, CustomActor
   const [actorGender, setActorGender] = useState('')
   const [actorDescription, setActorDescription] = useState('')
   const [autoLinkOnSave, setAutoLinkOnSave] = useState(true)
+  const [selectedFolders, setSelectedFolders] = useState<LibraryFolderOption[]>([])
+  const [libraryFolders, setLibraryFolders] = useState<LibraryFolderOption[]>([])
+  const [foldersLoading, setFoldersLoading] = useState(false)
   const [savingEditor, setSavingEditor] = useState(false)
 
   // Manual merge dialog state
   const [mergeOpen, setMergeOpen] = useState(false)
   const [mergeTargetName, setMergeTargetName] = useState('')
   const [mergeBusy, setMergeBusy] = useState(false)
-  const [aiStatus, setAiStatus] = useState<AiProviderStatus>()
 
   // Safe delete dialog state
   const [deletePreview, setDeletePreview] = useState<{ actor: CustomActorOption; token: string; count: number } | null>(null)
   const [deleteUnlinkChecked, setDeleteUnlinkChecked] = useState(false)
   const [deleteFeedback, setDeleteFeedback] = useState<{ title: string; message: string } | null>(null)
   const [deletePending, setDeletePending] = useState(false)
-
-  // In-DB Recommendations dialog state
-  const [recOpen, setRecOpen] = useState(false)
-  const [recLoading, setRecLoading] = useState(false)
-  const [recommendations, setRecommendations] = useState<ActorRecommendation[]>([])
-  const [recSearch, setRecSearch] = useState('')
-  const [recSourceFilter, setRecSourceFilter] = useState<'all' | 'existing_match' | 'folder' | 'title_bracket' | 'western_pattern'>('all')
-  const [recSelected, setRecSelected] = useState<Set<string>>(new Set())
-  const [recNameByKey, setRecNameByKey] = useState<Record<string, string>>({})
-  const [recAliasByKey, setRecAliasByKey] = useState<Record<string, string>>({})
-  const [recLinkMovies, setRecLinkMovies] = useState(true)
-  const [recBusy, setRecBusy] = useState(false)
-  const [recAiBusy, setRecAiBusy] = useState(false)
-  const [recAiProgress, setRecAiProgress] = useState<{ done: number; total: number } | null>(null)
-  const [recAiError, setRecAiError] = useState('')
-  const [recAiDecisions, setRecAiDecisions] = useState<Record<string, AiActorRecommendationDecision>>({})
-  const [recAiMeta, setRecAiMeta] = useState<{ model: string; keptCount: number; excludedCount: number; elapsedMs: number } | null>(null)
-  const [recAiShowExcluded, setRecAiShowExcluded] = useState(false)
-  const recAiAbortRef = useRef<AbortController | null>(null)
 
   const loadSeqRef = useRef(0)
   const load = useCallback((showLoading = true) => {
@@ -181,13 +160,28 @@ export const CustomActorsBoard = forwardRef<CustomActorsBoardHandle, CustomActor
     load(true)
     return () => {
       loadSeqRef.current += 1
-      recAiAbortRef.current?.abort()
     }
   }, [load])
+
+  useEffect(() => {
+    const onDataChanged = (event: Event) => {
+      const path = (event as CustomEvent<{ path?: string }>).detail?.path ?? ''
+      if (isUserStateOrPlaybackPath(path)) return
+      load(false)
+    }
+    window.addEventListener(LMM_DATA_CHANGED_EVENT, onDataChanged)
+    return () => window.removeEventListener(LMM_DATA_CHANGED_EVENT, onDataChanged)
+  }, [load])
+
+  const misclassifiedCount = useMemo(
+    () => actors.filter((a) => (a.standardMovieCount ?? 0) > 0).length,
+    [actors],
+  )
 
   const filteredActors = useMemo(() => {
     const q = query.trim().toLocaleLowerCase()
     const list = actors.filter((a) => {
+      if (scopeFilter === 'misclassified' && !((a.standardMovieCount ?? 0) > 0)) return false
       if (!q) return true
       const alias = cleanAliasesForDisplay(a.name, a.alias)
       return a.name.toLocaleLowerCase().includes(q) || alias.toLocaleLowerCase().includes(q)
@@ -195,7 +189,15 @@ export const CustomActorsBoard = forwardRef<CustomActorsBoardHandle, CustomActor
     return list.sort((a, b) => sort === 'name'
       ? a.name.localeCompare(b.name, 'zh-Hans-CN') || b.movieCount - a.movieCount
       : b.movieCount - a.movieCount || a.name.localeCompare(b.name, 'zh-Hans-CN'))
-  }, [actors, query, sort])
+  }, [actors, query, scopeFilter, sort])
+
+  useEffect(() => {
+    const visibleIds = new Set(filteredActors.map(a => a.id))
+    setBatchActorIds((curr) => {
+      const pruned = curr.filter(id => visibleIds.has(id))
+      return pruned.length === curr.length ? curr : pruned
+    })
+  }, [filteredActors])
 
   useEffect(() => {
     onTotalChange?.(filteredActors.length)
@@ -232,6 +234,14 @@ export const CustomActorsBoard = forwardRef<CustomActorsBoardHandle, CustomActor
       })
   }
 
+  const loadLibraryFolders = useCallback(() => {
+    setFoldersLoading(true)
+    bridge.actorLibraryFolders('', 400)
+      .then(setLibraryFolders)
+      .catch(() => setLibraryFolders([]))
+      .finally(() => setFoldersLoading(false))
+  }, [])
+
   const openCreate = () => {
     setCreating(true)
     setEditActor({ id: 0, name: '', movieCount: 0, categoryId: 0 })
@@ -240,6 +250,8 @@ export const CustomActorsBoard = forwardRef<CustomActorsBoardHandle, CustomActor
     setActorGender('')
     setActorDescription('')
     setAutoLinkOnSave(true)
+    setSelectedFolders([])
+    loadLibraryFolders()
   }
 
   const openEdit = (actor: CustomActorOption) => {
@@ -250,6 +262,8 @@ export const CustomActorsBoard = forwardRef<CustomActorsBoardHandle, CustomActor
     setActorGender('')
     setActorDescription('')
     setAutoLinkOnSave(false)
+    setSelectedFolders([])
+    loadLibraryFolders()
     bridge.actor(actor.id)
       .then((detail) => {
         setActorName(detail.name)
@@ -264,6 +278,7 @@ export const CustomActorsBoard = forwardRef<CustomActorsBoardHandle, CustomActor
     if (savingEditor) return
     setEditActor(null)
     setCreating(false)
+    setSelectedFolders([])
   }
 
   const saveEditor = async () => {
@@ -272,6 +287,7 @@ export const CustomActorsBoard = forwardRef<CustomActorsBoardHandle, CustomActor
     setSavingEditor(true)
     try {
       const cleanedAlias = cleanAliasesForDisplay(trimmedName, actorAlias)
+      const folderBindings = selectedFolders.map(item => ({ libraryId: item.libraryId, folderPath: item.folderPath }))
       if (creating) {
         const res = await bridge.createActor({
           name: trimmedName,
@@ -279,6 +295,7 @@ export const CustomActorsBoard = forwardRef<CustomActorsBoardHandle, CustomActor
           gender: actorGender === '' ? undefined : Number(actorGender),
           description: actorDescription.trim() || undefined,
           autoLinkMatchedMovies: autoLinkOnSave,
+          folders: folderBindings.length > 0 ? folderBindings : undefined,
         })
         setNotice(res.message)
       } else if (editActor) {
@@ -288,15 +305,20 @@ export const CustomActorsBoard = forwardRef<CustomActorsBoardHandle, CustomActor
           gender: actorGender === '' ? undefined : Number(actorGender),
           description: actorDescription.trim(),
         })
+        const messages = [res.message]
+        if (folderBindings.length > 0) {
+          const folderRes = await bridge.linkActorFolders(editActor.id, folderBindings)
+          messages.push(folderRes.message)
+        }
         if (autoLinkOnSave) {
           const linkRes = await bridge.linkActorMatchedMovies(editActor.id)
-          setNotice(`${res.message} ${linkRes.message}`)
-        } else {
-          setNotice(res.message)
+          messages.push(linkRes.message)
         }
+        setNotice(messages.filter(Boolean).join(' '))
       }
       setEditActor(null)
       setCreating(false)
+      setSelectedFolders([])
       load(false)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '保存失败。')
@@ -348,6 +370,32 @@ export const CustomActorsBoard = forwardRef<CustomActorsBoardHandle, CustomActor
       .finally(() => setDeletePending(false))
   }
 
+  const demoteActors = async (targets: CustomActorOption[]) => {
+    if (!targets.length || demoteBusy) return
+    const previewNames = targets.slice(0, 5).map(a => readable(a.name)).join('、')
+    const confirmed = await appConfirm({
+      title: '确认转回普通演员',
+      message: targets.length === 1
+        ? `确定将「${readable(targets[0].name)}」从自定义演员转回普通演员吗？演员档案、别名、头像与全部关联影片都会完整保留，仅移出「自定义演员」分类。`
+        : `确定将已选的 ${targets.length} 位演员（${previewNames}${targets.length > 5 ? ' 等' : ''}）从自定义演员转回普通演员吗？演员档案、别名、头像与全部关联影片都会完整保留，仅移出「自定义演员」分类。`,
+      confirmText: '转回普通演员',
+    })
+    if (!confirmed) return
+    setDemoteBusy(true)
+    try {
+      const result = await bridge.demoteActorsToStandard(targets.map(a => a.id))
+      setNotice(result.message || `已将 ${result.demotedCount} 位演员转回普通演员。`)
+      const idSet = new Set(targets.map(a => a.id))
+      setBatchActorIds(ids => ids.filter(id => !idSet.has(id)))
+      setActors(prev => prev.filter(a => !idSet.has(a.id)))
+      load(false)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '转回普通演员失败。')
+    } finally {
+      setDemoteBusy(false)
+    }
+  }
+
   const openMerge = () => {
     const selectedActors = actors.filter(a => batchActorIds.includes(a.id))
     const sorted = [...selectedActors].sort((a, b) => b.movieCount - a.movieCount || a.name.length - b.name.length)
@@ -371,280 +419,6 @@ export const CustomActorsBoard = forwardRef<CustomActorsBoardHandle, CustomActor
     }
   }
 
-  const initRecEditorMaps = (list: ActorRecommendation[]) => {
-    const nameMap: Record<string, string> = {}
-    const aliasMap: Record<string, string> = {}
-    for (const item of list) {
-      const key = recKey(item)
-      nameMap[key] = item.name
-      aliasMap[key] = (item.suggestedAliases ?? []).join(', ')
-    }
-    setRecNameByKey(nameMap)
-    setRecAliasByKey(aliasMap)
-  }
-
-  const openRecommendations = useCallback(() => {
-    recAiAbortRef.current?.abort()
-    recAiAbortRef.current = null
-    setRecOpen(true)
-    setRecLoading(true)
-    setRecAiBusy(false)
-    setRecAiError('')
-    setRecAiDecisions({})
-    setRecAiMeta(null)
-    setRecAiShowExcluded(false)
-    setRecSelected(new Set())
-    bridge.aiProviderStatus().then(setAiStatus).catch(() => undefined)
-    bridge.actorRecommendations(undefined, 120)
-      .then((list) => {
-        setRecommendations(list)
-        initRecEditorMaps(list)
-      })
-      .catch((reason: Error) => setError(reason.message))
-      .finally(() => setRecLoading(false))
-  }, [])
-
-  useEffect(() => {
-    if (!autoOpenRecommendations) return
-    openRecommendations()
-    onAutoOpenHandled?.()
-  }, [autoOpenRecommendations, onAutoOpenHandled, openRecommendations])
-
-  const runRecAiFilter = async () => {
-    if (recAiBusy || recommendations.length === 0) return
-    recAiAbortRef.current?.abort()
-    const controller = new AbortController()
-    recAiAbortRef.current = controller
-    setRecAiBusy(true)
-    setRecAiError('')
-    setRecAiShowExcluded(false)
-    setRecAiProgress({ done: 0, total: recommendations.length })
-
-    const CHUNK_SIZE = 25
-    const decisionMap: Record<string, AiActorRecommendationDecision> = {}
-    const byKey = new Map(recommendations.map(item => [recKey(item), item]))
-    let lastModel = ''
-    let totalElapsed = 0
-    let processedCount = 0
-
-    try {
-      for (let offset = 0; offset < recommendations.length; offset += CHUNK_SIZE) {
-        if (controller.signal.aborted) break
-        const slice = recommendations.slice(offset, offset + CHUNK_SIZE)
-        const payload = slice.map((item) => ({
-          key: recKey(item),
-          name: item.name,
-          source: item.source,
-          movieCount: item.movieCount,
-          sampleTitles: item.sampleTitles.slice(0, 2),
-          existingActorId: item.existingActorId,
-        }))
-        const res = await bridge.aiFilterActorRecommendations(payload, controller.signal)
-        if (controller.signal.aborted) break
-
-        for (const decision of res.decisions) {
-          decisionMap[decision.key] = decision
-        }
-        lastModel = res.model || lastModel
-        totalElapsed += res.elapsedMs
-        processedCount += slice.length
-
-        const keptCount = Object.values(decisionMap).filter(d => d.keep).length
-        const excludedCount = Object.values(decisionMap).filter(d => !d.keep).length
-        setRecAiDecisions({ ...decisionMap })
-        setRecAiMeta({
-          model: lastModel,
-          keptCount,
-          excludedCount,
-          elapsedMs: totalElapsed,
-        })
-        setRecAiProgress({ done: processedCount, total: recommendations.length })
-
-        const batchKeys = new Set(res.decisions.map(d => d.key))
-        setRecNameByKey((prev) => {
-          const next = { ...prev }
-          for (const key of batchKeys) {
-            const item = byKey.get(key)
-            if (!item || item.existingActorId) continue
-            const decision = decisionMap[key]
-            if (!decision?.keep || !decision.suggestedName?.trim()) continue
-            const currentVal = (prev[key] ?? item.name).trim()
-            if (currentVal === item.name.trim()) {
-              next[key] = decision.suggestedName.trim()
-            }
-          }
-          return next
-        })
-
-        setRecAliasByKey((prev) => {
-          const next = { ...prev }
-          for (const key of batchKeys) {
-            const item = byKey.get(key)
-            if (!item) continue
-            const decision = decisionMap[key]
-            if (!decision?.keep || !decision.suggestedAliases?.length) continue
-            const existingParts = (prev[key] ?? '')
-              .split(/[,，/／]/)
-              .map(s => s.trim())
-              .filter(Boolean)
-            const targetNameLower = (decision.suggestedName?.trim() || item.name).toLocaleLowerCase()
-            const merged = [...existingParts]
-            const seen = new Set(merged.map(s => s.toLocaleLowerCase()))
-            for (const alias of decision.suggestedAliases) {
-              const clean = alias.trim()
-              if (!clean || clean.toLocaleLowerCase() === targetNameLower || seen.has(clean.toLocaleLowerCase())) continue
-              seen.add(clean.toLocaleLowerCase())
-              merged.push(clean)
-            }
-            if (merged.length > existingParts.length) {
-              next[key] = merged.join(', ')
-            }
-          }
-          return next
-        })
-
-        setRecSelected((prev) => {
-          const next = new Set(prev)
-          for (const key of batchKeys) {
-            if (decisionMap[key] && !decisionMap[key].keep) next.delete(key)
-          }
-          return next
-        })
-      }
-    } catch (reason) {
-      if (!controller.signal.aborted) {
-        const msg = reason instanceof Error ? reason.message : 'AI 识别去噪失败。'
-        setRecAiError(processedCount > 0 ? `${msg}（已保留前 ${processedCount} 条识别结果）` : msg)
-      }
-    } finally {
-      if (recAiAbortRef.current === controller) recAiAbortRef.current = null
-      setRecAiBusy(false)
-      setRecAiProgress(null)
-    }
-  }
-
-  const ignoreExcludedRecommendations = async (targets: ActorRecommendation[]) => {
-    if (!targets.length || recBusy) return
-    setRecBusy(true)
-    try {
-      await bridge.ignoreActorRecommendations(targets.map(t => t.name))
-      const targetKeys = new Set(targets.map(recKey))
-      setRecommendations(prev => prev.filter(item => !targetKeys.has(recKey(item))))
-      setRecSelected((prev) => {
-        const next = new Set(prev)
-        for (const k of targetKeys) next.delete(k)
-        return next
-      })
-      setNotice(`已批量忽略 ${targets.length} 条 AI 排除的无用线索。`)
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '批量忽略失败。')
-    } finally {
-      setRecBusy(false)
-    }
-  }
-
-  const restoreExcludedRecommendation = (key: string) => {
-    setRecAiDecisions((prev) => {
-      const current = prev[key]
-      if (!current) return prev
-      return {
-        ...prev,
-        [key]: { ...current, keep: true, reason: '已手动恢复到候选列表' },
-      }
-    })
-  }
-
-  const filteredRecommendations = useMemo(() => {
-    const q = recSearch.trim().toLocaleLowerCase()
-    return recommendations.filter((item) => {
-      if (recSourceFilter !== 'all' && item.source !== recSourceFilter) return false
-      if (!q) return true
-      const key = recKey(item)
-      const editedName = (recNameByKey[key] ?? item.name).toLocaleLowerCase()
-      return editedName.includes(q)
-        || item.name.toLocaleLowerCase().includes(q)
-        || (item.suggestedAliases ?? []).some(a => a.toLocaleLowerCase().includes(q))
-        || item.sampleTitles.some(t => t.toLocaleLowerCase().includes(q))
-    })
-  }, [recNameByKey, recSearch, recSourceFilter, recommendations])
-
-  const { keptRecommendations, excludedRecommendations } = useMemo(() => {
-    const kept: ActorRecommendation[] = []
-    const excluded: ActorRecommendation[] = []
-    for (const item of filteredRecommendations) {
-      const decision = recAiDecisions[recKey(item)]
-      if (decision && !decision.keep) excluded.push(item)
-      else kept.push(item)
-    }
-    return { keptRecommendations: kept, excludedRecommendations: excluded }
-  }, [filteredRecommendations, recAiDecisions])
-
-  const adoptItems = async (targets: ActorRecommendation[]) => {
-    if (!targets.length || recBusy) return
-    setRecBusy(true)
-    try {
-      const payload = targets.map((item) => {
-        const key = recKey(item)
-        const targetName = (recNameByKey[key] ?? item.name).trim() || item.name
-        const aliasVal = (recAliasByKey[key] ?? '').trim()
-        return {
-          name: targetName,
-          alias: aliasVal || undefined,
-          originalName: item.name,
-          linkMatchedMovies: recLinkMovies,
-          movieIds: recLinkMovies ? item.movieIds : undefined,
-        }
-      })
-      const result = await bridge.adoptActorRecommendations(payload)
-      setNotice(result.message)
-      const adoptedKeys = new Set(targets.map(recKey))
-      setRecommendations(prev => prev.filter(item => !adoptedKeys.has(recKey(item))))
-      setRecSelected(prev => {
-        const next = new Set(prev)
-        for (const k of adoptedKeys) next.delete(k)
-        return next
-      })
-      load(false)
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '添加失败。')
-    } finally {
-      setRecBusy(false)
-    }
-  }
-
-  const ignoreRecommendation = async (item: ActorRecommendation) => {
-    const key = recKey(item)
-    try {
-      await bridge.ignoreActorRecommendations([item.name])
-      setRecommendations(prev => prev.filter(r => recKey(r) !== key))
-      setRecSelected(prev => {
-        const next = new Set(prev)
-        next.delete(key)
-        return next
-      })
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '忽略失败。')
-    }
-  }
-
-  const clearIgnoredRecommendations = () => {
-    recAiAbortRef.current?.abort()
-    recAiAbortRef.current = null
-    setRecBusy(true)
-    setRecAiDecisions({})
-    setRecAiMeta(null)
-    setRecAiError('')
-    bridge.clearIgnoredActorRecommendations()
-      .then(() => bridge.actorRecommendations(undefined, 120))
-      .then((list) => {
-        setRecommendations(list)
-        initRecEditorMaps(list)
-        setNotice('已恢复全部已忽略的候选演员。')
-      })
-      .catch((reason: Error) => setError(reason.message))
-      .finally(() => setRecBusy(false))
-  }
-
   const toggleMergeMode = () => {
     if (!mergeMode) {
       setMergeMode(true)
@@ -660,7 +434,6 @@ export const CustomActorsBoard = forwardRef<CustomActorsBoardHandle, CustomActor
 
   useImperativeHandle(ref, () => ({
     openCreate,
-    openRecommendations,
     linkAll: () => void linkAllActorsMatched(),
     openMerge,
     toggleMergeMode,
@@ -673,26 +446,73 @@ export const CustomActorsBoard = forwardRef<CustomActorsBoardHandle, CustomActor
 
   return (
     <>
+      {actors.length > 0 && (misclassifiedCount > 0 || scopeFilter === 'misclassified') && (
+        <Stack direction="row" spacing={0.75} useFlexGap sx={{ mb: 1.5, alignItems: 'center', flexWrap: 'wrap' }}>
+          <Chip
+            size="small"
+            clickable
+            label={`全部自定义 (${actors.length})`}
+            color={scopeFilter === 'all' ? 'primary' : 'default'}
+            variant={scopeFilter === 'all' ? 'filled' : 'outlined'}
+            onClick={() => setScopeFilter('all')}
+          />
+          <Chip
+            size="small"
+            clickable
+            label={`含标准库影片 · 疑似误入 (${misclassifiedCount})`}
+            color={scopeFilter === 'misclassified' ? 'warning' : 'default'}
+            variant={scopeFilter === 'misclassified' ? 'filled' : 'outlined'}
+            onClick={() => setScopeFilter('misclassified')}
+          />
+          {scopeFilter === 'misclassified' && filteredActors.length > 0 && (
+            <Button
+              size="small"
+              variant="outlined"
+              color="warning"
+              disabled={demoteBusy}
+              onClick={() => {
+                setMergeMode(true)
+                setBatchActorIds(filteredActors.map(a => a.id))
+              }}
+            >
+              全选这 {filteredActors.length} 位疑似误入
+            </Button>
+          )}
+        </Stack>
+      )}
+
       {mergeMode && (
         <Alert
           severity="info"
           sx={{ mb: 2 }}
           action={
-            <Stack direction="row" spacing={0.75}>
+            <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: 'wrap' }}>
+              {batchActorIds.length >= 1 && (
+                <Button
+                  color="warning"
+                  variant="outlined"
+                  size="small"
+                  startIcon={<UndoRoundedIcon fontSize="small"/>}
+                  disabled={demoteBusy}
+                  onClick={() => void demoteActors(actors.filter(a => batchActorIds.includes(a.id)))}
+                >
+                  {demoteBusy ? '处理中…' : `转回普通演员 (${batchActorIds.length})`}
+                </Button>
+              )}
               {batchActorIds.length >= 2 && (
                 <Button color="primary" variant="contained" size="small" onClick={openMerge}>
                   合并已选 ({batchActorIds.length})
                 </Button>
               )}
               <Button color="inherit" size="small" onClick={() => { setMergeMode(false); setBatchActorIds([]) }}>
-                退出合并
+                退出批量选择
               </Button>
             </Stack>
           }
         >
           {batchActorIds.length > 0
-            ? `已勾选 ${batchActorIds.length} 位演员（至少勾选 2 位即可合并，保留全部别名与关联影片）。`
-            : '请点击卡片左上角勾选至少 2 位要合并的自定义演员。'}
+            ? `已勾选 ${batchActorIds.length} 位演员（勾选 1 位即可转回普通演员，勾选 2 位及以上可合并并保留全部别名与关联影片）。`
+            : '请点击卡片左上角勾选要批量转回普通演员或合并的自定义演员。'}
         </Alert>
       )}
 
@@ -747,6 +567,17 @@ export const CustomActorsBoard = forwardRef<CustomActorsBoardHandle, CustomActor
                     transition: theme.transitions.create(['opacity'], { duration: theme.transitions.duration.shortest }),
                   })}
                 >
+                  <Tooltip title="转回普通演员">
+                    <IconButton
+                      size="small"
+                      disabled={demoteBusy}
+                      aria-label={`将${readable(actor.name)}转回普通演员`}
+                      onClick={(e) => { e.stopPropagation(); void demoteActors([actor]) }}
+                      sx={{ width: 26, height: 26, p: 0, bgcolor: 'rgba(15,23,42,0.56)', backdropFilter: 'blur(4px)', color: '#fcd34d', '&:hover': { bgcolor: 'rgba(15,23,42,0.82)' } }}
+                    >
+                      <UndoRoundedIcon sx={{ fontSize: 15 }} />
+                    </IconButton>
+                  </Tooltip>
                   <Tooltip title="编辑">
                     <IconButton
                       size="small"
@@ -802,97 +633,66 @@ export const CustomActorsBoard = forwardRef<CustomActorsBoardHandle, CustomActor
                   }}
                   sx={{ position: 'relative', width: '100%', height: '100%', display: 'block' }}
                 >
-                  {cardStyle === 'overlay' ? (
-                    <>
-                      <ResourceAvatar
-                        variant="square"
-                        src={actorAvatarUrl(actor.id)}
-                        alt={readable(actor.name)}
+                  <>
+                    <ResourceAvatar
+                      variant="square"
+                      src={actorAvatarUrl(actor.id)}
+                      alt={readable(actor.name)}
+                      sx={{
+                        width: '100%',
+                        height: '100%',
+                        bgcolor: 'action.selected',
+                        color: 'text.secondary',
+                        fontSize: { xs: 24, md: 36 },
+                        fontWeight: 800,
+                        '& .MuiAvatar-img': { objectFit: 'cover', objectPosition: 'center 20%' },
+                      }}
+                    >
+                      {readable(actor.name).slice(0, 1)}
+                    </ResourceAvatar>
+                    <Box
+                      sx={{
+                        position: 'absolute',
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        px: { xs: 0.65, md: 0.85 },
+                        py: { xs: 0.25, md: 0.35 },
+                        pr: { xs: 0.65, md: 11.5 },
+                        background: 'linear-gradient(to right, rgba(15,23,42,0.62) 0%, rgba(15,23,42,0.34) 55%, rgba(15,23,42,0) 92%)',
+                        textAlign: 'left',
+                        pointerEvents: 'none',
+                      }}
+                    >
+                      <Typography
+                        noWrap
+                        title={readable(actor.name)}
                         sx={{
-                          width: '100%',
-                          height: '100%',
-                          bgcolor: 'action.selected',
-                          color: 'text.secondary',
-                          fontSize: { xs: 24, md: 36 },
                           fontWeight: 800,
-                          '& .MuiAvatar-img': { objectFit: 'cover', objectPosition: 'center 20%' },
+                          fontSize: { xs: '0.74rem', md: '0.84rem' },
+                          lineHeight: 1.15,
+                          color: '#fff',
+                          textShadow: '0 1px 2px rgba(0,0,0,0.65)',
                         }}
                       >
-                        {readable(actor.name).slice(0, 1)}
-                      </ResourceAvatar>
-                      <Box
+                        {readable(actor.name)}
+                      </Typography>
+                      <Typography
+                        variant="caption"
+                        noWrap
                         sx={{
-                          position: 'absolute',
-                          left: 0,
-                          right: 0,
-                          bottom: 0,
-                          px: { xs: 0.75, md: 1.05 },
-                          py: { xs: 0.45, md: 0.6 },
-                          pr: { xs: 0.75, md: 7.5 },
-                          background: 'linear-gradient(to right, rgba(15,23,42,0.62) 0%, rgba(15,23,42,0.34) 55%, rgba(15,23,42,0) 92%)',
-                          textAlign: 'left',
-                          pointerEvents: 'none',
+                          display: 'block',
+                          fontSize: { xs: '0.62rem', md: '0.68rem' },
+                          lineHeight: 1.1,
+                          mt: 0,
+                          color: 'rgba(255,255,255,0.88)',
+                          textShadow: '0 1px 2px rgba(0,0,0,0.6)',
                         }}
                       >
-                        <Typography
-                          noWrap
-                          title={readable(actor.name)}
-                          sx={{
-                            fontWeight: 800,
-                            fontSize: { xs: '0.76rem', md: '0.88rem' },
-                            lineHeight: 1.25,
-                            color: '#fff',
-                            textShadow: '0 1px 2px rgba(0,0,0,0.65)',
-                          }}
-                        >
-                          {readable(actor.name)}
-                        </Typography>
-                        <Typography
-                          variant="caption"
-                          noWrap
-                          sx={{
-                            display: 'block',
-                            fontSize: { xs: '0.62rem', md: '0.7rem' },
-                            lineHeight: 1.25,
-                            mt: 0.1,
-                            color: 'rgba(255,255,255,0.88)',
-                            textShadow: '0 1px 2px rgba(0,0,0,0.6)',
-                          }}
-                        >
-                          {actor.movieCount} 部影片
-                        </Typography>
-                      </Box>
-                    </>
-                  ) : (
-                    <Box sx={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column' }}>
-                      <Box sx={{ position: 'relative', width: '100%', flex: '1 1 0%', minHeight: 0, overflow: 'hidden' }}>
-                        <ResourceAvatar
-                          variant="square"
-                          src={actorAvatarUrl(actor.id)}
-                          alt={readable(actor.name)}
-                          sx={{
-                            width: '100%',
-                            height: '100%',
-                            bgcolor: 'action.selected',
-                            color: 'text.secondary',
-                            fontSize: { xs: 24, md: 34 },
-                            fontWeight: 800,
-                            '& .MuiAvatar-img': { objectFit: 'cover', objectPosition: 'center 20%' },
-                          }}
-                        >
-                          {readable(actor.name).slice(0, 1)}
-                        </ResourceAvatar>
-                      </Box>
-                      <Box sx={{ px: { xs: 0.65, md: 1 }, py: { xs: 0.55, md: 0.85 }, textAlign: 'center', flexShrink: 0, minWidth: 0 }}>
-                        <Typography noWrap title={readable(actor.name)} sx={{ fontWeight: 800, fontSize: { xs: '0.74rem', md: '0.88rem' }, lineHeight: 1.25 }}>
-                          {readable(actor.name)}
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block', fontSize: { xs: '0.63rem', md: '0.72rem' }, lineHeight: 1.25, mt: 0.15 }}>
-                          {actor.movieCount} 部影片
-                        </Typography>
-                      </Box>
+                        {actor.movieCount} 部影片
+                      </Typography>
                     </Box>
-                  )}
+                  </>
                 </CardActionArea>
               </Card>
             )
@@ -901,7 +701,7 @@ export const CustomActorsBoard = forwardRef<CustomActorsBoardHandle, CustomActor
       ) : (
         <EmptyState
           title="暂无自定义演员"
-          description={query ? '尝试清除搜索条件，或新建演员。' : '点击上方“新建演员”或“库内识别推荐”开始建档。'}
+          description={query ? '尝试清除搜索条件，或新建演员。' : '点击上方“新建演员”开始建档。'}
         />
       )}
 
@@ -949,6 +749,45 @@ export const CustomActorsBoard = forwardRef<CustomActorsBoardHandle, CustomActor
               value={actorDescription}
               onChange={(e) => setActorDescription(e.target.value)}
             />
+            <Paper variant="outlined" sx={{ p: 1.25, borderRadius: 2 }}>
+              <Stack spacing={1}>
+                <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
+                  <FolderOutlinedIcon fontSize="small" color="primary" />
+                  <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
+                    指定媒体库内文件夹（可选）
+                  </Typography>
+                </Stack>
+                <Alert severity="info" sx={{ py: 0.25 }}>
+                  仅支持选择<strong>已添加媒体库内</strong>的文件夹；保存后将自动把所选文件夹及其子目录下的影片关联为该演员（不会解除已关联的影片）。
+                </Alert>
+                <Autocomplete<LibraryFolderOption, true, false, false>
+                  multiple
+                  size="small"
+                  loading={foldersLoading}
+                  options={libraryFolders}
+                  value={selectedFolders}
+                  onChange={(_, value) => setSelectedFolders(value)}
+                  isOptionEqualToValue={(a, b) => a.folderPath === b.folderPath && a.libraryId === b.libraryId}
+                  getOptionLabel={(option) => `${option.displayPath}（${option.movieCount} 部）`}
+                  noOptionsText={foldersLoading ? '正在读取媒体库文件夹…' : '未找到已扫描的媒体库文件夹'}
+                  renderInput={(params) => (
+                    <TextField
+                      {...params}
+                      label="选择媒体库内文件夹"
+                      placeholder="搜索媒体库名或文件夹名…"
+                    />
+                  )}
+                  renderOption={(props, option) => (
+                    <li {...props} key={`${option.libraryId}:${option.folderPath}`}>
+                      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: 1, minWidth: 0 }}>
+                        <Typography variant="body2" noWrap title={option.folderPath}>{option.displayPath}</Typography>
+                        <Chip size="small" label={`${option.movieCount} 部`} sx={{ flexShrink: 0 }} />
+                      </Box>
+                    </li>
+                  )}
+                />
+              </Stack>
+            </Paper>
             <FormControlLabel
               control={<Checkbox size="small" checked={autoLinkOnSave} onChange={(e) => setAutoLinkOnSave(e.target.checked)} />}
               label={<Typography variant="body2">{creating ? '创建后自动扫描并关联库内匹配影片' : '保存后自动扫描并关联库内匹配影片'}</Typography>}
@@ -1027,273 +866,12 @@ export const CustomActorsBoard = forwardRef<CustomActorsBoardHandle, CustomActor
           )}
         </DialogActions>
       </Dialog>
-
-      {/* In-DB Smart Recommendations Dialog */}
-      <Dialog
-        open={recOpen}
-        onClose={() => {
-          if (recBusy) return
-          recAiAbortRef.current?.abort()
-          recAiAbortRef.current = null
-          setRecAiBusy(false)
-          setRecOpen(false)
-        }}
-        fullWidth
-        maxWidth="md"
-      >
-        <DialogTitle>库内识别推荐演员（支持直接改主名与别名防重归并）</DialogTitle>
-        <DialogContent dividers>
-          <Stack spacing={1.5}>
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'center' } }}>
-              <TextField
-                size="small"
-                fullWidth
-                placeholder="筛选候选名称或示例片名…"
-                value={recSearch}
-                onChange={(e) => setRecSearch(e.target.value)}
-              />
-              <TextField
-                select
-                size="small"
-                label="识别来源"
-                value={recSourceFilter}
-                onChange={(e) => setRecSourceFilter(e.target.value as typeof recSourceFilter)}
-                sx={{ width: { xs: '100%', sm: 170 }, flexShrink: 0 }}
-              >
-                <MenuItem value="all">全部来源</MenuItem>
-                <MenuItem value="existing_match">匹配已有演员</MenuItem>
-                <MenuItem value="folder">文件夹名识别</MenuItem>
-                <MenuItem value="title_bracket">标题主角识别</MenuItem>
-                <MenuItem value="western_pattern">欧美片名识别</MenuItem>
-              </TextField>
-              <Button size="small" variant="outlined" onClick={() => setRecSelected(new Set(keptRecommendations.map(recKey)))} sx={{ flexShrink: 0 }}>
-                全选当前
-              </Button>
-              <Button size="small" variant="text" disabled={recBusy} onClick={clearIgnoredRecommendations} sx={{ flexShrink: 0 }}>
-                恢复已忽略
-              </Button>
-            </Stack>
-
-            <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
-              <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  startIcon={recAiBusy ? <CircularProgress size={14}/> : <AutoAwesomeRoundedIcon/>}
-                  disabled={recLoading || recBusy || recAiBusy || recommendations.length === 0 || !aiStatus?.configured}
-                  onClick={() => void runRecAiFilter()}
-                >
-                  {recAiBusy ? (recAiProgress ? `AI 识别去噪中 (${recAiProgress.done}/${recAiProgress.total})…` : 'AI 识别去噪中…') : 'AI 识别去噪'}
-                </Button>
-                {recAiBusy && (
-                  <Button
-                    size="small"
-                    color="inherit"
-                    variant="text"
-                    onClick={() => {
-                      recAiAbortRef.current?.abort()
-                      recAiAbortRef.current = null
-                      setRecAiBusy(false)
-                    }}
-                  >
-                    停止
-                  </Button>
-                )}
-                {!aiStatus?.configured && (
-                  <Button size="small" variant="text" onClick={() => { setRecOpen(false); navigate('/ai-providers?configure=1') }}>
-                    前往配置 AI
-                  </Button>
-                )}
-                {recAiMeta && (
-                  <Typography variant="caption" color="text.secondary">
-                    {recAiMeta.model} · 保留 {keptRecommendations.length} 条 · 已过滤 {excludedRecommendations.length} 条无用线索 · {recAiMeta.elapsedMs} ms
-                  </Typography>
-                )}
-              </Stack>
-              <Typography variant="caption" color="text.secondary">
-                可排除剧情标题、画质/字幕标签与无意义编号，并尝试从示例片名提取真实演员名
-              </Typography>
-            </Stack>
-            {recAiError && <Alert severity="error">{recAiError}</Alert>}
-
-            {recLoading ? (
-              <Typography variant="body2" color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>正在从本地数据库扫描无番号影片线索…</Typography>
-            ) : keptRecommendations.length === 0 && excludedRecommendations.length === 0 ? (
-              <Alert severity="info">没有更多匹配的未建档候选演员。</Alert>
-            ) : (
-              <Stack spacing={1} sx={{ maxHeight: '52vh', overflowY: 'auto', pr: 0.5, pt: 1 }}>
-                {keptRecommendations.length === 0 && (
-                  <Alert severity="info">当前筛选下已无保留候选（下方可展开查看或恢复 AI 已排除的线索）。</Alert>
-                )}
-                {keptRecommendations.map((item) => {
-                  const key = recKey(item)
-                  const checked = recSelected.has(key)
-                  const nameValue = recNameByKey[key] ?? item.name
-                  const aliasValue = recAliasByKey[key] ?? ''
-                  const aiDecision = recAiDecisions[key]
-                  const aiExtracted = Boolean(aiDecision?.suggestedName && aiDecision.suggestedName.trim() !== item.name.trim())
-                  return (
-                    <Paper key={key} variant="outlined" sx={{ p: 1.25, borderRadius: 2 }}>
-                      <Stack spacing={0.75}>
-                        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'center' } }}>
-                          <FormControlLabel
-                            control={
-                              <Checkbox
-                                size="small"
-                                checked={checked}
-                                onChange={(e) => setRecSelected((prev) => {
-                                  const next = new Set(prev)
-                                  if (e.target.checked) next.add(key)
-                                  else next.delete(key)
-                                  return next
-                                })}
-                              />
-                            }
-                            label={
-                              <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
-                                <StatusBadge tone={item.existingActorId ? 'success' : 'info'} label={item.existingActorId ? '归并到已有演员' : item.sourceLabel} />
-                                <StatusBadge tone="neutral" label={`${item.movieCount} 部待关联`} />
-                                {aiExtracted && aiDecision && (
-                                  <Tooltip title={aiDecision.reason}>
-                                    <span>
-                                      <StatusBadge tone="info" label="AI 提取自示例" />
-                                    </span>
-                                  </Tooltip>
-                                )}
-                              </Stack>
-                            }
-                            sx={{ flex: 1, m: 0 }}
-                          />
-                          <TextField
-                            size="small"
-                            label="主名称（可修改）"
-                            value={nameValue}
-                            disabled={Boolean(item.existingActorId)}
-                            onChange={(e) => setRecNameByKey(prev => ({ ...prev, [key]: e.target.value }))}
-                            sx={{ width: { xs: '100%', sm: 175 } }}
-                          />
-                          <TextField
-                            size="small"
-                            label="补充别名(可选)"
-                            value={aliasValue}
-                            onChange={(e) => setRecAliasByKey(prev => ({ ...prev, [key]: e.target.value }))}
-                            sx={{ width: { xs: '100%', sm: 175 } }}
-                          />
-                          <Stack direction="row" spacing={0.5} sx={{ flexShrink: 0 }}>
-                            <Button
-                              size="small"
-                              variant="contained"
-                              disabled={recBusy || !nameValue.trim()}
-                              onClick={() => void adoptItems([item])}
-                            >
-                              {item.existingActorId ? '归并关联' : '添加'}
-                            </Button>
-                            <Button size="small" color="inherit" disabled={recBusy} onClick={() => void ignoreRecommendation(item)}>忽略</Button>
-                          </Stack>
-                        </Stack>
-                        {item.sampleTitles.length > 0 && (
-                          <Typography variant="caption" color="text.secondary" noWrap title={item.sampleTitles.join('\n')}>
-                            示例：{item.sampleTitles.slice(0, 2).join(' ｜ ')}
-                          </Typography>
-                        )}
-                      </Stack>
-                    </Paper>
-                  )
-                })}
-
-                {excludedRecommendations.length > 0 && (
-                  <Paper variant="outlined" sx={{ p: 1.25, borderRadius: 2, bgcolor: 'action.hover' }}>
-                    <Stack spacing={1}>
-                      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'center' }, justifyContent: 'space-between' }}>
-                        <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>
-                          AI 已排除 {excludedRecommendations.length} 条无用线索（剧情片名 / 标签 / 无意义编号）
-                        </Typography>
-                        <Stack direction="row" spacing={0.75}>
-                          <Button size="small" variant="text" onClick={() => setRecAiShowExcluded(v => !v)}>
-                            {recAiShowExcluded ? '收起查看' : '展开查看'}
-                          </Button>
-                          <Button
-                            size="small"
-                            color="warning"
-                            variant="outlined"
-                            disabled={recBusy}
-                            onClick={() => void ignoreExcludedRecommendations(excludedRecommendations)}
-                          >
-                            一键忽略已排除项
-                          </Button>
-                        </Stack>
-                      </Stack>
-                      <Collapse in={recAiShowExcluded}>
-                        <Stack spacing={0.75}>
-                          {excludedRecommendations.map((item) => {
-                            const key = recKey(item)
-                            const decision = recAiDecisions[key]
-                            return (
-                              <Paper key={key} variant="outlined" sx={{ p: 1, borderRadius: 1.5, bgcolor: 'background.paper' }}>
-                                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'center' }, justifyContent: 'space-between' }}>
-                                  <Box sx={{ minWidth: 0, flex: 1 }}>
-                                    <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
-                                      <Typography variant="body2" sx={{ fontWeight: 600 }}>{item.name}</Typography>
-                                      <StatusBadge tone="warning" label={`${item.movieCount} 部`} />
-                                      {decision?.reason && (
-                                        <Typography variant="caption" color="text.secondary">{decision.reason}</Typography>
-                                      )}
-                                    </Stack>
-                                    {item.sampleTitles.length > 0 && (
-                                      <Typography variant="caption" color="text.secondary" noWrap title={item.sampleTitles.join('\n')}>
-                                        示例：{item.sampleTitles.slice(0, 2).join(' ｜ ')}
-                                      </Typography>
-                                    )}
-                                  </Box>
-                                  <Button size="small" variant="text" onClick={() => restoreExcludedRecommendation(key)} sx={{ flexShrink: 0 }}>
-                                    恢复到候选
-                                  </Button>
-                                </Stack>
-                              </Paper>
-                            )
-                          })}
-                        </Stack>
-                      </Collapse>
-                    </Stack>
-                  </Paper>
-                )}
-              </Stack>
-            )}
-
-            <FormControlLabel
-              control={<Checkbox size="small" checked={recLinkMovies} onChange={(e) => setRecLinkMovies(e.target.checked)} />}
-              label={<Typography variant="body2">添加或归并时自动关联全部匹配到的影片</Typography>}
-            />
-          </Stack>
-        </DialogContent>
-        <DialogActions>
-          <Button
-            disabled={recBusy}
-            onClick={() => {
-              recAiAbortRef.current?.abort()
-              recAiAbortRef.current = null
-              setRecAiBusy(false)
-              setRecOpen(false)
-            }}
-          >
-            关闭
-          </Button>
-          <Button
-            variant="contained"
-            disabled={recBusy || recSelected.size === 0}
-            onClick={() => void adoptItems(recommendations.filter(r => recSelected.has(recKey(r))))}
-          >
-            {recBusy ? '处理中…' : `批量添加/归并已选 (${recSelected.size})`}
-          </Button>
-        </DialogActions>
-      </Dialog>
     </>
   )
 })
 
 export default function CustomActorsPage() {
   const navigate = useNavigate()
-  const [searchParams, setSearchParams] = useSearchParams()
   const savedBrowse = useMemo(() => readCustomActorsBrowseState(), [])
   const shouldRestoreScroll = useRef(Boolean(savedBrowse.restoreScroll && (savedBrowse.scrollY ?? 0) > 0))
   const savedScrollY = useRef(savedBrowse.scrollY ?? 0)
@@ -1310,7 +888,6 @@ export default function CustomActorsPage() {
     error: '',
   })
   const boardRef = useRef<CustomActorsBoardHandle>(null)
-  const recAction = searchParams.get('action') === 'recommendations'
 
   useEffect(() => {
     window.sessionStorage.setItem(CUSTOM_ACTORS_BROWSE_KEY, JSON.stringify({
@@ -1329,12 +906,6 @@ export default function CustomActorsPage() {
     scrollMainTo(target, 'auto')
     window.sessionStorage.setItem(CUSTOM_ACTORS_BROWSE_KEY, JSON.stringify({ input, query, sort }))
   }, [boardState.loading, input, query, sort, total])
-
-  const handleAutoOpenHandled = useCallback(() => {
-    const next = new URLSearchParams(searchParams)
-    next.delete('action')
-    setSearchParams(next, { replace: true })
-  }, [searchParams, setSearchParams])
 
   const handleBeforeOpenActor = useCallback(() => {
     window.sessionStorage.setItem(CUSTOM_ACTORS_BROWSE_KEY, JSON.stringify({
@@ -1380,9 +951,8 @@ export default function CustomActorsPage() {
       error={boardState.error}
       primaryActions={[
         { key: 'create', label: '新建演员', icon: <AddRoundedIcon />, variant: 'outlined', onClick: () => boardRef.current?.openCreate() },
-        { key: 'recommend', label: '库内识别推荐', icon: <AutoAwesomeRoundedIcon />, variant: 'outlined', onClick: () => boardRef.current?.openRecommendations() },
         { key: 'link-all', label: boardState.linkingAll ? '批量关联中…' : '补全关联', icon: <LinkRoundedIcon />, variant: 'outlined', disabled: boardState.linkingAll || boardState.actorsCount === 0, onClick: () => boardRef.current?.linkAll() },
-        { key: 'merge', label: boardState.mergeMode ? (boardState.selectedCount >= 2 ? `合并已选 (${boardState.selectedCount})` : '退出合并') : '合并演员', icon: <GroupsRoundedIcon />, variant: boardState.mergeMode && boardState.selectedCount >= 2 ? 'contained' : 'outlined', disabled: !boardState.mergeMode && boardState.actorsCount < 2, onClick: () => boardRef.current?.toggleMergeMode() },
+        { key: 'merge', label: boardState.mergeMode ? (boardState.selectedCount >= 2 ? `合并已选 (${boardState.selectedCount})` : '退出合并') : '合并演员', icon: <GroupsRoundedIcon />, variant: boardState.mergeMode && boardState.selectedCount >= 2 ? 'contained' : 'outlined', disabled: !boardState.mergeMode && boardState.actorsCount < 1, onClick: () => boardRef.current?.toggleMergeMode() },
       ]}
       secondaryActions={[
         { key: 'all-actors', label: '返回全部演员', variant: 'outlined', onClick: () => navigate('/actors') },
@@ -1395,8 +965,6 @@ export default function CustomActorsPage() {
         sort={sort}
         onTotalChange={setTotal}
         onStateChange={setBoardState}
-        autoOpenRecommendations={recAction}
-        onAutoOpenHandled={handleAutoOpenHandled}
         onBeforeOpenActor={handleBeforeOpenActor}
       />
     </WorkspacePage>

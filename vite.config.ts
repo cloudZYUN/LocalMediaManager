@@ -30,6 +30,7 @@ export default defineConfig({
   }],
   define: {
     'import.meta.env.VITE_LMM_VERSION': JSON.stringify(projectVersion || 'unknown'),
+    'import.meta.env.VITE_LMM_DEV_TAG': JSON.stringify((process.env.VITE_LMM_DEV_TAG || process.env.DEV_BUILD_TAG || '').trim()),
     'import.meta.env.VITE_LMM_COMMIT': JSON.stringify(gitCommit()),
     'import.meta.env.VITE_LMM_REVISION': JSON.stringify(gitCommit()),
     'import.meta.env.VITE_LMM_BUILD_TIME': JSON.stringify(new Date().toLocaleString()),

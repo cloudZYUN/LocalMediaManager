@@ -33,6 +33,7 @@ export interface UseMovieWallBatchControlsOptions {
   hasBlockingModal?: boolean
   hideSyncActions?: boolean
   resolveFilteredMovieIds?: (context: MovieWallRenderContext, signal: AbortSignal) => Promise<{ total: number; movieIds: number[] }>
+  extraBatchActions?: (context: MovieWallRenderContext, selectedIds: number[]) => ReactNode
   onSyncTasksCreated?: (taskIds: number[]) => void
   onFilteredSyncLaunched?: (previewCount: number, result: FilteredMovieSyncResult) => void
   confirmFilteredSyncMessage?: (count: number) => string
@@ -64,6 +65,7 @@ export function useMovieWallBatchControls({
   hasBlockingModal = false,
   hideSyncActions = false,
   resolveFilteredMovieIds,
+  extraBatchActions,
   onSyncTasksCreated,
   onFilteredSyncLaunched,
   confirmFilteredSyncMessage = (count) => `将同步当前筛选结果，共 ${count} 部影片。`,
@@ -157,6 +159,10 @@ export function useMovieWallBatchControls({
     setEditMode(true)
     setSelected([])
     setFilteredSelectState(null)
+  }, [])
+  const clearSelection = useCallback(() => {
+    setFilteredSelectState(null)
+    setSelected([])
   }, [])
   const exitEditMode = useCallback(() => {
     filteredSelectAbortRef.current?.abort()
@@ -575,7 +581,7 @@ export function useMovieWallBatchControls({
             size="small"
             variant="text"
             color="inherit"
-            onClick={() => { setFilteredSelectState(null); setSelected([]) }}
+            onClick={clearSelection}
           >
             清空选择
           </Button>
@@ -628,6 +634,7 @@ export function useMovieWallBatchControls({
         >
           重命名
         </Button>
+        {extraBatchActions?.(context, selected)}
         <Stack direction="row" spacing={inline ? 0.5 : 0.75} sx={{ ...(inline ? {} : { ml: 'auto' }), alignItems: 'center' }}>
           <Button
             size="small"
@@ -708,6 +715,7 @@ export function useMovieWallBatchControls({
     closeContextMenu,
     openContextMenu,
     enterEditMode,
+    clearSelection,
     exitEditMode,
     syncContextMovie,
     setContextCropMode,

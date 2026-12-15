@@ -961,11 +961,9 @@ public static partial class UncodedTitleCleaner
     {
         if (string.IsNullOrWhiteSpace(text) || string.IsNullOrWhiteSpace(rawToken)) return false;
         string token = rawToken.Trim();
-        if (token.Length < 2) return false;
+        if (!ActorNameSanitizer.IsSafeTokenForUncodedMatch(token)) return false;
         if (token.All(ch => ch < 128)) {
-            string pattern = token.Length <= 5
-                ? $@"(?<![A-Za-z0-9]){Regex.Escape(token)}(?![A-Za-z0-9])"
-                : $@"(?<![A-Za-z]){Regex.Escape(token)}(?![A-Za-z])";
+            string pattern = $@"(?<![A-Za-z0-9]){Regex.Escape(token)}(?![A-Za-z0-9])";
             return Regex.IsMatch(text, pattern, RegexOptions.IgnoreCase);
         }
         if (token.Length <= 2) {
@@ -974,6 +972,17 @@ public static partial class UncodedTitleCleaner
             return Regex.IsMatch(text, boundaryPattern, RegexOptions.IgnoreCase);
         }
         return text.Contains(token, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static bool MatchesExplicitBracketOrExactToken(string text, string rawToken)
+    {
+        if (string.IsNullOrWhiteSpace(text) || string.IsNullOrWhiteSpace(rawToken)) return false;
+        string token = rawToken.Trim();
+        if (!ActorNameSanitizer.IsSafeShortAsciiPrimaryToken(token)) return false;
+        if (string.Equals(text.Trim(), token, StringComparison.OrdinalIgnoreCase))
+            return true;
+        string bracketPattern = $@"(?:\[|【|「|『)\s*{Regex.Escape(token)}\s*(?:\]|】|」|』)";
+        return Regex.IsMatch(text, bracketPattern, RegexOptions.IgnoreCase);
     }
 
     internal static CustomActorMatchInfo? FindBestActorMatch(string text, IReadOnlyList<CustomActorMatchInfo> candidates)
@@ -1000,7 +1009,7 @@ public static partial class UncodedTitleCleaner
         string result = text;
         foreach (string token in new[] { actor.Name }.Concat(actor.Aliases)
                      .Select(t => t.Trim())
-                     .Where(t => t.Length >= 2)
+                     .Where(ActorNameSanitizer.IsSafeTokenForUncodedMatch)
                      .Distinct(StringComparer.OrdinalIgnoreCase)
                      .OrderByDescending(t => t.Length)) {
             // Remove bracketed actor mention like 『热带鱼』 or 【是小桃呢】 first

@@ -22,7 +22,7 @@ body:
         - 飞牛 fnOS（FPK + 镜像 tar）
         - 通用 Docker Compose（群晖 / 威联通 / 极空间 / Linux）
         - Windows 桌面端安装包（NSIS）
-        - 独立刮削服务（Amane / MetaTube / Javinizer）
+        - 独立刮削服务（Amane / MetaTube）
     validations:
       required: true
   - type: textarea

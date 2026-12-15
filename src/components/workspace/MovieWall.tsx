@@ -7,7 +7,7 @@ import MoreVertRoundedIcon from '@mui/icons-material/MoreVertRounded'
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded'
 import ShuffleRoundedIcon from '@mui/icons-material/ShuffleRounded'
 import TuneRoundedIcon from '@mui/icons-material/TuneRounded'
-import KeyboardArrowUpRoundedIcon from '@mui/icons-material/KeyboardArrowUpRounded'
+import { ScrollTopFab } from '@/components/BackToTopFab'
 import { Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Divider, Drawer, IconButton, InputAdornment, LinearProgress, List, ListItemButton, ListItemIcon, ListItemText, ListSubheader, Menu, MenuItem, Paper, Popover, Snackbar, Stack, Tab, Tabs, TextField, Tooltip, Typography } from '@mui/material'
 import { useMobileLayout } from '@/hooks/useMobileLayout'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
@@ -1131,8 +1131,15 @@ export function MovieWall({
 
   const normalizedTagSearch = tagSearch.trim().toLocaleLowerCase()
   const filteredCustomTagGroups = useMemo(() => {
-    if (!normalizedTagSearch) return customTagGroups.filter((group) => group.tags.length > 0)
-    return customTagGroups
+    const nonSystemGroups = customTagGroups
+      .filter((group) => !group.isSystem)
+      .map((group) => ({
+        ...group,
+        tags: group.tags.filter((tag) => !tag.isRating),
+      }))
+      .filter((group) => group.tags.length > 0)
+    if (!normalizedTagSearch) return nonSystemGroups
+    return nonSystemGroups
       .map((group) => ({
         ...group,
         tags: group.tags.filter((tag) => tag.name.toLocaleLowerCase().includes(normalizedTagSearch) || group.name.toLocaleLowerCase().includes(normalizedTagSearch)),
@@ -1469,13 +1476,7 @@ export function MovieWall({
             : null}
       </Box>
     ) : total > effectivePageSize ? <FloatingPagination page={page} totalPages={totalPages} onPageChange={goToPage} focusSignal={pageInputFocusSignal} enableKeyboardShortcuts={false} loading={loading && items.length > 0}/> : null}
-    {waterfall && showBackToTop && <Button
-      size="small"
-      variant="contained"
-      startIcon={<KeyboardArrowUpRoundedIcon/>}
-      onClick={() => scrollMainTo(0, 'smooth')}
-      sx={{ position: 'fixed', right: { xs: 14, md: 24 }, bottom: { xs: 74, md: 26 }, zIndex: 8, borderRadius: 999, boxShadow: 6, textTransform: 'none' }}
-    >回到顶部</Button>}
+    <ScrollTopFab visible={waterfall && showBackToTop} isMobile={isMobile}/>
     {childrenAfterResults?.(context)}
     <MissingMoviesCleanupDialog
       open={missingCleanupOpen}

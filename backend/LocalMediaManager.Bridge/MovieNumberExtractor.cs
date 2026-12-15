@@ -166,6 +166,8 @@ public sealed class MovieNumberExtractor : IMovieNumberExtractor
 
     private static bool AreCanonicallyEquivalent(string left, string right)
     {
+        if (JavBusCode.CompareUncensoredDateCodes(left, right) is bool uncensoredMatch)
+            return uncensoredMatch;
         if (Comparable(left).Equals(Comparable(right), StringComparison.OrdinalIgnoreCase)) return true;
         Match leftFc2 = Regex.Match(left, @"^FC2-PPV-(?<digits>\d{5,9})$",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));

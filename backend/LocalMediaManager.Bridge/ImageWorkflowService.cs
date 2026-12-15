@@ -309,14 +309,13 @@ public sealed partial class ImageWorkflowService(string databasePath, string ima
 
     /// <summary>
     /// Crops a normalized rectangle (each value 0..1, origin top-left) from the
-    /// source image, clamps it inside the bitmap with a 16px minimum side, and
-    /// returns a quality-92 JPEG.
+    /// source image (applying EXIF orientation first so portrait photos match the
+    /// browser preview), clamps it inside the bitmap with a 16px minimum side,
+    /// composites transparent pixels onto white, and returns a quality-92 JPEG.
     /// </summary>
     internal static byte[] CropImageNormalized(string sourcePath, double cropX, double cropY, double cropWidth, double cropHeight)
     {
-        using SKBitmap? bitmap = SKBitmap.Decode(sourcePath);
-        if (bitmap is null || bitmap.Width <= 0 || bitmap.Height <= 0)
-            throw new InvalidDataException("源图片无法解码。");
+        using SKBitmap bitmap = DecodeUprightBitmap(sourcePath);
 
         const int minimumSide = 16;
         int pixelX = (int)Math.Round(Math.Clamp(cropX, 0d, 1d) * bitmap.Width, MidpointRounding.AwayFromZero);
@@ -333,7 +332,8 @@ public sealed partial class ImageWorkflowService(string databasePath, string ima
         using var cropped = new SKBitmap(pixelWidth, pixelHeight, SKColorType.Rgba8888, SKAlphaType.Premul);
         using (SKImage sourceImage = SKImage.FromBitmap(bitmap))
         using (var canvas = new SKCanvas(cropped)) {
-            canvas.Clear(SKColors.Transparent);
+            // Output is always JPEG (no alpha channel): composite transparent PNG/WebP pixels onto white instead of black.
+            canvas.Clear(SKColors.White);
             canvas.DrawImage(sourceImage,
                 new SKRect(pixelX, pixelY, pixelX + pixelWidth, pixelY + pixelHeight),
                 new SKRect(0, 0, pixelWidth, pixelHeight),
@@ -342,6 +342,84 @@ public sealed partial class ImageWorkflowService(string databasePath, string ima
         using SKImage image = SKImage.FromBitmap(cropped);
         using SKData data = image.Encode(SKEncodedImageFormat.Jpeg, 92);
         return data.ToArray();
+    }
+
+    private static SKBitmap DecodeUprightBitmap(string sourcePath)
+    {
+        SKEncodedOrigin origin = SKEncodedOrigin.TopLeft;
+        SKBitmap? decoded = null;
+        using (FileStream stream = new(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        using (SKCodec? codec = SKCodec.Create(stream)) {
+            if (codec is not null) {
+                origin = codec.EncodedOrigin;
+                var info = new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
+                if (info.Width > 0 && info.Height > 0) {
+                    var candidate = new SKBitmap(info);
+                    if (codec.GetPixels(info, candidate.GetPixels()) == SKCodecResult.Success)
+                        decoded = candidate;
+                    else
+                        candidate.Dispose();
+                }
+            }
+        }
+        decoded ??= SKBitmap.Decode(sourcePath);
+        if (decoded is null || decoded.Width <= 0 || decoded.Height <= 0) {
+            decoded?.Dispose();
+            throw new InvalidDataException("源图片无法解码。");
+        }
+        if (origin is SKEncodedOrigin.TopLeft or SKEncodedOrigin.Default)
+            return decoded;
+
+        bool swapsAxes = origin is SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop
+            or SKEncodedOrigin.RightBottom or SKEncodedOrigin.LeftBottom;
+        int w = decoded.Width;
+        int h = decoded.Height;
+        int targetW = swapsAxes ? h : w;
+        int targetH = swapsAxes ? w : h;
+        var oriented = new SKBitmap(targetW, targetH, SKColorType.Rgba8888, SKAlphaType.Premul);
+        try {
+            using var canvas = new SKCanvas(oriented);
+            canvas.Clear(SKColors.Transparent);
+            switch (origin) {
+                case SKEncodedOrigin.TopRight:
+                    canvas.Scale(-1, 1);
+                    canvas.Translate(-w, 0);
+                    break;
+                case SKEncodedOrigin.BottomRight:
+                    canvas.RotateDegrees(180);
+                    canvas.Translate(-w, -h);
+                    break;
+                case SKEncodedOrigin.BottomLeft:
+                    canvas.Scale(1, -1);
+                    canvas.Translate(0, -h);
+                    break;
+                case SKEncodedOrigin.LeftTop:
+                    canvas.RotateDegrees(90);
+                    canvas.Scale(1, -1);
+                    break;
+                case SKEncodedOrigin.RightTop:
+                    canvas.Translate(h, 0);
+                    canvas.RotateDegrees(90);
+                    break;
+                case SKEncodedOrigin.RightBottom:
+                    canvas.Translate(h, w);
+                    canvas.RotateDegrees(90);
+                    canvas.Scale(-1, 1);
+                    break;
+                case SKEncodedOrigin.LeftBottom:
+                    canvas.Translate(0, w);
+                    canvas.RotateDegrees(270);
+                    break;
+            }
+            using SKImage decodedImage = SKImage.FromBitmap(decoded);
+            canvas.DrawImage(decodedImage, 0, 0, new SKSamplingOptions(SKFilterMode.Linear));
+            return oriented;
+        } catch {
+            oriented.Dispose();
+            throw;
+        } finally {
+            decoded.Dispose();
+        }
     }
 
     private void TryDeleteActorThumbnailCache(long actorId)

@@ -179,7 +179,7 @@ export function MovieWallDisplayPopover({ open, anchorEl, value, onClose, onChan
         <ChoiceRow label="详情页图片来源" value={display.detailImageSource} options={imageOptions} onChange={detailImageSource => apply({ detailImageSource })}/>
         <Divider/>
         <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.45 }}>已自动保存 · 各页面实时同步</Typography>
-        <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.45 }}>此显示设置将同时影响影片墙、女优作品、最近播放与收藏页面。</Typography>
+        <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.45 }}>此显示设置将同时影响影片墙、演员页、标签页、女优作品、最近播放与收藏页面。</Typography>
       </Stack>
     </Paper>
   </ClickAwayListener>

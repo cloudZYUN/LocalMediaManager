@@ -10,7 +10,7 @@ export function StatusBadge({ label, tone = 'neutral', title }: { label: string;
 }
 
 export function TaskStatusBadge({ status }: { status: string }) {
-  const tone: StatusTone = status === 'Completed' ? 'success' : ['CompletedWithErrors', 'CompletedWithWarnings', 'NoResult', 'Blocked'].includes(status) ? 'warning' : status === 'Failed' ? 'error' : status === 'Cancelled' ? 'neutral' : 'info'
+  const tone: StatusTone = status === 'Completed' ? 'success' : ['CompletedWithErrors', 'CompletedWithWarnings', 'NoResult', 'Blocked', 'Cancelling'].includes(status) ? 'warning' : status === 'Failed' ? 'error' : status === 'Cancelled' ? 'neutral' : 'info'
   const labels: Record<string, string> = {
     Pending: '等待中',
     Preparing: '准备中',
@@ -22,6 +22,7 @@ export function TaskStatusBadge({ status }: { status: string }) {
     Running: '进行中',
     PreviewReady: '预检待确认',
     Paused: '已暂停',
+    Cancelling: '正在取消',
     Completed: '已完成',
     CompletedWithErrors: '部分错误',
     CompletedWithWarnings: '部分完成',

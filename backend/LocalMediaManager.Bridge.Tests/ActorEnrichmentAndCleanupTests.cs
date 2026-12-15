@@ -107,7 +107,7 @@ public sealed class ActorEnrichmentAndCleanupTests
             var service = new ActorProfileProviderService(dbPath, settingsSvc, minnano, wiki, profileSvc);
 
             int count = await service.CountTargetsAsync(new ActorProfileCompleteCommand(AllActors: true), CancellationToken.None);
-            Assert.Equal(2, count); // Only actor 1 ('正常女优') and actor 6 ('冷却已过期女优')
+            Assert.Equal(3, count); // Skips male/dirty/amateur; no longer hides real actors behind 30-day silent cooldown
         } finally {
             SqliteConnection.ClearAllPools();
             try { Directory.Delete(tempDir, true); } catch { }

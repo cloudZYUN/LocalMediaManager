@@ -772,7 +772,7 @@
               </tr>
               <tr>
                 <td><strong>同步容器统一中继（47839 端口）</strong></td>
-                <td>设置页只保留唯一「外网刮削与更新代理」入口。一键部署的 Amane / MetaTube / Javinizer 容器默认通过软件内建代理中继（<code>http://host.docker.internal:47839</code>）联网。</td>
+                <td>设置页只保留唯一「外网刮削与更新代理」入口。一键部署的 Amane / MetaTube 容器默认通过软件内建代理中继（<code>http://host.docker.internal:47839</code>）联网。</td>
                 <td>修改或自动发现代理后<strong>容器立刻热生效</strong>，无需在电脑代理软件里开启局域网共享，也无需删容器重建。</td>
               </tr>
               <tr>
@@ -804,8 +804,8 @@
           </div>
         </div>
 
-        <h3 class="subheading" id="scraper-overview" data-spy>刮削器总览：三个独立容器<a class="anchor-link" href="#scraper-overview" aria-label="链接到本节">#</a></h3>
-        <p><strong>Amane</strong>（多源增强刮削与演员 / 高画质图补全）、<strong>MetaTube</strong>（高速备用刮削后端）与 <strong>Javinizer-Go</strong>（多站聚合：元数据、演员、封面与预览图）均作为独立容器运行。</p>
+        <h3 class="subheading" id="scraper-overview" data-spy>刮削器总览：两个独立容器<a class="anchor-link" href="#scraper-overview" aria-label="链接到本节">#</a></h3>
+        <p><strong>Amane</strong>（多源增强刮削与演员 / 高画质图补全）与 <strong>MetaTube</strong>（高速备用刮削后端）均作为独立容器运行。</p>
         <div class="callout callout-danger">
           <span class="callout-icon"><svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg></span>
           <div><strong class="callout-title">重要</strong><p>不要把刮削器放进 LMM 安装目录或 <code>plugins</code> 文件夹。独立运行意味着 LMM 升级或卸载不会丢失它们的配置和数据；平时不用也能按需启停。</p></div>
@@ -822,19 +822,14 @@
             <p>高速备用刮削后端，作为数据源补充。</p>
             <code>默认端口 8080</code>
           </article>
-          <article class="scraper-card">
-            <div><h4>Javinizer-Go</h4><span class="scraper-badge">多站聚合</span></div>
-            <p>聚合元数据、演员、封面与预览图。</p>
-            <code>默认端口 8765</code>
-          </article>
         </div>
 
         <div class="table-wrap">
           <table class="data-table compact-table">
             <thead><tr><th>平台</th><th>一键部署能力</th><th>说明</th></tr></thead>
             <tbody>
-              <tr><td><strong>Windows 本机</strong></td><td>Amane + MetaTube + Javinizer-Go</td><td>自动检测端口冲突并经 <code>47839</code> 统一中继联网，自动回填地址与 Token。</td></tr>
-              <tr><td><strong>飞牛 fnOS</strong></td><td>Amane + MetaTube + Javinizer-Go</td><td>统一放入独立的 <code>lmm-scraper</code> 项目，自动避让被占用宿主机端口并回填地址与 Token。</td></tr>
+              <tr><td><strong>Windows 本机</strong></td><td>Amane + MetaTube</td><td>自动检测端口冲突并经 <code>47839</code> 统一中继联网，自动回填地址与 Token。</td></tr>
+              <tr><td><strong>飞牛 fnOS</strong></td><td>Amane + MetaTube</td><td>统一放入独立的 <code>lmm-scraper</code> 项目，自动避让被占用宿主机端口并回填地址与 Token。</td></tr>
               <tr><td><strong>通用 NAS</strong></td><td>手动 Compose</td><td>使用下方完整模板新建独立项目，再手动填写地址与 Token。</td></tr>
             </tbody>
           </table>
@@ -842,7 +837,7 @@
 
         <div class="callout callout-tip">
           <span class="callout-icon"><svg class="icon" aria-hidden="true"><use href="#i-bulb"></use></svg></span>
-          <div><strong class="callout-title">提示</strong><p>LMM 主程序内的「检查更新」只检查 LMM 自身版本，不会弹窗提示第三方刮削器升级。一键部署的 Amane、MetaTube 与 Javinizer-Go 均跟踪 <code>:latest</code>；在飞牛 Docker「镜像」页可看到上游新版本提示，也可在 LMM 一键卡片里点 <strong>「更新镜像」</strong>。</p></div>
+          <div><strong class="callout-title">提示</strong><p>LMM 主程序内的「检查更新」只检查 LMM 自身版本，不会弹窗提示第三方刮削器升级。一键部署的 Amane 与 MetaTube 均跟踪 <code>:latest</code>；在飞牛 Docker「镜像」页可看到上游新版本提示，也可在 LMM 一键卡片里点 <strong>「更新镜像」</strong>。</p></div>
         </div>
 
         <h3 class="subheading" id="scraper-windows" data-spy>场景 A：Windows 纯电脑端（Docker Desktop）<a class="anchor-link" href="#scraper-windows" aria-label="链接到本节">#</a></h3>
@@ -857,14 +852,14 @@
           <li class="step">
             <div class="step-body">
               <h4>打开「设置 → 插件中心 → 本机同步服务部署」</h4>
-              <p>默认端口为 Amane <code>18086</code>、MetaTube <code>8080</code>、Javinizer-Go <code>8765</code>。如本机端口被占用或落在 Windows 保留端口段内，软件会自动顺延到相邻可用端口并回填。</p>
-              <p>容器代理无需单独填写——软件自动将三个容器指向内建统一代理中继（<code>http://host.docker.internal:47839</code>），跟随上方「外网刮削与更新代理」热生效。</p>
+              <p>默认端口为 Amane <code>18086</code>、MetaTube <code>8080</code>。如本机端口被占用或落在 Windows 保留端口段内，软件会自动顺延到相邻可用端口并回填。</p>
+              <p>容器代理无需单独填写——软件自动将两个容器指向内建统一代理中继（<code>http://host.docker.internal:47839</code>），跟随上方「外网刮削与更新代理」热生效。</p>
             </div>
           </li>
           <li class="step">
             <div class="step-body">
               <h4>点击「一键安装并接入」</h4>
-              <p>软件会自动创建容器、初始化并读取 Amane / Javinizer Token 并等待接口就绪，回填 <code>http://127.0.0.1:&lt;端口&gt;/</code> 与 Token，并自动保存接入。</p>
+              <p>软件会自动创建容器、初始化并读取 Amane Token 并等待接口就绪，回填 <code>http://127.0.0.1:&lt;端口&gt;/</code> 与 Token，并自动保存接入。</p>
               <p>后续随时可在同一张卡片里 <strong>启动 / 停止 / 重启 / 更新镜像 / 移除容器</strong>，或导入 <code>.tar</code> 离线镜像；不想启用某个插件时直接关掉对应行的开关即可。</p>
             </div>
           </li>
@@ -875,30 +870,29 @@
           <li class="step">
             <div class="step-body">
               <h4>打开 NAS 同步服务一键部署</h4>
-              <p>在网页端（或已连上 NAS 的 Windows 桌面端）打开 <strong>「设置 → 插件中心 → 一键部署 NAS 同步服务（Amane + MetaTube + Javinizer）」</strong>。</p>
+              <p>在网页端（或已连上 NAS 的 Windows 桌面端）打开 <strong>「设置 → 插件中心 → 一键部署 NAS 同步服务（Amane + MetaTube）」</strong>。</p>
             </div>
           </li>
           <li class="step">
             <div class="step-body">
               <h4>确认端口（冲突自动顺延，代理统一走中继）</h4>
-              <p>默认端口为 Amane <code>18086</code>、MetaTube <code>8080</code>、Javinizer-Go <code>8765</code>。若某个宿主机端口已被 NAS 其他服务占用，部署与启动时会自动顺延到相邻可用端口并自动回填；容器外网代理默认走统一中继 <code>http://host.docker.internal:47839</code>，无需重复填写。</p>
+              <p>默认端口为 Amane <code>18086</code>、MetaTube <code>8080</code>。若某个宿主机端口已被 NAS 其他服务占用，部署与启动时会自动顺延到相邻可用端口并自动回填；容器外网代理默认走统一中继 <code>http://host.docker.internal:47839</code>，无需重复填写。</p>
             </div>
           </li>
           <li class="step">
             <div class="step-body">
               <h4>点击「一键部署并接入 NAS 同步服务」</h4>
-              <p>后台会在 NAS 独立创建名为 <code>lmm-scraper</code> 的 Docker Compose 项目。等接口就绪后，自动获取 NAS 局域网 IP 与 Amane / Javinizer API Token，回填以下地址并保存：</p>
-              <div class="endpoint-grid endpoint-grid-three">
+              <p>后台会在 NAS 独立创建名为 <code>lmm-scraper</code> 的 Docker Compose 项目。等接口就绪后，自动获取 NAS 局域网 IP 与 Amane API Token，回填以下地址并保存：</p>
+              <div class="endpoint-grid">
                 <div><span>Amane</span><strong><code>http://&lt;NAS_IP&gt;:18086/</code></strong></div>
                 <div><span>MetaTube</span><strong><code>http://&lt;NAS_IP&gt;:8080/</code></strong></div>
-                <div><span>Javinizer-Go</span><strong><code>http://&lt;NAS_IP&gt;:8765/</code></strong></div>
               </div>
             </div>
           </li>
         </ol>
         <div class="callout callout-warn">
           <span class="callout-icon"><svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg></span>
-          <div><strong class="callout-title">注意</strong><p>如果你之前自己建过同名容器 <code>lmm-amane</code> / <code>lmm-metatube</code> / <code>lmm-javinizer</code>，请先删除旧同名容器，避免端口或容器名冲突。飞牛一键部署是 fnOS 专属能力；Windows 与通用 NAS 请使用场景 A / C。</p></div>
+          <div><strong class="callout-title">注意</strong><p>如果你之前自己建过同名容器 <code>lmm-amane</code> / <code>lmm-metatube</code>，请先删除旧同名容器，避免端口或容器名冲突。飞牛一键部署是 fnOS 专属能力；Windows 与通用 NAS 请使用场景 A / C。</p></div>
         </div>
 
         <h3 class="subheading" id="scraper-compose" data-spy>场景 C：通用 NAS 手动 Compose 部署<a class="anchor-link" href="#scraper-compose" aria-label="链接到本节">#</a></h3>
@@ -913,13 +907,12 @@
             <div class="step-body">
               <h4>读取 Amane Token</h4>
               <p>启动几秒后，到项目目录下的 <code>&lt;项目路径&gt;/scraper-data/amane-data/token</code> 查看生成的一串 Token。若改过数据目录前缀 <code>&lt;自定义&gt;</code>，路径为 <code>&lt;项目路径&gt;/&lt;自定义&gt;/amane-data/token</code>。</p>
-              <p>Javinizer 如未自动生成 Token，可在容器终端执行 <code>javinizer token create</code> 获取。</p>
             </div>
           </li>
           <li class="step">
             <div class="step-body">
               <h4>回到插件中心填写并测试</h4>
-              <p>展开「Amane 增强同步」「MetaTube 同步服务」和「Javinizer-Go 同步服务」，填入 <code>http://&lt;NAS_IP&gt;:18086/</code>、Amane Token、<code>http://&lt;NAS_IP&gt;:8080/</code>、<code>http://&lt;NAS_IP&gt;:8765/</code> 与 Javinizer Token，点 <strong>「测试同步」</strong> 并保存。</p>
+              <p>展开「Amane 增强同步」和「MetaTube 同步服务」，填入 <code>http://&lt;NAS_IP&gt;:18086/</code>、Amane Token 与 <code>http://&lt;NAS_IP&gt;:8080/</code>，点 <strong>「测试同步」</strong> 并保存。</p>
             </div>
           </li>
         </ol>
@@ -957,23 +950,7 @@ services:
     environment:
       PORT: "8080"
     volumes:
-      - ./scraper-data/metatube-data:/config
-
-  javinizer:
-    image: ghcr.io/javinizer/javinizer-go:latest
-    container_name: lmm-javinizer
-    restart: unless-stopped
-    ports:
-      - "8765:8765"
-    environment:
-      JAVINIZER_HOME: /javinizer
-      JAVINIZER_CONFIG: /javinizer/config.yaml
-      JAVINIZER_DB: /javinizer/javinizer.db
-      JAVINIZER_LOG_DIR: /javinizer/logs
-      JAVINIZER_TEMP_DIR: /javinizer/temp
-      JAVINIZER_SETUP_TRUSTED_CIDRS: "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
-    volumes:
-      - ./scraper-data/javinizer-data:/javinizer</code></pre>
+      - ./scraper-data/metatube-data:/config</code></pre>
         </div>
 
         <div class="callout callout-note">
@@ -1239,12 +1216,12 @@ services:
           <div class="accordion-item">
             <button class="accordion-trigger" type="button" aria-expanded="false" aria-controls="faq-6" id="faq-6-trigger">
               <span class="faq-index">06</span>
-              <span>Amane / Javinizer 启动了，不知道 Token 在哪里找？</span>
+              <span>Amane 启动了，不知道 Token 在哪里找？</span>
               <span class="accordion-chevron"><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></span>
             </button>
             <div class="accordion-panel" id="faq-6" role="region" aria-labelledby="faq-6-trigger" hidden>
               <div class="accordion-body">
-                <p>如果在 Windows 或飞牛 NAS 上使用软件内的<strong>一键部署</strong>，系统会自动读取并填入保存，完全不需要手动找 Token。如果是在通用 NAS 上手工用 Compose 启动：Amane Token 在项目目录下的 <code>scraper-data/amane-data/token</code> 文件中；Javinizer Token 可在容器终端执行 <code>javinizer token create</code> 获取。</p>
+                <p>如果在 Windows 或飞牛 NAS 上使用软件内的<strong>一键部署</strong>，系统会自动读取并填入保存，完全不需要手动找 Token。如果是在通用 NAS 上手工用 Compose 启动：Amane Token 在项目目录下的 <code>scraper-data/amane-data/token</code> 文件中。</p>
               </div>
             </div>
           </div>

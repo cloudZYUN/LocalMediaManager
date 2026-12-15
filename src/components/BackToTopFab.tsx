@@ -5,38 +5,19 @@ import { useEffect, useState } from 'react'
 import { isBackToTopRoute, shouldShowBackToTop } from '@/utils/backToTop'
 import { getMainScrollContainer, getMainScrollTop, scrollMainTo } from '@/utils/mainScroll'
 
-export interface BackToTopFabProps {
-  pathname: string
-  isMobile: boolean
-  isMobileLandscape: boolean
-  hidden?: boolean
+export interface ScrollTopFabProps {
+  visible: boolean
+  isMobile?: boolean
+  isMobileLandscape?: boolean
+  onClick?: () => void
 }
 
-export function BackToTopFab({ pathname, isMobile, isMobileLandscape, hidden = false }: BackToTopFabProps) {
-  const allowedRoute = isBackToTopRoute(pathname)
-  const [visible, setVisible] = useState(false)
-
-  useEffect(() => {
-    if (!allowedRoute || hidden) {
-      setVisible(false)
+export function ScrollTopFab({ visible, isMobile = false, isMobileLandscape = false, onClick }: ScrollTopFabProps) {
+  const handleClick = () => {
+    if (onClick) {
+      onClick()
       return
     }
-
-    const update = () => {
-      setVisible(shouldShowBackToTop(pathname, getMainScrollTop()))
-    }
-    update()
-
-    const main = getMainScrollContainer()
-    main?.addEventListener('scroll', update, { passive: true })
-    window.addEventListener('scroll', update, { passive: true })
-    return () => {
-      main?.removeEventListener('scroll', update)
-      window.removeEventListener('scroll', update)
-    }
-  }, [allowedRoute, hidden, pathname])
-
-  const handleClick = () => {
     const reduceMotion = typeof window !== 'undefined'
       && typeof window.matchMedia === 'function'
       && window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -44,7 +25,7 @@ export function BackToTopFab({ pathname, isMobile, isMobileLandscape, hidden = f
   }
 
   return (
-    <Fade in={visible && !hidden} unmountOnExit>
+    <Fade in={visible} unmountOnExit>
       <Tooltip title="返回顶部" placement="left">
         <Fab
           size="medium"
@@ -76,4 +57,38 @@ export function BackToTopFab({ pathname, isMobile, isMobileLandscape, hidden = f
       </Tooltip>
     </Fade>
   )
+}
+
+export interface BackToTopFabProps {
+  pathname: string
+  isMobile: boolean
+  isMobileLandscape: boolean
+  hidden?: boolean
+}
+
+export function BackToTopFab({ pathname, isMobile, isMobileLandscape, hidden = false }: BackToTopFabProps) {
+  const allowedRoute = isBackToTopRoute(pathname)
+  const [visible, setVisible] = useState(false)
+
+  useEffect(() => {
+    if (!allowedRoute || hidden) {
+      setVisible(false)
+      return
+    }
+
+    const update = () => {
+      setVisible(shouldShowBackToTop(pathname, getMainScrollTop()))
+    }
+    update()
+
+    const main = getMainScrollContainer()
+    main?.addEventListener('scroll', update, { passive: true })
+    window.addEventListener('scroll', update, { passive: true })
+    return () => {
+      main?.removeEventListener('scroll', update)
+      window.removeEventListener('scroll', update)
+    }
+  }, [allowedRoute, hidden, pathname])
+
+  return <ScrollTopFab visible={visible && !hidden} isMobile={isMobile} isMobileLandscape={isMobileLandscape}/>
 }

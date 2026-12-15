@@ -16,7 +16,7 @@
 - [四、网络代理、刮削器与 FFmpeg 配置（一键傻瓜化）](#四网络代理刮削器与-ffmpeg-配置一键傻瓜化)
   - [1. 网络代理怎么填？](#1-网络代理怎么填)
   - [2. 内置 JavBus 与演员资料源](#2-内置-javbus-与演员资料源)
-  - [3. 一键部署 Amane + MetaTube + Javinizer-Go 刮削器（Windows & NAS）](#3-一键部署-amane--metatube-刮削器windows--nas)
+  - [3. 一键部署 Amane + MetaTube 刮削器（Windows & NAS）](#3-一键部署-amane--metatube-刮削器windows--nas)
   - [4. FFmpeg 自动截图与 GIF](#4-ffmpeg-自动截图与-gif)
 - [AI 智能助手（可选）](#ai-智能助手可选)
 - [五、安全备份与卸载重装恢复说明（重要）](#五安全备份与卸载重装恢复说明重要)
@@ -138,7 +138,7 @@
 | 使用场景 | 推荐设置方式 | 注意事项 |
 |---|---|---|
 | **默认开箱（推荐，无需手填）** | 保持默认 **「自动（推荐）」**，软件自动按 **① 直连 → ② 系统/环境代理 → ③ 备用代理 → ④ 自动查找本机/宿主机运行中的代理端口（34 个常用端口 + Windows 监听端口兜底）** 顺序择优并自动填入，可随时点 **「自动检测网络」** 刷新 | 本机、局域网与国内主流网盘默认直连；若直连与本机代理均不通，状态栏会显橙色 **「未检测到代理」** 提醒开启代理软件 |
-| **同步容器统一中继（47839 端口）** | 设置页只保留唯一「外网刮削与更新代理」，一键部署的 Amane / MetaTube / Javinizer 容器默认通过内建代理中继（`http://host.docker.internal:47839`）联网 | 修改或自动发现代理后**容器立刻热生效**，无需在代理软件开启局域网共享，也无需删容器重建；旧容器点一次「启动容器」即自动升级 `.env` |
+| **同步容器统一中继（47839 端口）** | 设置页只保留唯一「外网刮削与更新代理」，一键部署的 Amane / MetaTube 容器默认通过内建代理中继（`http://host.docker.internal:47839`）联网 | 修改或自动发现代理后**容器立刻热生效**，无需在代理软件开启局域网共享，也无需删容器重建；旧容器点一次「启动容器」即自动升级 `.env` |
 | **代理在局域网另一台设备上** | 在代理所在设备开启 **「允许局域网连接（Allow LAN）」**；在 LMM「备用 / 自动发现代理地址」填入 **`http://<代理设备局域网IP>:<HTTP端口>`**（裸写 `IP:端口` 会自动补全 `http://`） | 只填 `http://` 或 `https://`，**不支持 `socks5://`** |
 
 ---
@@ -150,35 +150,35 @@
 
 ---
 
-### 3. 一键部署 Amane + MetaTube + Javinizer-Go 刮削器（Windows & NAS）
+### 3. 一键部署 Amane + MetaTube 刮削器（Windows & NAS）
 
-> Windows 桌面端与飞牛 NAS 一键部署均支持同时创建 **Amane + MetaTube + Javinizer-Go** 三个独立容器（统一放入独立的 `lmm-scraper` 项目），自动检测并顺延被占用的宿主机端口、自动经 `47839` 统一中继联网并回填地址与 Token。
+> Windows 桌面端与飞牛 NAS 一键部署均支持同时创建 **Amane + MetaTube** 两个独立容器（统一放入独立的 `lmm-scraper` 项目），自动检测并顺延被占用的宿主机端口、自动经 `47839` 统一中继联网并回填地址与 Token。
 
-**Amane**（多源增强刮削与演员 / 高画质图补全）、**MetaTube**（高速备用刮削后端）与 **Javinizer-Go**（多站聚合：元数据、演员、封面与预览图）均作为独立容器运行，**不要放进 LMM 安装目录或 `plugins` 文件夹**——LMM 升级或卸载不会丢失它们的配置和数据，平时不用也能按需启停。默认端口：**Amane `18086`、MetaTube `8080`、Javinizer-Go `8765`**。
+**Amane**（多源增强刮削与演员 / 高画质图补全）与 **MetaTube**（高速备用刮削后端）均作为独立容器运行，**不要放进 LMM 安装目录或 `plugins` 文件夹**——LMM 升级或卸载不会丢失它们的配置和数据，平时不用也能按需启停。默认端口：**Amane `18086`、MetaTube `8080`**。
 
 > [!NOTE]
-> **关于新版本升级**：LMM 主程序内的「检查更新」只检查 LMM 本身的发布版本（Windows 桌面本地模式支持「一键更新」：沿用代理下载官方安装包 → 校验 SHA-256 → 自动覆盖安装）；一键部署的 Amane（`ghcr.io/sqzw-x/amane:latest`）、MetaTube（`ghcr.io/metatube-community/metatube-server:latest`）与 Javinizer-Go（`ghcr.io/javinizer/javinizer-go:latest`）均跟踪 `:latest` 最新标签，可在 LMM 一键卡片里点击 **「更新镜像」** 拉新。
+> **关于新版本升级**：LMM 主程序内的「检查更新」只检查 LMM 本身的发布版本（Windows 桌面本地模式支持「一键更新」：沿用代理下载官方安装包 → 校验 SHA-256 → 自动覆盖安装）；一键部署的 Amane（`ghcr.io/sqzw-x/amane:latest`）与 MetaTube（`ghcr.io/metatube-community/metatube-server:latest`）均跟踪 `:latest` 最新标签，可在 LMM 一键卡片里点击 **「更新镜像」** 拉新。
 
 #### 场景 A：Windows 纯电脑端（Docker Desktop 最傻瓜化）
 1. 在电脑上安装并启动 [**Docker Desktop**](https://www.docker.com/products/docker-desktop/)。
    - 如果本机已部署过刮削服务、但 Docker Desktop 没启动，**纯桌面本地模式首页会显示提示条和「一键启动 Docker」按钮**，点一下软件会自动启动并等待 Docker 就绪；也可在插件中心点 **「一键启动 Docker Desktop」**。
 2. 打开 LMM **「设置 → 插件中心 → 本机同步服务部署」**：
-   - 默认端口为 Amane `18086`、MetaTube `8080`、Javinizer-Go `8765`；若本机端口被占用或落在系统保留段内会自动顺延并回填。
-   - 无需单独填写容器代理——三个容器默认接入内建统一中继 `http://host.docker.internal:47839`，自动跟随上方「外网刮削与更新代理」热生效。
-   - 点击 **「一键安装并接入」**，稍候片刻软件会自动创建容器、初始化并读取 Amane / Javinizer Token 并等待接口就绪，回填 `http://127.0.0.1:<端口>/` 与 Token 并自动保存接入。
+   - 默认端口为 Amane `18086`、MetaTube `8080`；若本机端口被占用或落在系统保留段内会自动顺延并回填。
+   - 无需单独填写容器代理——两个容器默认接入内建统一中继 `http://host.docker.internal:47839`，自动跟随上方「外网刮削与更新代理」热生效。
+   - 点击 **「一键安装并接入」**，稍候片刻软件会自动创建容器、初始化并读取 Amane Token 并等待接口就绪，回填 `http://127.0.0.1:<端口>/` 与 Token 并自动保存接入。
    - 后续随时可在同一张卡片里点击 **启动 / 停止 / 重启 / 更新镜像 / 移除容器**（或导入 `.tar` 离线镜像）。
 
 #### 场景 B：飞牛 fnOS NAS 端（全新一键部署！）
-1. 在网页端（或已连上 NAS 的 Windows 桌面端）打开 **「设置 → 插件中心 → 一键部署 NAS 同步服务（Amane + MetaTube + Javinizer）」**。
-2. 默认端口为 Amane `18086`、MetaTube `8080`、Javinizer-Go `8765`（如宿主机端口被其他服务占用，部署或启动时会自动顺延到相邻可用端口并回填）；容器代理自动走统一中继 `http://host.docker.internal:47839`，无需重复填写。
+1. 在网页端（或已连上 NAS 的 Windows 桌面端）打开 **「设置 → 插件中心 → 一键部署 NAS 同步服务（Amane + MetaTube）」**。
+2. 默认端口为 Amane `18086`、MetaTube `8080`（如宿主机端口被其他服务占用，部署或启动时会自动顺延到相邻可用端口并回填）；容器代理自动走统一中继 `http://host.docker.internal:47839`，无需重复填写。
 3. 点击 **「一键部署并接入 NAS 同步服务」**：
-   - 后台会在 NAS 独立创建名为 **`lmm-scraper`** 的 Docker Compose 项目（注意：如果你之前自己建过同名容器 `lmm-amane` / `lmm-metatube` / `lmm-javinizer`，请先删除旧同名容器以免冲突）；
-   - 等接口就绪后**自动获取你的 NAS 局域网 IP 与 Amane / Javinizer API Token**，回填 `http://<NAS_IP>:18086/`、`http://<NAS_IP>:8080/`、`http://<NAS_IP>:8765/` 与 Token 并保存。
+   - 后台会在 NAS 独立创建名为 **`lmm-scraper`** 的 Docker Compose 项目（注意：如果你之前自己建过同名容器 `lmm-amane` / `lmm-metatube`，请先删除旧同名容器以免冲突）；
+   - 等接口就绪后**自动获取你的 NAS 局域网 IP 与 Amane API Token**，回填 `http://<NAS_IP>:18086/`、`http://<NAS_IP>:8080/` 与 Token 并保存。
 
 #### 场景 C：群晖 / 威联通 / 绿联等通用 NAS 手动 Compose 部署
 1. 通用 Docker NAS 在「设置 → 插件中心」可点 **「下载 docker-compose.yml」**（或展开下方完整 YAML 手动新建），在 NAS Docker Compose 新建独立项目 **`lmm-scraper`** 并启动。
-2. 启动几秒后，到项目目录下的 **`<项目路径>/scraper-data/amane-data/token`** 查看生成的一串 Token（若改过数据目录前缀 `<自定义>`，路径为 `<项目路径>/<自定义>/amane-data/token`）；Javinizer 如未自动生成 Token，可在容器终端执行 `javinizer token create` 获取。
-3. 回到 LMM 插件中心展开「Amane 增强同步」「MetaTube 同步服务」和「Javinizer-Go 同步服务」，填入 `http://<NAS_IP>:18086/`、Amane Token、`http://<NAS_IP>:8080/`、`http://<NAS_IP>:8765/` 与 Javinizer Token，点 **「测试同步」** 并保存。
+2. 启动几秒后，到项目目录下的 **`<项目路径>/scraper-data/amane-data/token`** 查看生成的一串 Token（若改过数据目录前缀 `<自定义>`，路径为 `<项目路径>/<自定义>/amane-data/token`）。
+3. 回到 LMM 插件中心展开「Amane 增强同步」和「MetaTube 同步服务」，填入 `http://<NAS_IP>:18086/`、Amane Token 与 `http://<NAS_IP>:8080/`，点 **「测试同步」** 并保存。
 
 <details>
 <summary>手动 Docker Compose YAML 参考模板（与软件默认生成内容一致，推荐项目名：<code>lmm-scraper</code>）</summary>
@@ -212,22 +212,6 @@ services:
       PORT: "8080"
     volumes:
       - ./scraper-data/metatube-data:/config
-
-  javinizer:
-    image: ghcr.io/javinizer/javinizer-go:latest
-    container_name: lmm-javinizer
-    restart: unless-stopped
-    ports:
-      - "8765:8765"
-    environment:
-      JAVINIZER_HOME: /javinizer
-      JAVINIZER_CONFIG: /javinizer/config.yaml
-      JAVINIZER_DB: /javinizer/javinizer.db
-      JAVINIZER_LOG_DIR: /javinizer/logs
-      JAVINIZER_TEMP_DIR: /javinizer/temp
-      JAVINIZER_SETUP_TRUSTED_CIDRS: "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
-    volumes:
-      - ./scraper-data/javinizer-data:/javinizer
 ```
 
 > 如需手工添加容器代理，请同时补齐 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`http_proxy`、`https_proxy`、`NO_PROXY`、`no_proxy` 七个变量；`NO_PROXY` / `no_proxy` 建议包含 `localhost,127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,host.docker.internal`。
@@ -304,5 +288,5 @@ services:
    > 先打开「设置 → 插件中心 → 外网刮削与更新代理」，点 **「自动检测网络」** 查看 4 步探测结果：若状态显示橙色 **「未检测到代理」**，请先在本机或 NAS 启动代理软件（Clash / v2rayN 等）后再测；若代理运行在局域网另一台设备上，请打开代理软件的 **「允许局域网连接」** 并在「备用代理地址」填写 `http://<局域网IP>:<HTTP端口>`（不支持 `socks5://`）。
 5. **Windows 桌面端连接 NAS 报 SSL / 证书不信任？**
    > 按 [第二节](#二windows-桌面端连接-nas可选体验更爽) 下载 `lmm-local-ca.crt`，并务必装入 Windows 的 **「受信任的根证书颁发机构」**（装在「个人」或「当前用户自动选择」里可能会无效）。
-6. **Amane / Javinizer 启动了，不知道 Token 在哪里找？**
-   > 如果在 Windows 或飞牛 NAS 上使用软件内的**一键部署**，系统会自动读取并填入保存，完全不需要手动找 Token；如果是在通用 NAS 上手工用 Compose 启动，Amane Token 在项目目录下的 `scraper-data/amane-data/token` 文件中，Javinizer Token 可在容器终端执行 `javinizer token create` 获取。
+6. **Amane 启动了，不知道 Token 在哪里找？**
+   > 如果在 Windows 或飞牛 NAS 上使用软件内的**一键部署**，系统会自动读取并填入保存，完全不需要手动找 Token；如果是在通用 NAS 上手工用 Compose 启动，Amane Token 在项目目录下的 `scraper-data/amane-data/token` 文件中。

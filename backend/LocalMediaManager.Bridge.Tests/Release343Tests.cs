@@ -196,7 +196,6 @@ public sealed class Release343Tests : IDisposable
         Assert.Contains(parsed.Images, img => img.Type == "Fanart" && img.Url.Contains("dsod118_b.jpg"));
 
         Assert.Contains("Fanart", ProviderCatalog.Get("JavBus").Capabilities);
-        Assert.Equal("Javinizer", ProviderCatalog.Get("Javinizer").Name);
     }
 
     [Fact]
@@ -278,83 +277,6 @@ public sealed class Release343Tests : IDisposable
         Assert.False(MetadataSyncExecutor.Stage1SatisfiesDeepTargets(noDesc, movie, null, overwrite: false, ["Description"]));
         // Complete stage1 -> early stop allowed.
         Assert.True(MetadataSyncExecutor.Stage1SatisfiesDeepTargets(stage1, movie, null, overwrite: false, ["Poster", "Fanart", "Description"]));
-    }
-
-    [Fact]
-    public async Task JavinizerProviderScrapesAndValidatesAuth()
-    {
-        var requests = new List<(HttpMethod Method, string Path, string? Auth)>();
-        var handler = new StubHttpHandler(req =>
-        {
-            requests.Add((req.Method, req.RequestUri!.AbsolutePath + req.RequestUri.Query, req.Headers.Authorization?.ToString()));
-            if (req.RequestUri.AbsolutePath == "/health")
-                return JsonResponse("""{"status":"ok"}""", HttpStatusCode.OK);
-            if (req.RequestUri.AbsolutePath == "/api/v1/movies")
-                return string.IsNullOrEmpty(req.Headers.Authorization?.Parameter)
-                    ? JsonResponse("""{"error":"unauthorized"}""", HttpStatusCode.Unauthorized)
-                    : JsonResponse("""{"items":[]}""", HttpStatusCode.OK);
-            if (req.RequestUri.AbsolutePath == "/api/v1/scrape")
-            {
-                return JsonResponse("""
-                    {
-                      "cached": false,
-                      "movie": {
-                        "code": "IPX-535",
-                        "id": "ipx535",
-                        "display_title": "Sample Javinizer Movie",
-                        "original_title": "Original Title",
-                        "description": "Plot summary",
-                        "release_date": "2024-03-15T00:00:00Z",
-                        "runtime": 120,
-                        "director": "Dir Jav",
-                        "maker": "IdeaPocket",
-                        "label": "IPX",
-                        "series": "Series X",
-                        "rating_score": 4.5,
-                        "poster_url": "https://cdn.example/poster.jpg",
-                        "cover_url": "https://cdn.example/cover.jpg",
-                        "original_poster_url": "https://cdn.example/poster_orig.jpg",
-                        "screenshot_urls": ["https://cdn.example/s1.jpg", "https://cdn.example/s2.jpg"],
-                        "actresses": [{ "japanese_name": "Momo Sakura", "thumb_url": "/img/momo.jpg" }],
-                        "genres": [{ "name": "Drama" }],
-                        "source_url": "https://www.dmm.co.jp/ipx535"
-                      }
-                    }
-                    """, HttpStatusCode.OK);
-            }
-            return new HttpResponseMessage(HttpStatusCode.NotFound);
-        });
-
-        var provider = new JavinizerProvider((_, _) => new HttpClient(handler, disposeHandler: false));
-        var settings = new MetadataProviderContext(SettingsDefaults.Unified.MetaTube, SettingsDefaults.JavBus)
-        {
-            Javinizer = new JavinizerSettingsDto(true, "http://127.0.0.1:8765/", "secret-jav-token", 30, true, true),
-        };
-
-        ProviderConnectionResult okConn = await provider.TestConnectionAsync(settings, CancellationToken.None);
-        Assert.True(okConn.Success);
-
-        ProviderConnectionResult badConn = await provider.TestConnectionAsync(
-            settings with { Javinizer = settings.Javinizer with { ApiToken = "" } },
-            CancellationToken.None);
-        Assert.False(badConn.Success);
-        Assert.Contains("401", badConn.Message);
-
-        IReadOnlyList<MetadataSearchResult> results = await provider.SearchAsync("ipx-535", settings, CancellationToken.None);
-        MetadataSearchResult hit = Assert.Single(results);
-        Assert.Equal("Javinizer", hit.Provider);
-
-        ProviderMetadata? detail = await provider.GetMetadataAsync(hit, settings, CancellationToken.None);
-        Assert.NotNull(detail);
-        Assert.Equal(7200, detail.DurationSeconds);
-        Assert.Equal("2024-03-15", detail.ReleaseDate);
-        Assert.Equal("Dir Jav", detail.Director);
-        Assert.Contains(detail.Images, i => i.Type == "Poster");
-        Assert.Contains(detail.Images, i => i.Type == "Fanart");
-        Assert.Equal(2, detail.Images.Count(i => i.Type == "Preview"));
-        ActorImageMetadata actorImg = Assert.Single(detail.ActorImages!);
-        Assert.Equal("Javinizer", actorImg.Provider);
-        Assert.Equal("http://127.0.0.1:8765/img/momo.jpg", actorImg.ImageUrl);
     }
 
     [Fact]
@@ -520,7 +442,7 @@ public sealed class Release343Tests : IDisposable
     }
 
     [Fact]
-    public async Task SettingsSaveCoordinatorPreservesAndUpdatesJavinizerAndCrawl4AiSecrets()
+    public async Task SettingsSaveCoordinatorPreservesAndUpdatesCrawl4AiSecrets()
     {
         var metadata = new MetadataProviderSettingsService(Database);
         var coordinator = new SettingsSaveCoordinator(
@@ -534,42 +456,33 @@ public sealed class Release343Tests : IDisposable
         UnifiedSettingsDto initial = coordinator.DefaultSettings();
         UnifiedSettingsSaveResult firstSave = await coordinator.SaveAsync(initial with
         {
-            Javinizer = new JavinizerSettingsDto(true, "http://127.0.0.1:8765/", "jav-tok-1", 45, true, true, ApiTokenUpdateRequested: true),
             Crawl4Ai = new Crawl4AiSettingsDto(true, "c4-key-1", 45, 15, true, ApiKeyUpdateRequested: true),
         }, createMissingMediaStorageRoot: true);
-        Assert.Contains("javinizer", firstSave.ChangedFields);
         Assert.Contains("crawl4Ai", firstSave.ChangedFields);
-        Assert.False(firstSave.Settings.Javinizer!.ApiTokenUpdateRequested);
         Assert.False(firstSave.Settings.Crawl4Ai!.ApiKeyUpdateRequested);
 
         // Saving with blank secrets and *UpdateRequested = false must preserve saved secrets.
         UnifiedSettingsSaveResult preserveSave = await coordinator.SaveAsync(firstSave.Settings with
         {
-            Javinizer = firstSave.Settings.Javinizer! with { ApiToken = "", ApiTokenUpdateRequested = false, TimeoutSeconds = 50 },
             Crawl4Ai = firstSave.Settings.Crawl4Ai! with { ApiKey = "", ApiKeyUpdateRequested = false, MaxBatchSize = 25 },
         });
-        Assert.Equal("jav-tok-1", preserveSave.Settings.Javinizer!.ApiToken);
         Assert.Equal("c4-key-1", preserveSave.Settings.Crawl4Ai!.ApiKey);
         Assert.Equal(25, preserveSave.Settings.Crawl4Ai.MaxBatchSize);
 
-        // Saving with Javinizer=null and Crawl4Ai=null preserves saved values rather than resetting.
+        // Saving with Crawl4Ai=null preserves saved values rather than resetting.
         UnifiedSettingsSaveResult nullOmittedSave = await coordinator.SaveAsync(preserveSave.Settings with
         {
-            Javinizer = null,
             Crawl4Ai = null,
             Scan = preserveSave.Settings.Scan with { MinFileSizeMb = preserveSave.Settings.Scan.MinFileSizeMb + 1 },
         });
-        Assert.Equal("jav-tok-1", nullOmittedSave.Settings.Javinizer!.ApiToken);
         Assert.Equal("c4-key-1", nullOmittedSave.Settings.Crawl4Ai!.ApiKey);
         Assert.Equal(25, nullOmittedSave.Settings.Crawl4Ai.MaxBatchSize);
 
         // Explicit clear (*UpdateRequested = true with blank) clears secrets.
         UnifiedSettingsSaveResult clearSave = await coordinator.SaveAsync(preserveSave.Settings with
         {
-            Javinizer = preserveSave.Settings.Javinizer! with { ApiToken = "", ApiTokenUpdateRequested = true },
             Crawl4Ai = preserveSave.Settings.Crawl4Ai! with { ApiKey = "", ApiKeyUpdateRequested = true },
         });
-        Assert.Equal("", clearSave.Settings.Javinizer!.ApiToken);
         Assert.Equal("", clearSave.Settings.Crawl4Ai!.ApiKey);
     }
 

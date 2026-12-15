@@ -451,7 +451,6 @@ public sealed class RuntimeLogService
                     "metadata.network.proxyMode",
                     "metadata.amane.enabled",
                     "metadata.metatube.enabled",
-                    "metadata.javinizer.enabled",
                     "metadata.javbus.enabled",
                     "ai.provider.enabled",
                     "mediaStorage.layoutMode",
@@ -572,16 +571,13 @@ public sealed class RuntimeLogService
                 sb.AppendLine($"状态: {st.State} / stage={st.Stage} / action={st.Action}");
                 sb.AppendLine($"Amane: exists={st.AmaneExists}, running={st.AmaneRunning}, status={st.AmaneStatus}, port={st.AmanePort}, imageExists={st.AmaneImageExists}, tokenReady={st.AmaneTokenReady}");
                 sb.AppendLine($"MetaTube: exists={st.MetaTubeExists}, running={st.MetaTubeRunning}, status={st.MetaTubeStatus}, port={st.MetaTubePort}, imageExists={st.MetaTubeImageExists}");
-                sb.AppendLine($"Javinizer: exists={st.JavinizerExists}, running={st.JavinizerRunning}, status={st.JavinizerStatus}, port={st.JavinizerPort}, imageExists={st.JavinizerImageExists}, init={st.JavinizerInitialized}, tokenReady={st.JavinizerTokenReady}");
                 if (st.MissingImages is { Count: > 0 })
                     sb.AppendLine($"缺失镜像: {string.Join("、", st.MissingImages)}");
-                if (!string.IsNullOrWhiteSpace(st.JavinizerError))
-                    sb.AppendLine($"Javinizer 错误: {RedactText(st.JavinizerError, hideNames)}");
                 if (!string.IsNullOrWhiteSpace(st.Error))
                     sb.AppendLine($"部署错误: {RedactText(st.Error, hideNames)}");
                 sb.AppendLine($"说明: {RedactText(st.Message, hideNames)}");
 
-                foreach (string svc in new[] { "amane", "metatube", "javinizer" }) {
+                foreach (string svc in new[] { "amane", "metatube" }) {
                     sb.AppendLine();
                     sb.AppendLine($"--- fnOS 容器最近 150 行脱敏日志 ({svc}) ---");
                     FnosScraperLogsDto logs = await fnosScraper.GetLogsAsync(svc, 150, token);
@@ -598,7 +594,7 @@ public sealed class RuntimeLogService
             }
         } else if (string.IsNullOrWhiteSpace(desktopSnapshot?.DockerScrapersReport)) {
             sb.AppendLine("当前运行环境为独立 Docker / 无本地 Docker socket 模式（按安全边界不挂载宿主 Docker socket）。");
-            sb.AppendLine("如需排查独立部署的 Amane/MetaTube/Javinizer 容器，请在宿主机查看 `docker compose logs --tail 150` 或通过桌面端/飞牛端导出。");
+            sb.AppendLine("如需排查独立部署的 Amane / MetaTube 容器，请在宿主机查看 `docker compose logs --tail 150` 或通过桌面端/飞牛端导出。");
         }
         return sb.ToString();
     }

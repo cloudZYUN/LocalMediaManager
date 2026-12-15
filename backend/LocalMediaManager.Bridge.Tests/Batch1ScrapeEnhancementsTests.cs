@@ -237,11 +237,13 @@ public sealed class Batch1ScrapeEnhancementsTests : IAsyncLifetime
         Assert.Equal("NoSource", nActor?.AvatarFetchStatus);
         Assert.Equal("TransientFailure", tActor?.AvatarFetchStatus);
 
-        // Next batch only targets TransientFailure (1 actor) and skips InvalidPlaceholder + NoSource.
+        // Next batch retries all missing-avatar real actors (no permanent NoSource/InvalidPlaceholder lockout).
         IReadOnlyList<ActorProfileProviderService.ActorProfileTarget> remaining =
             await service.ReadTargetsAsync(new(AllActors: true), CancellationToken.None);
-        Assert.Single(remaining);
-        Assert.Equal(3, remaining[0].Id);
+        Assert.Equal(3, remaining.Count);
+        Assert.Contains(remaining, r => r.Id == 1);
+        Assert.Contains(remaining, r => r.Id == 2);
+        Assert.Contains(remaining, r => r.Id == 3);
 
         // Explicit per-actor refresh bypasses skip memory and downloads the real avatar once available.
         retryReturnsReal = true;
@@ -287,9 +289,9 @@ public sealed class Batch1ScrapeEnhancementsTests : IAsyncLifetime
             ffmpegSettings: new FfmpegPluginSettingsService(Database));
 
         DiagnosticsOverviewDto overview = await diagnostics.ProbeOverviewAsync(CancellationToken.None);
-        Assert.Equal(7, overview.Items.Count);
+        Assert.Equal(6, overview.Items.Count);
         Assert.Contains(overview.Items, item => item.Key == "MetaTube" && item.Category == "影片来源" && item.Reachable);
-        Assert.Contains(overview.Items, item => item.Key == "Javinizer" && item.Category == "影片来源");
+        Assert.DoesNotContain(overview.Items, item => item.Key == "Javinizer");
         ServiceDiagnosticCardDto javBusCard = Assert.Single(overview.Items, item => item.Key == "JavBus");
         Assert.Equal("VerificationBlocked", javBusCard.Status);
         Assert.Equal("需要验证拦截", javBusCard.StatusLabel);

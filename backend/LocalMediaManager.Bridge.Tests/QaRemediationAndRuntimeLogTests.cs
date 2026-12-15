@@ -204,34 +204,6 @@ public sealed class QaRemediationAndRuntimeLogTests : IDisposable
     }
 
     [Fact]
-    public async Task JavinizerProviderParsesHealthVersionAndDefaultR18Hint()
-    {
-        using var handler = new StubHttpHandler(req => {
-            if (req.RequestUri!.AbsolutePath.EndsWith("/health", StringComparison.Ordinal)) {
-                return new HttpResponseMessage(HttpStatusCode.OK) {
-                    Content = new StringContent("""{"status":"ok","scrapers":["r18dev"],"version":"v1.8.1"}""", Encoding.UTF8, "application/json"),
-                };
-            }
-            return new HttpResponseMessage(HttpStatusCode.OK) {
-                Content = new StringContent("[]", Encoding.UTF8, "application/json"),
-            };
-        });
-        var provider = new JavinizerProvider((_, _) => new HttpClient(handler, disposeHandler: false));
-        var ctx = new MetadataProviderContext(
-            SettingsDefaults.Unified.MetaTube,
-            SettingsDefaults.JavBus,
-            Network: ProviderNetworkSettingsDto.Default) {
-            Amane = SettingsDefaults.Amane,
-            Javinizer = new JavinizerSettingsDto(true, "http://127.0.0.1:8765/", "tok-123", 90, true, true),
-        };
-
-        ProviderConnectionResult res = await provider.TestConnectionAsync(ctx, CancellationToken.None);
-        Assert.True(res.Success);
-        Assert.Contains("v1.8.1", res.Message);
-        Assert.Contains("r18dev", res.Message);
-    }
-
-    [Fact]
     public async Task RuntimeLogServiceExportsEightPartRedactedZipBundle()
     {
         await InitDatabaseAsync();

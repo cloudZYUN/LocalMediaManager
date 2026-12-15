@@ -57,7 +57,7 @@ export function DiagnosticsCardWall({
 
   const loadServiceLogs = async (itemKey: string) => {
     if (logsKey === itemKey) { setLogsKey(''); setLogs(undefined); return }
-    const service = itemKey.toLowerCase().includes('javinizer') ? 'javinizer' : itemKey.toLowerCase().includes('metatube') ? 'metatube' : 'amane'
+    const service = itemKey.toLowerCase().includes('metatube') ? 'metatube' : 'amane'
     setLogsKey(itemKey)
     setLogs(undefined)
     setLogsBusy(true)
@@ -122,7 +122,7 @@ export function DiagnosticsCardWall({
           {(overview?.items ?? []).map((item) => {
             const status = diagnosticStatus(item)
             const keyLower = item.key.toLowerCase()
-            const canShowLogs = keyLower === 'amane' || keyLower === 'metatube' || keyLower === 'javinizer'
+            const canShowLogs = keyLower === 'amane' || keyLower === 'metatube'
             return (
             <Paper
               key={item.key}
@@ -166,7 +166,7 @@ export function DiagnosticsCardWall({
                 <Stack direction="row" spacing={0.25} sx={{ alignItems: 'center' }}>
                   {canShowLogs && <Button size="small" variant="text" onClick={() => void loadServiceLogs(item.key)} sx={{ minWidth: 0, px: 0.6 }}>{logsKey === item.key ? '收起日志' : '查看最近日志'}</Button>}
                   <Button size="small" variant="text" disabled={busy} onClick={runProbe} sx={{ minWidth: 0, px: 0.6 }}>重试</Button>
-                  {onConfigure && (keyLower === 'amane' || keyLower === 'metatube' || keyLower === 'javinizer' || keyLower === 'javbus' || keyLower === 'ffmpeg') && (
+                  {onConfigure && (keyLower === 'amane' || keyLower === 'metatube' || keyLower === 'javbus' || keyLower === 'ffmpeg') && (
                     <Button size="small" variant="text" onClick={() => onConfigure(item.key)} sx={{ minWidth: 0, px: 0.6 }}>
                       设置
                     </Button>

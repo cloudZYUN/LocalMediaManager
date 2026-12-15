@@ -205,11 +205,42 @@ public sealed class FreeWebEnrichClient(
             return;
         }
 
-        // 3. Caribbeancom
-        Match carib = Regex.Match(upper, @"^CARIB-(\d{6}-\d{3})$", RegexOptions.CultureInvariant);
+        // 3. Caribbeancom (prefixed CARIB-052721-001 or bare 052721-001 with '-')
+        Match carib = Regex.Match(upper, @"^(?:CARIB-)?(\d{6}-\d{3})$", RegexOptions.CultureInvariant);
         if (carib.Success)
         {
             FreeDirectLookupHit? hit = await LookupCaribbeancomAsync(upper, carib.Groups[1].Value, network, cancellationToken).ConfigureAwait(false);
+            if (hit is not null)
+                await onHitAsync(hit).ConfigureAwait(false);
+            return;
+        }
+
+        // 3b. Bare underscore uncensored date codes: DDMMYY_NNN (1Pondo / Pacopacomama) or DDMMYY_NN (10Musume)
+        Match bareUnderscore3 = Regex.Match(upper, @"^(\d{6}_\d{3})$", RegexOptions.CultureInvariant);
+        if (bareUnderscore3.Success)
+        {
+            string movieId = bareUnderscore3.Groups[1].Value;
+            foreach ((string host, string studioName, string siteLabel) in new[]
+            {
+                ("www.1pondo.tv", "一本道", "一本道官网 JSON"),
+                ("www.pacopacomama.com", "パコパコママ", "Pacopacomama 官网 JSON"),
+            })
+            {
+                FreeDirectLookupHit? hit = await LookupDugaStyleJsonSiteAsync(
+                    upper, movieId, host, studioName, siteLabel, missingFields.Contains("Preview"), network, cancellationToken).ConfigureAwait(false);
+                if (hit is not null)
+                {
+                    await onHitAsync(hit).ConfigureAwait(false);
+                    return;
+                }
+            }
+            return;
+        }
+        Match bareUnderscore2 = Regex.Match(upper, @"^(\d{6}_\d{2})$", RegexOptions.CultureInvariant);
+        if (bareUnderscore2.Success)
+        {
+            FreeDirectLookupHit? hit = await LookupDugaStyleJsonSiteAsync(
+                upper, bareUnderscore2.Groups[1].Value, "www.10musume.com", "天然むすめ", "天然むすめ官网 JSON", missingFields.Contains("Preview"), network, cancellationToken).ConfigureAwait(false);
             if (hit is not null)
                 await onHitAsync(hit).ConfigureAwait(false);
             return;

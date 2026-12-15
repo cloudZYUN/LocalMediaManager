@@ -19,7 +19,8 @@ public sealed record OrganizerPlanCommand(
     string? UncodedTemplate = null,
     bool UseRenameSettings = false,
     IReadOnlyDictionary<long, string>? CustomFileNames = null,
-    bool? SkipUncodedMovies = null);
+    bool? SkipUncodedMovies = null,
+    bool? PreserveCodeSuffix = null);
 
 public sealed record OrganizerItem(
     long MovieId,
@@ -132,7 +133,9 @@ public sealed class FileOrganizerService(
         string listSep = NormalizeSeparator(input.ListSeparator ?? (input.UseRenameSettings ? savedSettings.ListSeparator : " - "));
         bool trimTitle = input.TrimTitle ?? (input.UseRenameSettings ? savedSettings.TrimTitle : true);
         bool skipUncoded = input.SkipUncodedMovies ?? (input.UseRenameSettings && savedSettings.SkipUncodedMovies);
+        bool preserveCodeSuffix = input.PreserveCodeSuffix ?? (input.UseRenameSettings ? savedSettings.PreserveCodeSuffix : true);
         bool useUncodedCleaning = input.UseRenameSettings || !string.IsNullOrWhiteSpace(input.UncodedTemplate);
+        RenameSettingsDto effectiveSettings = savedSettings with { PreserveCodeSuffix = preserveCodeSuffix };
 
         string? destination = string.IsNullOrWhiteSpace(input.DestinationDirectory)
             ? null : Path.GetFullPath(input.DestinationDirectory.Trim());
@@ -154,7 +157,7 @@ public sealed class FileOrganizerService(
                 trimTitle,
                 skipUncoded,
                 useUncodedCleaning,
-                savedSettings,
+                effectiveSettings,
                 input.CustomFileNames,
                 cancellationToken);
         }
@@ -269,7 +272,9 @@ public sealed class FileOrganizerService(
         string listSep = NormalizeSeparator(input.Plan.ListSeparator ?? (input.Plan.UseRenameSettings ? savedSettings.ListSeparator : " - "));
         bool trimTitle = input.Plan.TrimTitle ?? (input.Plan.UseRenameSettings ? savedSettings.TrimTitle : true);
         bool skipUncoded = input.Plan.SkipUncodedMovies ?? (input.Plan.UseRenameSettings && savedSettings.SkipUncodedMovies);
+        bool preserveCodeSuffix = input.Plan.PreserveCodeSuffix ?? (input.Plan.UseRenameSettings ? savedSettings.PreserveCodeSuffix : true);
         bool useUncodedCleaning = input.Plan.UseRenameSettings || !string.IsNullOrWhiteSpace(input.Plan.UncodedTemplate);
+        RenameSettingsDto effectiveSettings = savedSettings with { PreserveCodeSuffix = preserveCodeSuffix };
         string? destination = string.IsNullOrWhiteSpace(input.Plan.DestinationDirectory)
             ? null : Path.GetFullPath(input.Plan.DestinationDirectory.Trim());
 
@@ -287,7 +292,7 @@ public sealed class FileOrganizerService(
                 trimTitle,
                 skipUncoded,
                 useUncodedCleaning,
-                savedSettings,
+                effectiveSettings,
                 customFileNames: null,
                 cancellationToken).ConfigureAwait(false);
         }
@@ -1225,10 +1230,34 @@ public sealed class FileOrganizerService(
         var customActors = new List<CustomActorMatchInfo>();
         if (hasActorSource && useUncodedCleaning) {
             await using SqliteCommand customCmd = c.CreateCommand();
-            customCmd.CommandText = "SELECT Id, Name, COALESCE(Alias,'') FROM Actors WHERE Id>0 AND Source='User'";
+            string hasStdExpr = hasLibrariesTable
+                ? $"""
+                   EXISTS(
+                       SELECT 1 FROM MovieActors ma
+                         JOIN Movies m ON m.Id=ma.MovieId
+                         JOIN MediaFiles mf ON mf.MovieId=m.Id AND mf.IsPrimary=1 AND mf.MediaType='Video' AND COALESCE(mf.ExistsState,'')<>'Missing'
+                         JOIN Libraries l ON l.Id=mf.LibraryId AND COALESCE(l.IsEnabled,1)=1
+                        WHERE ma.ActorId=a.Id AND {libTypeExpr}='Standard' AND COALESCE(trim(m.Code),'')<>''
+                   )
+                   """
+                : "0";
+            customCmd.CommandText = $"SELECT a.Id, a.Name, COALESCE(a.Alias,''), {hasStdExpr} FROM Actors a WHERE a.Id>0 AND a.Source='User'";
             await using SqliteDataReader r = await customCmd.ExecuteReaderAsync(token);
             while (await r.ReadAsync(token)) {
-                customActors.Add(new(r.GetInt64(0), r.GetString(1), ActorCatalogService.SplitAliases(r.GetString(2)), true));
+                long actorId = r.GetInt64(0);
+                string actorName = r.GetString(1).Trim();
+                string[] rawAliases = ActorCatalogService.SplitAliases(r.GetString(2));
+                bool hasStdCoded = !r.IsDBNull(3) && r.GetInt64(3) == 1;
+                if (ActorCatalogService.IsLikelyPollutedAliasSet(actorName, ActorCatalogService.CanonicalKey(actorName), rawAliases))
+                    rawAliases = [];
+                bool primaryHasCjk = actorName.Any(ch => ch is >= '\u3040' and <= '\u30FF' or >= '\u3400' and <= '\u4DBF' or >= '\u4E00' and <= '\u9FFF');
+                string[] safeAliases = rawAliases
+                    .Where(a => ActorNameSanitizer.IsSafeTokenForUncodedMatch(a)
+                        && (!hasStdCoded || !primaryHasCjk || !a.All(ch => ch < 128)))
+                    .ToArray();
+                if (!ActorNameSanitizer.IsSafeTokenForUncodedMatch(actorName) && safeAliases.Length == 0)
+                    continue;
+                customActors.Add(new(actorId, actorName, safeAliases, true));
             }
         }
 
@@ -1400,10 +1429,12 @@ public sealed class FileOrganizerService(
                 || codedTemplate.Contains("{VID}", StringComparison.OrdinalIgnoreCase);
             bool codedTemplateHasLabel = codedTemplate.Contains("{Label}", StringComparison.OrdinalIgnoreCase);
 
-            // Precompute tentative coded stems so mixed editions without {Label} only append
-            // Chinese fallback (-无码/-AI破解/-有码) when preserved English suffixes (-UC/-C/-U) do not already disambiguate them.
+            bool preserveCodeSuffix = settings.PreserveCodeSuffix;
+
+            // Precompute tentative coded stems so mixed editions / mixed subtitles without {Label} only append
+            // Chinese fallback (-无码/-AI破解/-有码/-字幕) when preserved suffixes do not already disambiguate them.
             var tentativeCodedBaseById = new Dictionary<long, string>(files.Count);
-            if ((isCoded || !useUncodedCleaning) && files.Count > 1 && hasMixedEditions && !codedTemplateHasLabel) {
+            if ((isCoded || !useUncodedCleaning) && files.Count > 1 && (hasMixedEditions || hasMixedSubtitles) && !codedTemplateHasLabel) {
                 foreach (MediaFileRow candidateFile in files) {
                     if (customFileNames is not null && customFileNames.TryGetValue(candidateFile.Id, out string? ov) && !string.IsNullOrWhiteSpace(ov))
                         continue;
@@ -1412,7 +1443,8 @@ public sealed class FileOrganizerService(
                     bool fHasSub = hasSubtitleByFileId.GetValueOrDefault(candidateFile.Id);
                     RenameValues fValues = values with { Labels = BuildFileSpecificLabels(values.Labels, fEditionTag, fHasSub, hasMixedEditions, hasMixedSubtitles) };
                     string fPartToken = partTokenByFileId.GetValueOrDefault(candidateFile.Id, string.Empty);
-                    string fCodeSuffix = codeEditionSuffixByFileId.GetValueOrDefault(candidateFile.Id, string.Empty) + (codedTemplateHasCode ? fPartToken : string.Empty);
+                    string fEditionSuffix = preserveCodeSuffix ? codeEditionSuffixByFileId.GetValueOrDefault(candidateFile.Id, string.Empty) : string.Empty;
+                    string fCodeSuffix = fEditionSuffix + (codedTemplateHasCode ? fPartToken : string.Empty);
                     string fBase = ApplyTemplate(codedTemplate, fValues, informationSeparator, listSeparator, trimTitle, fFolder, codedTemplateHasCode ? fCodeSuffix : null);
                     tentativeCodedBaseById[candidateFile.Id] = fBase;
                 }
@@ -1420,6 +1452,11 @@ public sealed class FileOrganizerService(
             var collidingMixedBases = tentativeCodedBaseById
                 .GroupBy(kv => kv.Value, StringComparer.OrdinalIgnoreCase)
                 .Where(g => g.Select(kv => editionKeyByFileId.GetValueOrDefault(kv.Key, string.Empty)).Distinct(StringComparer.Ordinal).Count() > 1)
+                .Select(g => g.Key)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var collidingSubtitleBases = tentativeCodedBaseById
+                .GroupBy(kv => kv.Value, StringComparer.OrdinalIgnoreCase)
+                .Where(g => g.Select(kv => hasSubtitleByFileId.GetValueOrDefault(kv.Key)).Distinct().Count() > 1)
                 .Select(g => g.Key)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
@@ -1430,7 +1467,7 @@ public sealed class FileOrganizerService(
                 int assignedPart = partNumberByFileId.GetValueOrDefault(file.Id, 0);
                 string partToken = partTokenByFileId.GetValueOrDefault(file.Id, assignedPart > 0 ? $"-part{assignedPart}" : string.Empty);
                 string partSuffix = assignedPart > 0 ? $"-part{assignedPart}" : string.Empty;
-                string fileCodeEditionSuffix = isCoded ? codeEditionSuffixByFileId.GetValueOrDefault(file.Id, string.Empty) : string.Empty;
+                string fileCodeEditionSuffix = (isCoded && preserveCodeSuffix) ? codeEditionSuffixByFileId.GetValueOrDefault(file.Id, string.Empty) : string.Empty;
                 string? fileEditionTag = editionTagByFileId.GetValueOrDefault(file.Id);
                 bool fileHasSubtitle = hasSubtitleByFileId.GetValueOrDefault(file.Id);
                 RenameValues fileValues = files.Count > 1 && (hasMixedEditions || hasMixedSubtitles)
@@ -1490,6 +1527,12 @@ public sealed class FileOrganizerService(
                             && !baseName.Contains(fallbackTag, StringComparison.OrdinalIgnoreCase)) {
                             baseName = $"{baseName}-{fallbackTag}";
                         }
+                    }
+                    if (files.Count > 1 && hasMixedSubtitles && !codedTemplateHasLabel
+                        && fileHasSubtitle
+                        && collidingSubtitleBases.Contains(tentativeCodedBaseById.GetValueOrDefault(file.Id, baseName))
+                        && !baseName.Contains("字幕", StringComparison.OrdinalIgnoreCase)) {
+                        baseName = $"{baseName}-字幕";
                     }
                     string tailExtension = codedTemplateHasCode ? ext : (partToken + ext);
                     string finalFileName = UncodedTitleCleaner.ClampUtf8Bytes(baseName, tailExtension, 240);
@@ -1901,11 +1944,15 @@ public sealed class FileOrganizerService(
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex HeadUTokenRegex = new(
-        @"^[-_.\s]*U(?=$|[^A-Za-z0-9])(?!-(?!(?:C|UC|CU|HD|FHD|UHD|SD|4K|2K|8K|VR|AI|CD|PART|DISC|DISK)(?=$|[^A-Za-z0-9]))[A-Za-z]{2,})",
+        @"^[-_.\s]*U(?=$|[^A-Za-z0-9])(?!-(?!(?:C|CH|CHS|CHT|SUB|UC|CU|UNC|LEAK|LTX(?:MAX)?|LXT|UMR|PJ|RESTORED|HD|FHD|UHD|SD|4K|2K|8K|VR|AI|CD|PART|DISC|DISK)(?=$|[^A-Za-z0-9]))[A-Za-z]{2,})",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex HeadCTokenRegex = new(
-        @"^[-_.\s]*C(?=$|[^A-Za-z0-9])(?!\s*(?:カップ|罩杯|cup(?![A-Za-z])))",
+        @"^[-_.\s]*(?:CHS|CHT|CH|SUB|C)(?=$|[^A-Za-z0-9])(?!\s*(?:カップ|罩杯|cup(?![A-Za-z])))",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex HeadCrackedOrExtraEditionTokenRegex = new(
+        @"^[-_.\s]*(?<tok>LTXMAX|LTX|LXT|UMR|PJ|RESTORED|UNC|LEAK)(?=$|[^A-Za-z0-9])",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex HeadKeywordPartTokenRegex = new(
@@ -1982,6 +2029,7 @@ public sealed class FileOrganizerService(
 
         bool hasU = false;
         bool hasC = false;
+        var extraEditionTokens = new List<string>();
         int? partNumber = null;
         string partToken = string.Empty;
         bool isLegacyTail = false;
@@ -1994,6 +2042,14 @@ public sealed class FileOrganizerService(
                     hasU = true;
                     hasC = true;
                     remaining = remaining[ucMatch.Length..];
+                    continue;
+                }
+                Match extraEditionMatch = HeadCrackedOrExtraEditionTokenRegex.Match(remaining);
+                if (extraEditionMatch.Success) {
+                    string tok = extraEditionMatch.Groups["tok"].Value.ToUpperInvariant();
+                    if (!extraEditionTokens.Contains(tok, StringComparer.OrdinalIgnoreCase))
+                        extraEditionTokens.Add(tok);
+                    remaining = remaining[extraEditionMatch.Length..];
                     continue;
                 }
                 Match uMatch = HeadUTokenRegex.Match(remaining);
@@ -2063,7 +2119,11 @@ public sealed class FileOrganizerService(
             }
         }
 
-        string editionSuffix = (hasU && hasC) ? "-UC" : hasU ? "-U" : hasC ? "-C" : string.Empty;
+        string ucSuffix = (hasU && hasC) ? "-UC" : hasU ? "-U" : hasC ? "-C" : string.Empty;
+        string extraSuffix = extraEditionTokens.Count > 0
+            ? string.Concat(extraEditionTokens.Select(t => "-" + t))
+            : string.Empty;
+        string editionSuffix = ucSuffix + extraSuffix;
         return new(editionSuffix, partToken, partNumber, isLegacyTail, isLetterPart);
     }
 
@@ -2088,6 +2148,10 @@ public sealed class FileOrganizerService(
             if (!string.IsNullOrWhiteSpace(origStem) && TrySliceCodeTail(origStem, movieCode, out _)) {
                 CodeDecorationInfo orig = ParseStemDecorations(origStem, movieCode, treatLetterAsPart);
                 if (string.IsNullOrEmpty(editionSuffix) && !string.IsNullOrEmpty(orig.EditionSuffix))
+                    editionSuffix = orig.EditionSuffix;
+                else if (!string.IsNullOrEmpty(orig.EditionSuffix)
+                    && orig.EditionSuffix.Length > editionSuffix.Length
+                    && orig.EditionSuffix.StartsWith(editionSuffix + "-", StringComparison.OrdinalIgnoreCase))
                     editionSuffix = orig.EditionSuffix;
                 if (orig.PartNumber is int origPart
                     && ((partNumber is null && dbPartIndex == origPart)
@@ -2123,6 +2187,8 @@ public sealed class FileOrganizerService(
                 while (rem.Length > 0) {
                     Match uc = HeadUcTokenRegex.Match(rem);
                     if (uc.Success) { rem = rem[uc.Length..]; continue; }
+                    Match extraEd = HeadCrackedOrExtraEditionTokenRegex.Match(rem);
+                    if (extraEd.Success) { rem = rem[extraEd.Length..]; continue; }
                     Match u = HeadUTokenRegex.Match(rem);
                     if (u.Success) { rem = rem[u.Length..]; continue; }
                     Match letter = HeadLetterPartTokenRegex.Match(rem);
@@ -2206,10 +2272,14 @@ public sealed class FileOrganizerService(
             CodeDecorationInfo deco = parsedById[file.Id];
             bool letterPartOverridesCSubtitle = deco.IsLetterPart && string.Equals(deco.PartToken, "-C", StringComparison.OrdinalIgnoreCase) && !stored.Contains("字幕", StringComparison.Ordinal);
 
-            bool isUncensored = detected.IsUncensored || deco.EditionSuffix is "-UC" or "-U" || stored.Contains("无码", StringComparison.Ordinal);
-            bool isCracked = !isUncensored && (detected.IsCracked || stored.Contains("AI-破解", StringComparison.OrdinalIgnoreCase) || stored.Contains("破解", StringComparison.Ordinal));
+            bool hasUncSuffix = HasEditionSuffixToken(deco.EditionSuffix, "UC", "U", "UNC", "LEAK");
+            bool hasCrackedSuffix = HasEditionSuffixToken(deco.EditionSuffix, "LTX", "LTXMAX", "LXT", "UMR", "PJ", "RESTORED");
+            bool hasSubSuffix = HasEditionSuffixToken(deco.EditionSuffix, "UC", "C");
+
+            bool isUncensored = detected.IsUncensored || hasUncSuffix || stored.Contains("无码", StringComparison.Ordinal);
+            bool isCracked = !isUncensored && (detected.IsCracked || hasCrackedSuffix || stored.Contains("AI-破解", StringComparison.OrdinalIgnoreCase) || stored.Contains("破解", StringComparison.Ordinal));
             bool isCensored = !isUncensored && !isCracked && (detected.IsCensored || stored.Contains("有码", StringComparison.Ordinal) || movieMarkedCensored);
-            bool hasSubtitle = (!letterPartOverridesCSubtitle && detected.HasSubtitle) || deco.EditionSuffix is "-UC" or "-C" || stored.Contains("字幕", StringComparison.Ordinal);
+            bool hasSubtitle = (!letterPartOverridesCSubtitle && detected.HasSubtitle) || hasSubSuffix || stored.Contains("字幕", StringComparison.Ordinal);
 
             string key = isUncensored ? "uncensored"
                 : isCracked ? "cracked"
@@ -2261,6 +2331,19 @@ public sealed class FileOrganizerService(
         }
 
         return (editionKeyById, editionTagById, hasSubById, hasMixedEditions, hasMixedSubtitles, partById, partTokenById, codeSuffixById);
+    }
+
+    private static bool HasEditionSuffixToken(string? editionSuffix, params string[] tokens)
+    {
+        if (string.IsNullOrWhiteSpace(editionSuffix)) return false;
+        string[] parts = editionSuffix.Split('-', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        foreach (string part in parts) {
+            foreach (string token in tokens) {
+                if (part.Equals(token, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+        }
+        return false;
     }
 
     private static string BuildFileSpecificLabels(

@@ -88,7 +88,7 @@ import { actorAvatarUrl, invalidateMovieImages, prefetchActorImageTickets, prefe
 import { clientCapabilities } from '@/services/clientPlatform'
 import { formatBytes } from '@/utils/format'
 import { scrollMainTo } from '@/utils/mainScroll'
-import type { ActorRecommendation, AdvancedSearchFilters, FavoriteEntityType, ImageAsset, MovieDetail, NamedItem, OrganizerLaunchResult, OrganizerPreview, SafeDeletePreviewCommand, TagCategory, TagSuggestion, TaskItem, VideoSubtitleTrack } from '@/types/media'
+import type { AdvancedSearchFilters, FavoriteEntityType, ImageAsset, MovieDetail, NamedItem, OrganizerLaunchResult, OrganizerPreview, SafeDeletePreviewCommand, TagCategory, TagSuggestion, TaskItem, VideoSubtitleTrack } from '@/types/media'
 import type { AiProviderStatus, RenameSettings } from '@/types/settings'
 import type { MovieWallDisplaySettings } from '@/components/workspace/movieWallDisplay'
 
@@ -1185,7 +1185,6 @@ export default function MovieDetailPage() {
   const [actorOptions, setActorOptions] = useState<NamedItem[]>([])
   const [selectedActors, setSelectedActors] = useState<NamedItem[]>([])
   const [actorSearch, setActorSearch] = useState('')
-  const [movieActorRecs, setMovieActorRecs] = useState<ActorRecommendation[]>([])
   const [creatingInlineActor, setCreatingInlineActor] = useState(false)
   const [savingActors, setSavingActors] = useState(false)
 
@@ -1948,7 +1947,7 @@ export default function MovieDetailPage() {
     },
     (task) => setSyncTask(task),
   )
-  const syncMetadata = (source?: 'Amane' | 'MetaTube' | 'Javinizer' | 'JavBus') => {
+  const syncMetadata = (source?: 'Amane' | 'MetaTube' | 'JavBus') => {
     setSyncMenuAnchor(null)
     if (!movie) return
     const targetId = movie.id
@@ -2247,11 +2246,7 @@ export default function MovieDetailPage() {
     setSelectedActors(movie.actors ?? [])
     setActorOptions(movie.actors ?? [])
     setActorSearch('')
-    setMovieActorRecs([])
     setActorDialog(true)
-    void bridge.actorRecommendations(movie.id, 12)
-      .catch(() => [])
-      .then((recs) => setMovieActorRecs(recs))
   }
   const addQuickActor = async (name: string, existingId?: number) => {
     const cleanName = name.trim()
@@ -2260,7 +2255,6 @@ export default function MovieDetailPage() {
       const next = { id: existingId, name: cleanName }
       setSelectedActors(curr => curr.some(a => a.id === existingId) ? curr : [...curr, next])
       setActorOptions(curr => curr.some(a => a.id === existingId) ? curr : [next, ...curr])
-      setMovieActorRecs(curr => curr.filter(r => r.name !== name))
       if (actorSearch.trim().toLowerCase() === cleanName.toLowerCase()) setActorSearch('')
       return
     }
@@ -2270,7 +2264,6 @@ export default function MovieDetailPage() {
       const next = { id: created.id, name: cleanName }
       setSelectedActors(curr => curr.some(a => a.id === created.id) ? curr : [...curr, next])
       setActorOptions(curr => curr.some(a => a.id === created.id) ? curr : [next, ...curr])
-      setMovieActorRecs(curr => curr.filter(r => r.name.toLowerCase() !== cleanName.toLowerCase()))
       if (actorSearch.trim().toLowerCase() === cleanName.toLowerCase()) setActorSearch('')
       setNotice(created.message)
     } catch (reason) {
@@ -2995,13 +2988,28 @@ export default function MovieDetailPage() {
                 }
               >
                 <Typography variant="body2" sx={{ fontWeight: 750, overflowWrap: 'anywhere' }}>
-                  上次同步：{movie.lastSyncFailure.provider ? `${movie.lastSyncFailure.provider} · ` : ''}{movie.lastSyncFailure.label}
+                  上次同步：{movie.lastSyncFailure.provider ? `${({ Composite: '多源聚合', Auto: '自动选择' }[movie.lastSyncFailure.provider] ?? movie.lastSyncFailure.provider)} · ` : ''}{movie.lastSyncFailure.label}
                 </Typography>
                 <Typography variant="caption" component="div" color="text.secondary">
                   {[
-                    movie.lastSyncFailure.proxyMode ? `代理模式：${movie.lastSyncFailure.proxyMode}` : '',
+                    movie.lastSyncFailure.proxyMode ? `代理模式：${({ System: '自动 / 系统代理', Manual: '手动代理', Direct: '直连' }[movie.lastSyncFailure.proxyMode] ?? movie.lastSyncFailure.proxyMode)}` : '',
                     movie.lastSyncFailure.httpStatus ? `HTTP ${movie.lastSyncFailure.httpStatus}` : '',
-                    movie.lastSyncFailure.category ? `分类：${movie.lastSyncFailure.category}` : '',
+                    movie.lastSyncFailure.category ? `分类：${({
+                      InvalidNumber: '番号无法识别',
+                      GeoRestricted: '地域受限',
+                      FieldUnsupported: '字段不支持',
+                      ProxyError: '代理异常',
+                      Timeout: '请求超时',
+                      ConnectionRefused: '连接被拒绝',
+                      DnsError: '域名解析失败',
+                      TlsError: '证书 / TLS 异常',
+                      Http5xx: '上游服务异常',
+                      VerificationBlocked: '需要验证',
+                      RateLimited: '频率受限',
+                      WriteError: '本地写入失败',
+                      NotFound: '未收录',
+                      ServiceError: '服务异常',
+                    }[movie.lastSyncFailure.category] ?? movie.lastSyncFailure.category)}` : '',
                   ].filter(Boolean).join(' · ')}
                 </Typography>
                 <Typography variant="caption" component="div" color="text.secondary">
@@ -3650,30 +3658,6 @@ export default function MovieDetailPage() {
       <DialogTitle>编辑演员关系</DialogTitle>
       <DialogContent dividers>
         <Stack spacing={1.25}>
-          {movieActorRecs.filter(rec => !selectedActors.some(a => a.id === rec.existingActorId || a.name.toLowerCase() === rec.name.toLowerCase())).length > 0 && (
-            <Paper variant="outlined" sx={{ p: 1.25, borderRadius: 2 }}>
-              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', fontWeight: 800, mb: 0.75 }}>
-                库内识别推荐（点击一键关联或新建自定义演员）
-              </Typography>
-              <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
-                {movieActorRecs
-                  .filter(rec => !selectedActors.some(a => a.id === rec.existingActorId || a.name.toLowerCase() === rec.name.toLowerCase()))
-                  .map(rec => (
-                    <Tooltip key={`${rec.source}:${rec.name}`} title={rec.sourceLabel}>
-                      <Chip
-                        size="small"
-                        clickable
-                        color={rec.existingActorId ? 'success' : 'primary'}
-                        variant="outlined"
-                        disabled={creatingInlineActor}
-                        label={rec.existingActorId ? `＋ 关联已有：${rec.name}` : `＋ 推荐新建并添加：${rec.name}`}
-                        onClick={() => void addQuickActor(rec.name, rec.existingActorId)}
-                      />
-                    </Tooltip>
-                  ))}
-              </Box>
-            </Paper>
-          )}
           <Autocomplete<ActorAutocompleteOption, true, false, true>
             multiple
             freeSolo

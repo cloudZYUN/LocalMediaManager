@@ -63,20 +63,13 @@ public sealed class FnosScraperDeployServiceTests : IDisposable
             amaneStatus = "running",
             amaneTokenReady = true,
             metaTubeExists = true,
-            metaTubeRunning = true,
-            metaTubeStatus = "running",
-            javinizerPort = 8765,
-            javinizerExists = false,
-            javinizerRunning = false,
-            javinizerStatus = "未创建",
+            metaTubeRunning = false,
+            metaTubeStatus = "未创建",
             amaneImageExists = true,
-            metaTubeImageExists = true,
-            javinizerImageExists = false,
+            metaTubeImageExists = false,
             composeOutdated = true,
-            missingImages = new[] { "Javinizer" },
-            missingServices = new[] { "Javinizer" },
-            javinizerInitialized = true,
-            javinizerTokenReady = true,
+            missingImages = new[] { "MetaTube" },
+            missingServices = new[] { "MetaTube" },
             configuredProxy = "",
             message = "running",
             error = "",
@@ -90,11 +83,10 @@ public sealed class FnosScraperDeployServiceTests : IDisposable
                 action = "pull",
                 requestId = "failed-req",
                 updatedAt = 123450,
-                serviceDiagnostics = new Dictionary<string, string> { ["javinizer"] = "pull failed" },
+                serviceDiagnostics = new Dictionary<string, string> { ["metatube"] = "pull failed" },
             },
         }));
         await File.WriteAllTextAsync(Path.Combine(runDir, "scraper-amane-token"), "token-abc-123\n");
-        await File.WriteAllTextAsync(Path.Combine(runDir, "scraper-javinizer-token"), "jvz-tok-456\n");
 
         var service = new FnosScraperDeployService("/vol1/1000/@appdata/localmediamanager/data", runDir);
         FnosScraperDeployStatusDto dto = await service.GetStatusAsync(false, CancellationToken.None);
@@ -103,23 +95,18 @@ public sealed class FnosScraperDeployServiceTests : IDisposable
         Assert.Equal("succeeded", dto.State);
         Assert.Equal("http://192.168.1.88:18086/", dto.AmaneUrl);
         Assert.Equal("http://192.168.1.88:8080/", dto.MetaTubeUrl);
-        Assert.Equal("http://192.168.1.88:8765/", dto.JavinizerUrl);
         Assert.True(dto.AmaneTokenReady);
         Assert.Equal("", dto.AmaneToken);
-        Assert.True(dto.JavinizerTokenReady);
-        Assert.Equal("", dto.JavinizerToken);
-        (string amaneToken, string javinizerToken) = await service.ReadTokensAsync(CancellationToken.None);
+        string amaneToken = await service.ReadAmaneTokenForSyncAsync(CancellationToken.None);
         Assert.Equal("token-abc-123", amaneToken);
-        Assert.Equal("jvz-tok-456", javinizerToken);
-        Assert.True(dto.JavinizerInitialized);
         Assert.True(dto.ComposeOutdated);
-        Assert.False(dto.JavinizerImageExists);
-        Assert.Equal(["Javinizer"], dto.MissingImages);
-        Assert.Equal(["Javinizer"], dto.MissingServices);
+        Assert.False(dto.MetaTubeImageExists);
+        Assert.Equal(["MetaTube"], dto.MissingImages);
+        Assert.Equal(["MetaTube"], dto.MissingServices);
         Assert.NotNull(dto.LastFailure);
         Assert.Equal("pull timeout", dto.LastFailure!.Error);
         Assert.Equal("pull", dto.LastFailure.Action);
-        Assert.Equal("pull failed", dto.LastFailure.ServiceDiagnostics!["javinizer"]);
+        Assert.Equal("pull failed", dto.LastFailure.ServiceDiagnostics!["metatube"]);
     }
 
     [Fact]

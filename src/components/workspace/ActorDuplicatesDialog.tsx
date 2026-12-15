@@ -49,27 +49,38 @@ const cleanAliasesForDisplay = (name?: string, alias?: string) => {
 }
 const aiDupGroupKey = (group: AiActorDuplicateGroupSuggestion) => `${group.recommendedPrimaryId}:${group.actors.map(a => a.actorId).join(',')}`
 
-export function ActorDuplicatesDialog({
+export interface ActorDuplicatesPanelProps {
+  open: boolean
+  active?: boolean
+  embedded?: boolean
+  mutationEpoch?: number
+  onClose?: () => void
+  onMerged: (remainingRuleGroups: number) => void
+  onNotice: (message: string) => void
+  onError: (message: string) => void
+  onBusyChange?: (busy: boolean) => void
+  initialTotalActors?: number
+}
+
+export function ActorDuplicatesPanel({
   open,
+  active = true,
+  embedded = false,
+  mutationEpoch = 0,
   onClose,
   onMerged,
   onNotice,
   onError,
+  onBusyChange,
   initialTotalActors = 0,
-}: {
-  open: boolean
-  onClose: () => void
-  onMerged: (remainingRuleGroups: number) => void
-  onNotice: (message: string) => void
-  onError: (message: string) => void
-  initialTotalActors?: number
-}) {
+}: ActorDuplicatesPanelProps) {
   const navigate = useNavigate()
   const [dupLoading, setDupLoading] = useState(false)
   const [duplicateGroups, setDuplicateGroups] = useState<ActorDuplicateGroup[]>([])
   const [dupSelectedKeys, setDupSelectedKeys] = useState<Set<string>>(new Set())
   const [dupTargetNames, setDupTargetNames] = useState<Record<string, string>>({})
   const [dupBusy, setDupBusy] = useState(false)
+  const [localError, setLocalError] = useState('')
   const [aiStatus, setAiStatus] = useState<AiProviderStatus>()
   const [aiTask, setAiTask] = useState<AiActorDuplicateTaskSnapshot>()
   const [aiLastFinishedTask, setAiLastFinishedTask] = useState<AiActorDuplicateTaskSnapshot>()
@@ -81,6 +92,11 @@ export function ActorDuplicatesDialog({
   const aiDupTotal = aiTask?.progressTotal || initialTotalActors
   const onErrorRef = useRef(onError)
   onErrorRef.current = onError
+  const loadedEpochRef = useRef(-1)
+
+  useEffect(() => {
+    onBusyChange?.(dupBusy)
+  }, [dupBusy, onBusyChange])
 
   const initDuplicateDialogState = useCallback((list: ActorDuplicateGroup[]) => {
     const selected = new Set<string>()
@@ -112,10 +128,30 @@ export function ActorDuplicatesDialog({
     }
   }, [])
 
-  useEffect(() => {
-    if (!open) return
-    let cancelled = false
+  const loadRuleDuplicates = useCallback(() => {
     setDupLoading(true)
+    setLocalError('')
+    return bridge.actorDuplicates()
+      .then((list) => {
+        setDuplicateGroups(list)
+        initDuplicateDialogState(list)
+      })
+      .catch((reason: Error) => {
+        setLocalError(reason.message)
+        onErrorRef.current(reason.message)
+      })
+      .finally(() => setDupLoading(false))
+  }, [initDuplicateDialogState])
+
+  useEffect(() => {
+    if (!open) {
+      loadedEpochRef.current = -1
+      return
+    }
+    let cancelled = false
+    loadedEpochRef.current = mutationEpoch
+    setDupLoading(true)
+    setLocalError('')
     setAiTask(undefined)
     setAiLastFinishedTask(undefined)
     setAiDupRequestBusy(false)
@@ -125,17 +161,30 @@ export function ActorDuplicatesDialog({
     bridge.aiProviderStatus().then(setAiStatus).catch(() => undefined)
     bridge.getLatestAiActorDuplicates()
       .then((state) => { if (!cancelled) applyAiLatestState(state) })
-      .catch((reason: Error) => { if (!cancelled) onErrorRef.current(reason.message) })
+      .catch((reason: Error) => { if (!cancelled) setLocalError(reason.message) })
     bridge.actorDuplicates()
       .then((list) => {
         if (cancelled) return
         setDuplicateGroups(list)
         initDuplicateDialogState(list)
       })
-      .catch((reason: Error) => { if (!cancelled) onErrorRef.current(reason.message) })
+      .catch((reason: Error) => {
+        if (!cancelled) {
+          setLocalError(reason.message)
+          onErrorRef.current(reason.message)
+        }
+      })
       .finally(() => { if (!cancelled) setDupLoading(false) })
     return () => { cancelled = true }
-  }, [applyAiLatestState, initDuplicateDialogState, open])
+  }, [applyAiLatestState, initDuplicateDialogState, open]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!open || !active) return
+    if (loadedEpochRef.current !== mutationEpoch) {
+      loadedEpochRef.current = mutationEpoch
+      void loadRuleDuplicates()
+    }
+  }, [active, loadRuleDuplicates, mutationEpoch, open])
 
   useEffect(() => {
     if (!open || !isAiTaskActive(aiTask?.status)) return
@@ -211,7 +260,9 @@ export function ActorDuplicatesDialog({
       })
       onMerged(nextRuleGroups.length)
     } catch (reason) {
-      onErrorRef.current(reason instanceof Error ? reason.message : '合并 AI 建议重复演员失败。')
+      const msg = reason instanceof Error ? reason.message : '合并 AI 建议重复演员失败。'
+      setLocalError(msg)
+      onErrorRef.current(msg)
     } finally {
       setDupBusy(false)
     }
@@ -244,32 +295,24 @@ export function ActorDuplicatesDialog({
         ? { ...prev, groups: prev.groups.filter(item => !item.actors.some(a => mergedActorIds.has(a.actorId))) }
         : prev)
       onMerged(remaining.length)
-      if (remaining.length === 0 && !(aiDupResult && aiDupResult.groups.some(item => !item.actors.some(a => mergedActorIds.has(a.actorId))))) {
+      if (!embedded && onClose && remaining.length === 0 && !(aiDupResult && aiDupResult.groups.some(item => !item.actors.some(a => mergedActorIds.has(a.actorId))))) {
         onClose()
       }
     } catch (reason) {
-      onErrorRef.current(reason instanceof Error ? reason.message : '合并重复演员失败。')
+      const msg = reason instanceof Error ? reason.message : '合并重复演员失败。'
+      setLocalError(msg)
+      onErrorRef.current(msg)
     } finally {
       setDupBusy(false)
     }
   }
 
-  return (
-    <Dialog
-      open={open}
-      onClose={() => {
-        if (dupBusy) return
-        onClose()
-      }}
-      fullWidth
-      maxWidth="md"
-    >
-      <DialogTitle>整理疑似重复演员</DialogTitle>
-      <DialogContent dividers>
-        <Stack spacing={1.5}>
-          <Typography variant="body2" color="text.secondary">
-            全库扫描全部演员（含刮削演员与自定义演员），按规范化主名一致、核心名一致、双向别名互指（默认勾选）以及完整名/空别名单向指向（默认不勾选）检测，避免短昵称误合并。
-          </Typography>
+  const body = (
+    <Stack spacing={1.5}>
+      {localError && <Alert severity="error" onClose={() => setLocalError('')}>{localError}</Alert>}
+      <Typography variant="body2" color="text.secondary">
+        全库扫描全部演员（已校验生日/性别冲突防跨人误并），按规范化主名一致、完整名核心一致、双向别名互指（默认勾选）以及完整名/空别名单向指向（默认不勾选）检测。
+      </Typography>
           {dupLoading ? (
             <Typography variant="body2" color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>正在扫描全库演员列表…</Typography>
           ) : duplicateGroups.length === 0 ? (
@@ -298,7 +341,12 @@ export function ActorDuplicatesDialog({
                           }
                           label={
                             <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
-                              <StatusBadge tone={group.highConfidence ? 'warning' : 'info'} label={group.highConfidence ? '高置信度重复' : '单向别名待确认'} />
+                              <StatusBadge
+                                tone={group.highConfidence ? 'warning' : 'info'}
+                                label={group.highConfidence
+                                  ? '高置信度重复'
+                                  : (group.reason?.includes('单向') ? '单向别名待确认' : '待确认')}
+                              />
                               <Typography variant="caption" color="text.secondary">{group.reason}</Typography>
                             </Stack>
                           }
@@ -361,7 +409,7 @@ export function ActorDuplicatesDialog({
               </Stack>
               <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
                 {!aiStatus?.configured && (
-                  <Button size="small" variant="text" onClick={() => { onClose(); navigate('/ai-providers?configure=1') }}>
+                  <Button size="small" variant="text" onClick={() => { onClose?.(); navigate('/ai-providers?configure=1') }}>
                     前往配置 AI
                   </Button>
                 )}
@@ -471,7 +519,41 @@ export function ActorDuplicatesDialog({
             )}
           </Stack>
         </Stack>
-      </DialogContent>
+  )
+
+  if (embedded) {
+    return (
+      <Stack spacing={1.5}>
+        {body}
+        <Divider/>
+        <Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end', alignItems: 'center', flexWrap: 'wrap' }}>
+          <Button size="small" variant="outlined" disabled={dupLoading || dupBusy} onClick={() => void loadRuleDuplicates()}>
+            重新扫描
+          </Button>
+          <Button
+            variant="contained"
+            disabled={dupBusy || dupSelectedKeys.size === 0}
+            onClick={() => void mergeDuplicateGroups(duplicateGroups.filter(g => dupSelectedKeys.has(g.groupKey)))}
+          >
+            {dupBusy ? '合并中…' : `合并已选分组 (${dupSelectedKeys.size})`}
+          </Button>
+        </Stack>
+      </Stack>
+    )
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onClose={() => {
+        if (dupBusy) return
+        onClose?.()
+      }}
+      fullWidth
+      maxWidth="md"
+    >
+      <DialogTitle>整理疑似重复演员</DialogTitle>
+      <DialogContent dividers>{body}</DialogContent>
       <DialogActions>
         <Button disabled={dupBusy} onClick={onClose}>关闭</Button>
         <Button
@@ -484,4 +566,8 @@ export function ActorDuplicatesDialog({
       </DialogActions>
     </Dialog>
   )
+}
+
+export function ActorDuplicatesDialog(props: Omit<ActorDuplicatesPanelProps, 'embedded' | 'active'>) {
+  return <ActorDuplicatesPanel {...props} embedded={false} active={props.open}/>
 }

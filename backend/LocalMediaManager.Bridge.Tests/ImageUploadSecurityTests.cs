@@ -30,7 +30,8 @@ public sealed class ImageUploadSecurityTests : IDisposable
 
     [Theory]
     [InlineData("poster.exe", "image/png")]
-    [InlineData("poster.png", "application/octet-stream")]
+    [InlineData("poster.png", "text/html")]
+    [InlineData("poster.jpg", "application/javascript")]
     public async Task InvalidExtensionOrMimeIsRejectedWithoutTemporaryFiles(string name, string mime)
     {
         await Assert.ThrowsAsync<ArgumentException>(() => ImageUploadStaging.StageAsync(Form(CreatePng(), name, mime), temporaryRoot: root));
@@ -38,10 +39,21 @@ public sealed class ImageUploadSecurityTests : IDisposable
     }
 
     [Fact]
-    public async Task DisguisedOrMismatchedImageIsRejectedWithoutTemporaryFiles()
+    public async Task DisguisedNonImageIsRejectedWhileValidMislabeledImageIsAcceptedByRealHeader()
     {
         await Assert.ThrowsAsync<InvalidDataException>(() => ImageUploadStaging.StageAsync(Form(System.Text.Encoding.UTF8.GetBytes("this is not a png image"), "fake.png", "image/png"), temporaryRoot: root));
-        await Assert.ThrowsAsync<InvalidDataException>(() => ImageUploadStaging.StageAsync(Form(CreatePng(), "mismatch.jpg", "image/jpeg"), temporaryRoot: root));
+        await Assert.ThrowsAsync<InvalidDataException>(() => ImageUploadStaging.StageAsync(Form(System.Text.Encoding.UTF8.GetBytes("<html><body>not an image payload</body></html>"), "fake.jpg", "application/octet-stream"), temporaryRoot: root));
+        Assert.Empty(Directory.EnumerateFiles(root));
+
+        // Real PNG saved from a web page as .jpg or uploaded as application/octet-stream is accepted after SkiaSharp decode verification.
+        await using (StagedImageUpload mislabeled = await ImageUploadStaging.StageAsync(Form(CreatePng(), "mismatch.jpg", "image/jpeg"), temporaryRoot: root)) {
+            Assert.True(mislabeled.Validation.Valid);
+            Assert.Equal("image/png", mislabeled.Validation.ContentType);
+        }
+        await using (StagedImageUpload octet = await ImageUploadStaging.StageAsync(Form(CreatePng(), "poster.png", "application/octet-stream"), temporaryRoot: root)) {
+            Assert.True(octet.Validation.Valid);
+            Assert.Equal("image/png", octet.Validation.ContentType);
+        }
         Assert.Empty(Directory.EnumerateFiles(root));
     }
 

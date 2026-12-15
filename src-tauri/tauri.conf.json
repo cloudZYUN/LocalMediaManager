@@ -21,7 +21,7 @@
       "resizable": true
     }],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' asset: http: https: data:; media-src 'self' asset: http: https: blob: data:; worker-src 'self' blob:; connect-src 'self' http: https: http://localhost:1420; style-src 'self' 'unsafe-inline'; font-src 'self' data:",
+      "csp": "default-src 'self'; img-src 'self' asset: http: https: blob: data:; media-src 'self' asset: http: https: blob: data:; worker-src 'self' blob:; connect-src 'self' http: https: http://localhost:1420; style-src 'self' 'unsafe-inline'; font-src 'self' data:",
       "dangerousDisableAssetCspModification": ["style-src"]
     }
   },

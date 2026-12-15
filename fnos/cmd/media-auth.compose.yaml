@@ -50,6 +50,8 @@ services:
       LMM_LEGACY_ROOT: /data
       LMM_MODEL_ROOT: /models
       LMM_PUBLIC_SERVER_ORIGIN: http://127.0.0.1:${TRIM_SERVICE_PORT:-47831}
+      LMM_FNOS_DIRECT_WEB_PORT: "47832"
+      LMM_DIRECT_WEB_FLAG_PATH: /run/localmediamanager/direct-web-enabled
       LMM_REMOTE_LAN_MODE: "1"
       TMPDIR: /cache
       ASPNETCORE_TEMP: /cache
@@ -77,6 +79,10 @@ services:
     image: ghcr.io/xiaoxuan19911030-commits/localmediamanager-gateway:3.6.5
     pull_policy: never
     restart: unless-stopped
+    expose:
+      - "47832"
+    ports:
+      - "0.0.0.0:47832:47832"
     logging:
       driver: json-file
       options:

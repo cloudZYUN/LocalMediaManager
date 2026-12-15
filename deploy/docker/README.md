@@ -56,11 +56,11 @@ docker compose up -d
 
 ---
 
-## 4. 可选：独立部署 Amane + MetaTube + Javinizer-Go 刮削器
+## 4. 可选：独立部署 Amane + MetaTube 刮削器
 
 1. 启动 LMM 后打开 **「设置 → 插件中心」**，点击 **「下载 docker-compose.yml」**（或 **「一键复制 Compose 模板」**）。
-2. 在 NAS Docker Compose 新建独立项目 **`lmm-scraper`**（与 LMM 主项目分离）并启动。默认端口：**Amane `18086`、MetaTube `8080`、Javinizer-Go `8765`**。
-3. 等待几秒后查看 `<项目路径>/scraper-data/amane-data/token` 获取 Amane Token；Javinizer 如未自动生成 Token，可在容器终端执行 `javinizer token create` 获取。回到插件中心填入 Amane / MetaTube / Javinizer-Go 地址与 Token 并保存。
+2. 在 NAS Docker Compose 新建独立项目 **`lmm-scraper`**（与 LMM 主项目分离）并启动。默认端口：**Amane `18086`、MetaTube `8080`**。
+3. 等待几秒后查看 `<项目路径>/scraper-data/amane-data/token` 获取 Amane Token；回到插件中心填入 Amane / MetaTube 地址与 Token 并保存。
 
 ---
 

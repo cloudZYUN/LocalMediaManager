@@ -4,15 +4,6 @@ export interface MetaTubeSettings {
   enabled: boolean; baseUrl: string; timeoutSeconds: number; downloadImages: boolean
   writeNfo: boolean; autoExecute: boolean; nonDestructive: boolean; skipRepeatedResourceFailures: boolean
 }
-export interface JavinizerSettings {
-  enabled: boolean
-  baseUrl: string
-  apiToken: string
-  timeoutSeconds: number
-  downloadImages: boolean
-  fillMissingOnly: boolean
-  apiTokenUpdateRequested?: boolean
-}
 export interface Crawl4AiSettings {
   enabled: boolean
   apiKey: string
@@ -212,7 +203,6 @@ export interface MetadataHealthSettings {
 export interface UnifiedSettings {
   amane?: AmaneSettings
   metaTube: MetaTubeSettings
-  javinizer?: JavinizerSettings
   crawl4Ai?: Crawl4AiSettings
   aiProvider?: AiProviderSettings
   javBus: JavBusSettings
@@ -375,6 +365,7 @@ export interface RenameSettings {
   autoLinkDetectedActorsOnRename?: boolean
   customNoiseWords?: string[]
   customAliasRules?: RenameAliasRule[]
+  preserveCodeSuffix?: boolean
 }
 
 export interface AmaneToolStatus extends ProviderConnectionResult {}
@@ -438,9 +429,9 @@ export type AutomationScheduleUpdate = { isEnabled: boolean; scheduleKind: 'inte
 export type CustomAutomationPlanRequest = { planKey: string; name: string; description?: string | null; check: string; scheduleKind: 'interval' | 'daily' | 'weekly' | 'manual'; intervalMinutes?: number | null; runAt?: string | null; daysOfWeekMask: number; enabled: boolean }
 
 export type LocalDockerEnvironmentState = 'ready' | 'not_installed' | 'daemon_stopped' | 'permission_or_wsl_error' | 'compose_missing'
-export interface SwitchedScraperPort { service: 'amane' | 'metatube' | 'javinizer' | string; oldPort: number; newPort: number; reason: string }
+export interface SwitchedScraperPort { service: 'amane' | 'metatube' | string; oldPort: number; newPort: number; reason: string }
 export interface ScraperPortCheck { port: number; status: 'free' | 'occupied' | 'reserved' | 'duplicate' | 'lmm_reserved' | 'invalid'; message: string }
-export interface ScraperPortCheckResult { amane: ScraperPortCheck; metaTube: ScraperPortCheck; javinizer: ScraperPortCheck; allValid: boolean }
+export interface ScraperPortCheckResult { amane: ScraperPortCheck; metaTube: ScraperPortCheck; allValid: boolean }
 export interface LocalDockerScraperLogs { service: string; lines: string[]; message: string }
 
 export interface LocalDockerScrapersStatus {
@@ -467,17 +458,8 @@ export interface LocalDockerScrapersStatus {
   metaTubeRunning: boolean
   metaTubeStatus: string
   metaTubeUrl: string
-  javinizerPort: number
-  javinizerExists: boolean
-  javinizerRunning: boolean
-  javinizerStatus: string
-  javinizerUrl: string
-  javinizerTokenReady: boolean
-  javinizerToken: string
-  javinizerError: string
   amaneImageExists?: boolean
   metaTubeImageExists?: boolean
-  javinizerImageExists?: boolean
   missingImages?: string[]
   configuredProxy: string
   switchedPorts: SwitchedScraperPort[]
@@ -525,7 +507,6 @@ export interface FnosScraperDeployCommand {
   amanePort?: number
   metaTubePort?: number
   proxyUrl?: string
-  javinizerPort?: number
 }
 
 export interface FnosScraperFailure {
@@ -566,23 +547,13 @@ export interface FnosScraperDeployStatus {
   message: string
   error: string
   updatedAt: number
-  javinizerPort?: number
-  javinizerUrl?: string
-  javinizerExists?: boolean
-  javinizerRunning?: boolean
-  javinizerStatus?: string
   amaneImageExists?: boolean
   metaTubeImageExists?: boolean
-  javinizerImageExists?: boolean
   composeOutdated?: boolean
   missingImages?: string[]
   missingServices?: string[]
-  javinizerInitialized?: boolean
-  javinizerTokenReady?: boolean
-  javinizerError?: string
   amaneDiagnostic?: string
   metaTubeDiagnostic?: string
-  javinizerDiagnostic?: string
   lastFailure?: FnosScraperFailure
 }
 
@@ -591,9 +562,7 @@ export interface FnosScraperSettingsSyncResult {
   message: string
   amaneUrl: string
   metaTubeUrl: string
-  javinizerUrl: string
   amaneTokenReady: boolean
-  javinizerTokenReady: boolean
 }
 
 export interface FnosScraperLogs {
@@ -626,7 +595,6 @@ export interface ScraperVersionsOverview {
   checkedAt: string
   amane: ScraperServiceVersion
   metaTube: ScraperServiceVersion
-  javinizer?: ScraperServiceVersion
 }
 
 export interface AiProviderStatus {
@@ -880,6 +848,81 @@ export interface AiBatchTranslateResult {
   skippedCount: number
   elapsedMs: number
   results: AiBatchTranslateItemResult[]
+}
+
+export interface AiUntranslatedActorCandidate {
+  actorId: number
+  name: string
+  alias?: string | null
+  descriptionPreview: string
+  birthPlace?: string | null
+  nameNeedsTranslation: boolean
+  descriptionNeedsTranslation: boolean
+  birthPlaceNeedsTranslation: boolean
+  movieCount: number
+}
+
+export interface AiUntranslatedActorsPage {
+  items: AiUntranslatedActorCandidate[]
+  total: number
+}
+
+export interface AiActorBatchTranslateItemResult {
+  actorId: number
+  originalName: string
+  changed: boolean
+  nameTranslated: boolean
+  descriptionTranslated: boolean
+  birthPlaceTranslated: boolean
+  newName?: string | null
+  message: string
+}
+
+export interface AiBatchTranslateTaskStartCommand {
+  scope: 'all' | 'selected'
+  libraryId?: number
+  query?: string
+  movieIds?: number[]
+  actorIds?: number[]
+  translateTitle: boolean
+  translateDescription: boolean
+  translateActorName: boolean
+  translateActorDescription: boolean
+}
+
+export interface AiBatchTranslateTaskSnapshot {
+  id: number
+  status: string
+  progressCurrent: number
+  progressTotal: number
+  summary?: string | null
+  errorMessage?: string | null
+}
+
+export interface AiBatchTranslateStartResult extends AiBatchTranslateTaskSnapshot {
+  alreadyRunning: boolean
+}
+
+export interface AiBatchTranslateTaskResult {
+  model: string
+  totalMovies: number
+  doneMovies: number
+  translatedMovies: number
+  skippedMovies: number
+  totalActors: number
+  doneActors: number
+  translatedActors: number
+  skippedActors: number
+  elapsedMs: number
+  recentMovieResults: AiBatchTranslateItemResult[]
+  recentActorResults: AiActorBatchTranslateItemResult[]
+}
+
+export interface AiBatchTranslateLatestState {
+  activeTask?: AiBatchTranslateTaskSnapshot | null
+  latestCompletedAt?: string | null
+  result?: AiBatchTranslateTaskResult | null
+  latestFinishedTask?: AiBatchTranslateTaskSnapshot | null
 }
 
 export interface AiActorProfileCompleteResult {

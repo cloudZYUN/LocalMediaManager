@@ -87,30 +87,7 @@ public sealed class Release346Tests : IDisposable
         Assert.Equal("ABSOLUTELY PERFECT", abp.Publisher);
         Assert.Equal(8.8m, abp.Rating);
 
-        // 3. Javinizer normalizes 5-point DMM score vs 10-point JavLibrary score and maps studio/publisher fallbacks
-        var javHandler = new StubHttpHandler(_ => JsonResponse("""
-            {
-              "movie": {
-                "code": "IPX-900",
-                "id": "ipx900",
-                "display_title": "Javinizer Sample",
-                "studio": "IdeaPocket",
-                "publisher": "IPX Label",
-                "source_name": "dmm",
-                "rating_score": 4.5
-              }
-            }
-            """, HttpStatusCode.OK));
-        var javinizer = new JavinizerProvider((_, _) => new HttpClient(javHandler, disposeHandler: false));
-        var javCtx = baseCtx with { Javinizer = new JavinizerSettingsDto(true, "http://javinizer.local/", "tok", 15, true, true) };
-        ProviderMetadata? ipx = await javinizer.GetMetadataAsync(Assert.Single(await javinizer.SearchAsync("IPX-900", javCtx, CancellationToken.None)), javCtx, CancellationToken.None);
-        Assert.NotNull(ipx);
-        Assert.Equal(9.0m, ipx!.Rating);
-        Assert.Equal("IdeaPocket", ipx.Studio);
-        Assert.Equal("IPX Label", ipx.Publisher);
-        Assert.Equal("Javinizer", ipx.FieldSources!["Publisher"]);
-
-        // 4. MetadataWriteService writes {Provider}:url (skipping loopback), Rating, and ProductReader deduplicates Studios
+        // 3. MetadataWriteService writes {Provider}:url (skipping loopback), Rating, and ProductReader deduplicates Studios
         await new SettingsSaveCoordinator(
             Database, root, Path.Combine(root, "legacy.db"),
             new MetadataProviderSettingsService(Database),
@@ -204,9 +181,8 @@ public sealed class Release346Tests : IDisposable
         var compFactory = new StubHttpClientFactory(compHandler);
         var amaneP = new AmaneProvider(compFactory);
         var metaP = new MetaTubeProvider(compFactory);
-        var javP = new JavinizerProvider((_, _) => compFactory.CreateClient("Jav"));
         var busP = new JavBusProvider(compFactory);
-        var comp = new CompositeMetadataProvider(new ProviderManager([amaneP, metaP, javP, busP]), amaneP, metaP, busP, javinizer: javP);
+        var comp = new CompositeMetadataProvider(new ProviderManager([amaneP, metaP, busP]), amaneP, metaP, busP);
 
         var regularCtx = new MetadataProviderContext(
             new MetaTubeSettingsDto(true, "http://metatube.local/", 15, false, false, false, true),

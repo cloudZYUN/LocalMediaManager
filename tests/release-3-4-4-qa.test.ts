@@ -18,11 +18,10 @@ test('Release 3.4.4 QA round fixes are wired across Settings, SmartOrganization,
   assert.match(controller, /inspect_image_exists/)
   assert.match(controller, /read_compose_info/)
 
-  // #2: Javinizer auto-setup trusted CIDRs + auto token handoff
-  assert.match(controller, /JAVINIZER_SETUP_TRUSTED_CIDRS/)
-  assert.match(controller, /ensure_javinizer_auth_and_token/)
-  assert.match(settings, /javinizerTokenReady/)
-  assert.match(settings, /Javinizer Token 已就绪/)
+  // #2: Javinizer retired with automatic legacy cleanup in controller and Settings
+  assert.match(controller, /cleanup_legacy_javinizer/)
+  assert.doesNotMatch(settings, /javinizerTokenReady/)
+  assert.doesNotMatch(settings, /Javinizer Token 已就绪/)
 
   // #3 & #4: refreshDiagnostics tests enabled metadata plugins independently while AiProviderConfigDialog keeps AI test button
   assert.match(settings, /probingProviders/)

@@ -1,7 +1,4 @@
 import AddRoundedIcon from '@mui/icons-material/AddRounded'
-import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded'
-import AutoFixHighRoundedIcon from '@mui/icons-material/AutoFixHighRounded'
-import CleaningServicesRoundedIcon from '@mui/icons-material/CleaningServicesRounded'
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded'
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded'
 import DragIndicatorRoundedIcon from '@mui/icons-material/DragIndicatorRounded'
@@ -12,37 +9,37 @@ import LinkRoundedIcon from '@mui/icons-material/LinkRounded'
 import LocalOfferRoundedIcon from '@mui/icons-material/LocalOfferRounded'
 import MergeTypeRoundedIcon from '@mui/icons-material/MergeTypeRounded'
 import MoreVertRoundedIcon from '@mui/icons-material/MoreVertRounded'
-import PortraitRoundedIcon from '@mui/icons-material/PortraitRounded'
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded'
 import SettingsSuggestRoundedIcon from '@mui/icons-material/SettingsSuggestRounded'
 import StarBorderRoundedIcon from '@mui/icons-material/StarBorderRounded'
 import StarRoundedIcon from '@mui/icons-material/StarRounded'
-import ViewModuleRoundedIcon from '@mui/icons-material/ViewModuleRounded'
-import { Alert, Box, Button, Card, CardActionArea, CardContent, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Divider, FormControlLabel, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, Paper, Stack, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material'
+import { Alert, Box, Button, Card, CardActionArea, CardContent, CircularProgress, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Divider, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, Paper, Stack, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material'
 import { alpha, useTheme } from '@mui/material/styles'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { EmptyState } from '@/components/ProductComponents'
 import { AutoTagBackfillDialog } from '@/components/AutoTagBackfillDialog'
-import { ActorDuplicatesDialog } from '@/components/workspace/ActorDuplicatesDialog'
-import { CustomActorsBoard, type ActorCardStyle, type CustomActorsBoardHandle, type CustomActorsBoardState } from '@/pages/CustomActorsPage'
+import { ActorMaintenanceDialog, type ActorMaintenanceTab } from '@/components/workspace/ActorMaintenanceDialog'
+import { CustomActorsBoard, type CustomActorsBoardHandle, type CustomActorsBoardState } from '@/pages/CustomActorsPage'
 import { useMobileLayout } from '@/hooks/useMobileLayout'
 import { UnifiedSearchField } from '@/components/UnifiedSearchField'
 import { StatusBadge } from '@/components/workspace/StatusBadges'
 import { FloatingPagination } from '@/components/workspace/FloatingPagination'
 import { WorkspacePage, refreshAction, type WorkspaceAction } from '@/components/workspace/Workspace'
+import { MOVIE_WALL_DISPLAY_UPDATED_EVENT, movieWallBrowseMode, readCachedMovieWallDisplay, type MovieWallDisplaySettings } from '@/components/workspace/movieWallDisplay'
 import { useAdaptiveGridPageSize } from '@/components/workspace/useAdaptiveGridPageSize'
-import { bridge, invalidateBridgeCache } from '@/services/bridge'
+import { bridge, invalidateBridgeCache, LMM_DATA_CHANGED_EVENT } from '@/services/bridge'
 import { prefetchActorImageTickets, actorAvatarUrl } from '@/services/imageResources'
 import { showToast } from '@/services/toast'
 import { ResourceAvatar } from '@/components/ResourceAvatar'
-import { getMainScrollTop, scrollMainTo } from '@/utils/mainScroll'
-import type { ActorRepairPreview, EmptyActorCleanPreview, EntityCard, FavoriteEntityType, MediaLibrary, TagCategory } from '@/types/media'
+import { ScrollTopFab } from '@/components/BackToTopFab'
+import { getMainScrollContainer, getMainScrollTop, scrollMainTo } from '@/utils/mainScroll'
+import type { EntityCard, FavoriteEntityType, MediaLibrary, TagCategory } from '@/types/media'
 
 const defaultPageSize = 48
 const readable = (value: string) => value && !value.includes('\uFFFD') ? value : '名称待修复'
 type EntityPageType = 'actors' | 'directors' | 'series' | 'studios' | 'genres' | 'tags' | 'movie-tags'
-type EntityBrowseState = { input?: string; query?: string; sort?: string; page?: number; libraryId?: number; actorCategoryId?: number; favoriteOnly?: boolean; scrollY?: number; restoreScroll?: boolean }
+type EntityBrowseState = { input?: string; query?: string; sort?: string; page?: number; loadedCount?: number; libraryId?: number; actorCategoryId?: number; favoriteOnly?: boolean; scrollY?: number; restoreScroll?: boolean }
 const entityBrowseStateKey = (type: EntityPageType) => type === 'movie-tags' ? 'lmm:movie-tag-browse-state' : `lmm:entity-browse-state:${type}`
 const readEntityBrowseState = (type: EntityPageType): EntityBrowseState => {
   try { return JSON.parse(sessionStorage.getItem(entityBrowseStateKey(type)) ?? '{}') as EntityBrowseState }
@@ -835,28 +832,10 @@ export default function EntityPage({ type }: { type: EntityPageType }) {
   const [entityCtxMenu, setEntityCtxMenu] = useState<{ mouseX: number; mouseY: number; item: EntityCard } | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [editItem, setEditItem] = useState<EntityCard | null>()
-  const [editName, setEditName] = useState('')
-  const [actorRepair, setActorRepair] = useState<ActorRepairPreview>()
-  const [actorAlias, setActorAlias] = useState('')
-  const [actorGender, setActorGender] = useState('')
-  const [actorBirthDate, setActorBirthDate] = useState('')
-  const [actorDescription, setActorDescription] = useState('')
   const [profileCompleting, setProfileCompleting] = useState(false)
-  const [duplicatesOpen, setDuplicatesOpen] = useState(false)
+  const [maintenanceOpen, setMaintenanceOpen] = useState(false)
+  const [maintenanceInitialTab, setMaintenanceInitialTab] = useState<ActorMaintenanceTab>('overview')
   const [duplicateGroupCount, setDuplicateGroupCount] = useState(0)
-  const [emptyCleanOpen, setEmptyCleanOpen] = useState(false)
-  const [emptyCleanPreview, setEmptyCleanPreview] = useState<EmptyActorCleanPreview | null>(null)
-  const [emptyCleanLoading, setEmptyCleanLoading] = useState(false)
-  const [emptyCleanBusy, setEmptyCleanBusy] = useState(false)
-  const [emptyCleanIncludeCustom, setEmptyCleanIncludeCustom] = useState(false)
-  const [emptyCleanIncludeUserEdited, setEmptyCleanIncludeUserEdited] = useState(false)
-  const [emptyCleanIncludeFavorites, setEmptyCleanIncludeFavorites] = useState(false)
-  const [emptyCleanIncludeMaleActors, setEmptyCleanIncludeMaleActors] = useState(false)
-  const [emptyCleanIncludeDirtyNames, setEmptyCleanIncludeDirtyNames] = useState(false)
-  const [emptyCleanExcludedIds, setEmptyCleanExcludedIds] = useState<number[]>([])
-  const [emptyCleanFilter, setEmptyCleanFilter] = useState('')
-  const [emptyCleanError, setEmptyCleanError] = useState('')
   const { isMobile } = useMobileLayout()
   const [mobileMoreAnchor, setMobileMoreAnchor] = useState<HTMLElement | null>(null)
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false)
@@ -865,16 +844,50 @@ export default function EntityPage({ type }: { type: EntityPageType }) {
   const customActorMode = actorMode && actorCategoryId === -1 && !favoriteOnly
   const customActorsRef = useRef<CustomActorsBoardHandle>(null)
   const [customActorState, setCustomActorState] = useState<CustomActorsBoardState>({ linkingAll: false, actorsCount: 0, mergeMode: false, selectedCount: 0, loading: false, error: '' })
-  const [actorCardStyle, setActorCardStyle] = useState<ActorCardStyle>(() => {
-    try { return window.localStorage.getItem('lmm:actor-card-style') === 'overlay' ? 'overlay' : 'below' }
-    catch { return 'below' }
-  })
-  const handleActorCardStyleChange = useCallback((next: ActorCardStyle) => {
-    setActorCardStyle(next)
-    try { window.localStorage.setItem('lmm:actor-card-style', next) } catch { /* ignore storage errors */ }
+  const [waterfall, setWaterfall] = useState<boolean>(() => movieWallBrowseMode(readCachedMovieWallDisplay()) === 'waterfall')
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [showBackToTop, setShowBackToTop] = useState(false)
+  const loadingMoreRef = useRef(false)
+  const waterfallSentinelRef = useRef<HTMLDivElement | null>(null)
+  const restoreLoadedCountRef = useRef<number>(
+    savedBrowseState.restoreScroll && (savedBrowseState.loadedCount ?? 0) > 0 ? (savedBrowseState.loadedCount ?? 0) : 0,
+  )
+
+  useEffect(() => {
+    const syncFromSettings = () => {
+      const cached = readCachedMovieWallDisplay()
+      if (cached) {
+        setWaterfall(movieWallBrowseMode(cached) === 'waterfall')
+        return
+      }
+      bridge.allSettings()
+        .then((s) => setWaterfall(movieWallBrowseMode(s.movieWallDisplay) === 'waterfall'))
+        .catch(() => undefined)
+    }
+    syncFromSettings()
+    const onDisplayUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<MovieWallDisplaySettings>).detail
+      setWaterfall(movieWallBrowseMode(detail ?? readCachedMovieWallDisplay()) === 'waterfall')
+    }
+    window.addEventListener(MOVIE_WALL_DISPLAY_UPDATED_EVENT, onDisplayUpdated)
+    return () => window.removeEventListener(MOVIE_WALL_DISPLAY_UPDATED_EVENT, onDisplayUpdated)
   }, [])
-  const [pendingOpenRecommendations, setPendingOpenRecommendations] = useState(false)
-  const handlePendingRecommendationsHandled = useCallback(() => setPendingOpenRecommendations(false), [])
+
+  useEffect(() => {
+    if (!waterfall || customTagMode || customActorMode) {
+      setShowBackToTop(false)
+      return
+    }
+    const update = () => setShowBackToTop(getMainScrollTop() > 600)
+    update()
+    const main = getMainScrollContainer()
+    main?.addEventListener('scroll', update, { passive: true })
+    window.addEventListener('scroll', update, { passive: true })
+    return () => {
+      main?.removeEventListener('scroll', update)
+      window.removeEventListener('scroll', update)
+    }
+  }, [customActorMode, customTagMode, waterfall])
 
   const loadSeqRef = useRef(0)
   const load = useCallback((showLoading = true) => {
@@ -887,14 +900,68 @@ export default function EntityPage({ type }: { type: EntityPageType }) {
       return
     }
     const seq = ++loadSeqRef.current
+    loadingMoreRef.current = false
+    setLoadingMore(false)
     if (showLoading) setLoading(true)
     setError('')
-    bridge.entities(type, query, sort, pageSize, (page - 1) * pageSize, actorMode && libraryId ? libraryId : undefined, actorMode && actorCategoryId ? actorCategoryId : undefined, Boolean(favoriteEntityType && favoriteOnly))
+    const requestLimit = waterfall
+      ? Math.min(480, Math.max(pageSize, restoreLoadedCountRef.current || 0))
+      : pageSize
+    const requestOffset = waterfall ? 0 : (page - 1) * pageSize
+    restoreLoadedCountRef.current = 0
+    bridge.entities(type, query, sort, requestLimit, requestOffset, actorMode && libraryId ? libraryId : undefined, actorMode && actorCategoryId ? actorCategoryId : undefined, Boolean(favoriteEntityType && favoriteOnly))
       .then((result) => { if (seq !== loadSeqRef.current) return; if (actorMode) void prefetchActorImageTickets(result.items.map(item => item.id)); setItems(result.items); setTotal(result.total) })
       .catch((reason: Error) => { if (seq === loadSeqRef.current) setError(reason.message) })
       .finally(() => { if (seq === loadSeqRef.current) setLoading(false) })
-  }, [actorCategoryId, actorMode, customActorMode, customTagMode, favoriteEntityType, favoriteOnly, libraryId, page, pageSize, query, sort, type])
+  }, [actorCategoryId, actorMode, customActorMode, customTagMode, favoriteEntityType, favoriteOnly, libraryId, page, pageSize, query, sort, type, waterfall])
   useEffect(() => { if (!customTagMode && !customActorMode) load() }, [customActorMode, customTagMode, load])
+
+  const hasMoreWaterfall = waterfall && !customTagMode && !customActorMode && items.length < total
+  const loadMoreWaterfall = useCallback(() => {
+    if (!hasMoreWaterfall || loading || loadingMoreRef.current) return
+    const seq = loadSeqRef.current
+    loadingMoreRef.current = true
+    setLoadingMore(true)
+    bridge.entities(type, query, sort, pageSize, items.length, actorMode && libraryId ? libraryId : undefined, actorMode && actorCategoryId ? actorCategoryId : undefined, Boolean(favoriteEntityType && favoriteOnly))
+      .then((result) => {
+        if (seq !== loadSeqRef.current) return
+        if (actorMode) void prefetchActorImageTickets(result.items.map(item => item.id))
+        setItems((prev) => {
+          const seen = new Set(prev.map(x => x.id))
+          const next = [...prev]
+          for (const entry of result.items) {
+            if (!seen.has(entry.id)) {
+              seen.add(entry.id)
+              next.push(entry)
+            }
+          }
+          return next
+        })
+        setTotal(result.total)
+      })
+      .catch((reason: Error) => { if (seq === loadSeqRef.current) setError(reason.message) })
+      .finally(() => {
+        if (seq === loadSeqRef.current) {
+          loadingMoreRef.current = false
+          setLoadingMore(false)
+        }
+      })
+  }, [actorCategoryId, actorMode, favoriteEntityType, favoriteOnly, hasMoreWaterfall, items.length, libraryId, loading, pageSize, query, sort, type])
+
+  useEffect(() => {
+    if (!hasMoreWaterfall || loading) return
+    const node = waterfallSentinelRef.current
+    if (!node || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some(e => e.isIntersecting)) loadMoreWaterfall()
+      },
+      { rootMargin: '420px 0px' },
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [hasMoreWaterfall, loadMoreWaterfall, loading])
+
   useEffect(() => {
     if (customTagMode) return
     sessionStorage.setItem(browseStateKey, JSON.stringify({
@@ -902,29 +969,40 @@ export default function EntityPage({ type }: { type: EntityPageType }) {
       query,
       sort,
       page,
+      loadedCount: waterfall ? items.length : undefined,
       libraryId,
       actorCategoryId,
       favoriteOnly: favoriteEntityType ? favoriteOnly : undefined,
       scrollY: shouldRestoreScroll.current ? savedScrollY.current : undefined,
       restoreScroll: shouldRestoreScroll.current || undefined,
     }))
-  }, [actorCategoryId, browseStateKey, customTagMode, favoriteEntityType, favoriteOnly, input, libraryId, page, query, sort])
+  }, [actorCategoryId, browseStateKey, customTagMode, favoriteEntityType, favoriteOnly, input, items.length, libraryId, page, query, sort, waterfall])
   useLayoutEffect(() => {
     if (customTagMode || loading || !items.length || !shouldRestoreScroll.current) return
     shouldRestoreScroll.current = false
     const target = savedScrollY.current
     savedScrollY.current = 0
     scrollMainTo(target)
-    sessionStorage.setItem(browseStateKey, JSON.stringify({ input, query, sort, page, libraryId, actorCategoryId, favoriteOnly: favoriteEntityType ? favoriteOnly : undefined }))
-  }, [actorCategoryId, browseStateKey, customTagMode, favoriteEntityType, favoriteOnly, input, items.length, libraryId, loading, page, query, sort])
+    sessionStorage.setItem(browseStateKey, JSON.stringify({ input, query, sort, page, loadedCount: waterfall ? items.length : undefined, libraryId, actorCategoryId, favoriteOnly: favoriteEntityType ? favoriteOnly : undefined }))
+  }, [actorCategoryId, browseStateKey, customTagMode, favoriteEntityType, favoriteOnly, input, items.length, libraryId, loading, page, query, sort, waterfall])
   useEffect(() => {
     if (!actorMode) return
     bridge.libraries().then(setLibraries).catch(() => undefined)
     bridge.actorDuplicates().then(groups => setDuplicateGroupCount(groups.length)).catch(() => undefined)
   }, [actorMode])
   useEffect(() => {
+    if (!actorMode) return
+    const onDataChanged = () => {
+      if (!customActorMode) load(false)
+      bridge.actorDuplicates().then(groups => setDuplicateGroupCount(groups.length)).catch(() => undefined)
+    }
+    window.addEventListener(LMM_DATA_CHANGED_EVENT, onDataChanged)
+    return () => window.removeEventListener(LMM_DATA_CHANGED_EVENT, onDataChanged)
+  }, [actorMode, customActorMode, load])
+  useEffect(() => {
     if (!actorMode || searchParams.get('action') !== 'duplicates') return
-    setDuplicatesOpen(true)
+    setMaintenanceInitialTab('duplicates')
+    setMaintenanceOpen(true)
     const next = new URLSearchParams(searchParams)
     next.delete('action')
     setSearchParams(next, { replace: true })
@@ -934,7 +1012,7 @@ export default function EntityPage({ type }: { type: EntityPageType }) {
 
   const open = (item: EntityCard) => {
     if (!customTagMode) {
-      sessionStorage.setItem(browseStateKey, JSON.stringify({ input, query, sort, page, libraryId, actorCategoryId, scrollY: getMainScrollTop(), restoreScroll: true }))
+      sessionStorage.setItem(browseStateKey, JSON.stringify({ input, query, sort, page, loadedCount: waterfall ? items.length : undefined, libraryId, actorCategoryId, favoriteOnly: favoriteEntityType ? favoriteOnly : undefined, scrollY: getMainScrollTop(), restoreScroll: true }))
     }
     if (actorMode) {
       navigate(`/actors/${item.id}`)
@@ -964,39 +1042,16 @@ export default function EntityPage({ type }: { type: EntityPageType }) {
       })
   }
   const startEdit = (item: EntityCard) => {
-    setEditItem(item)
-    setEditName(readable(item.name))
+    if (!customTagMode) {
+      sessionStorage.setItem(browseStateKey, JSON.stringify({ input, query, sort, page, libraryId, actorCategoryId, scrollY: getMainScrollTop(), restoreScroll: true }))
+    }
     if (actorMode) {
-      bridge.actor(item.id)
-        .then((actor) => { setEditName(actor.name); setActorAlias(actor.alias || ''); setActorGender(actor.gender === undefined ? '' : String(actor.gender)); setActorBirthDate(actor.birthDate || ''); setActorDescription(actor.description || '') })
-        .catch((reason: Error) => showToast({ message: reason.message, severity: 'error' }))
+      navigate(`/actors/${item.id}?edit=1`)
     }
   }
-  const saveEdit = () => {
-    const value = editName.trim()
-    if (!value || !editItem) return
-    bridge.updateActor(editItem.id, { name: value, alias: actorAlias, gender: actorGender === '' ? undefined : Number(actorGender), birthDate: actorBirthDate, description: actorDescription })
-      .then((result) => {
-        showToast({ message: result.message, severity: 'success' })
-        setEditItem(null)
-        setItems(current => current.map(item => item.id === editItem.id ? { ...item, name: value } : item))
-      })
-      .catch((reason: Error) => showToast({ message: reason.message, severity: 'error' }))
-  }
-  const repairActors = () => bridge.previewActorRepair().then((preview) => {
-    if (!preview.affectedRelations) {
-      showToast({ message: preview.warnings.join(' ') || '未发现需要修复的演员关系。', severity: 'info' })
-      return
-    }
-    setActorRepair(preview)
-  }).catch((reason: Error) => showToast({ message: reason.message, severity: 'error' }))
-  const confirmActorRepair = () => {
-    if (!actorRepair) return
-    bridge.applyActorRepair(actorRepair.confirmationToken).then((result) => {
-      showToast({ message: result.message, severity: 'success' })
-      setActorRepair(undefined)
-      load(false)
-    }).catch((reason: Error) => showToast({ message: reason.message, severity: 'error' }))
+  const openMaintenance = (initialTab: ActorMaintenanceTab = 'overview') => {
+    setMaintenanceInitialTab(initialTab)
+    setMaintenanceOpen(true)
   }
   const completeActorProfiles = () => {
     if (!actorMode || profileCompleting) return
@@ -1008,76 +1063,6 @@ export default function EntityPage({ type }: { type: EntityPageType }) {
       })
       .catch((reason: Error) => showToast({ message: reason.message, severity: 'error' }))
       .finally(() => setProfileCompleting(false))
-  }
-
-  const loadEmptyActorsPreview = (
-    includeCustom: boolean,
-    includeUserEdited: boolean,
-    includeFavorites = emptyCleanIncludeFavorites,
-    includeMaleActors = emptyCleanIncludeMaleActors,
-    includeDirtyNames = emptyCleanIncludeDirtyNames,
-  ) => {
-    setEmptyCleanLoading(true)
-    setEmptyCleanError('')
-    bridge.previewEmptyActorsClean(includeCustom, includeUserEdited, includeFavorites, includeMaleActors, includeDirtyNames)
-      .then((preview) => {
-        setEmptyCleanPreview(preview)
-        setEmptyCleanExcludedIds([])
-      })
-      .catch((reason: Error) => setEmptyCleanError(reason.message))
-      .finally(() => setEmptyCleanLoading(false))
-  }
-
-  const openEmptyActorsDialog = () => {
-    setEmptyCleanOpen(true)
-    setEmptyCleanIncludeCustom(false)
-    setEmptyCleanIncludeUserEdited(false)
-    setEmptyCleanIncludeFavorites(false)
-    setEmptyCleanIncludeMaleActors(false)
-    setEmptyCleanIncludeDirtyNames(false)
-    setEmptyCleanFilter('')
-    setEmptyCleanExcludedIds([])
-    loadEmptyActorsPreview(false, false, false, false, false)
-  }
-
-  const confirmEmptyActorsClean = () => {
-    if (!emptyCleanPreview || emptyCleanBusy) return
-    const excludedSet = new Set(emptyCleanExcludedIds)
-    const remainingCount = Math.max(0, emptyCleanPreview.eligibleCount - emptyCleanExcludedIds.length)
-    if (remainingCount === 0) return
-    setEmptyCleanBusy(true)
-    setEmptyCleanError('')
-    const useAllMatching = emptyCleanPreview.truncated
-    bridge.cleanEmptyActors(
-      useAllMatching
-        ? {
-            confirmationToken: emptyCleanPreview.confirmationToken,
-            includeCustom: emptyCleanIncludeCustom,
-            includeUserEdited: emptyCleanIncludeUserEdited,
-            includeFavorites: emptyCleanIncludeFavorites,
-            includeMaleActors: emptyCleanIncludeMaleActors,
-            includeDirtyNames: emptyCleanIncludeDirtyNames,
-            allMatching: true,
-            excludedIds: emptyCleanExcludedIds,
-          }
-        : {
-            confirmationToken: emptyCleanPreview.confirmationToken,
-            includeCustom: emptyCleanIncludeCustom,
-            includeUserEdited: emptyCleanIncludeUserEdited,
-            includeFavorites: emptyCleanIncludeFavorites,
-            includeMaleActors: emptyCleanIncludeMaleActors,
-            includeDirtyNames: emptyCleanIncludeDirtyNames,
-            actorIds: emptyCleanPreview.items.filter(item => !excludedSet.has(item.id)).map(item => item.id),
-          },
-    )
-      .then((res) => {
-        setEmptyCleanOpen(false)
-        setEmptyCleanPreview(null)
-        showToast({ message: res.message, severity: 'success' })
-        load(false)
-      })
-      .catch((reason: Error) => setEmptyCleanError(reason.message))
-      .finally(() => setEmptyCleanBusy(false))
   }
 
   const headerSearch = <UnifiedSearchField value={input} onChange={setInput} onSubmit={() => { setPage(1); setQuery(input.trim()) }} onClear={clearSearch} placeholder={meta.searchPlaceholder} sx={customTagMode ? { width: 'min(600px, 100%)', maxWidth: '100%' } : { width: '100%', minWidth: 0, maxWidth: '100%' }}/>
@@ -1160,30 +1145,6 @@ export default function EntityPage({ type }: { type: EntityPageType }) {
         <ToggleButton value="custom">自定义</ToggleButton>
       </ToggleButtonGroup>
     )}
-    {actorMode && (
-      <ToggleButtonGroup
-        exclusive
-        size="small"
-        value={actorCardStyle}
-        onChange={(_, next: ActorCardStyle | null) => { if (next) handleActorCardStyleChange(next) }}
-        aria-label="演员卡片样式"
-        sx={{
-          flexWrap: 'nowrap',
-          flex: '0 0 auto',
-          '& .MuiToggleButtonGroup-grouped': {
-            px: 0.9,
-            height: { xs: 30, md: 36 },
-          },
-        }}
-      >
-        <ToggleButton value="below" aria-label="标准卡（满宽大图 + 下方文字）" title="标准卡（满宽大图 + 下方文字）">
-          <ViewModuleRoundedIcon fontSize="small"/>
-        </ToggleButton>
-        <ToggleButton value="overlay" aria-label="沉浸卡（满卡人像 + 悬浮文字）" title="沉浸卡（满卡人像 + 悬浮文字）">
-          <PortraitRoundedIcon fontSize="small"/>
-        </ToggleButton>
-      </ToggleButtonGroup>
-    )}
   </Box>
 
   const stats = customTagMode ? <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
@@ -1196,13 +1157,11 @@ export default function EntityPage({ type }: { type: EntityPageType }) {
     ? customActorMode
       ? [
         { key: 'create-custom-actor', label: '新建演员', icon: <AddRoundedIcon/>, variant: 'outlined', onClick: () => customActorsRef.current?.openCreate() },
-        { key: 'recommend-actors', label: '库内识别推荐', icon: <AutoAwesomeRoundedIcon/>, variant: 'outlined', onClick: () => customActorsRef.current?.openRecommendations() },
         { key: 'link-all-custom', label: customActorState.linkingAll ? '批量关联中…' : '补全关联', icon: <LinkRoundedIcon/>, variant: 'outlined', disabled: customActorState.linkingAll || customActorState.actorsCount === 0, onClick: () => customActorsRef.current?.linkAll() },
-        { key: 'merge-custom', label: customActorState.mergeMode ? (customActorState.selectedCount >= 2 ? `合并已选 (${customActorState.selectedCount})` : '退出合并') : '合并演员', icon: <GroupsRoundedIcon/>, variant: customActorState.mergeMode && customActorState.selectedCount >= 2 ? 'contained' : 'outlined', disabled: !customActorState.mergeMode && customActorState.actorsCount < 2, onClick: () => customActorsRef.current?.toggleMergeMode() },
+        { key: 'merge-custom', label: customActorState.mergeMode ? (customActorState.selectedCount >= 2 ? `合并已选 (${customActorState.selectedCount})` : '退出合并') : '合并演员', icon: <GroupsRoundedIcon/>, variant: customActorState.mergeMode && customActorState.selectedCount >= 2 ? 'contained' : 'outlined', disabled: !customActorState.mergeMode && customActorState.actorsCount < 1, onClick: () => customActorsRef.current?.toggleMergeMode() },
       ]
       : [
-        { key: 'duplicates', label: duplicateGroupCount > 0 ? `整理重复 (${duplicateGroupCount})` : '整理重复', icon: <AutoFixHighRoundedIcon/>, variant: 'outlined', onClick: () => setDuplicatesOpen(true) },
-        { key: 'recommend-actors', label: '识别推荐演员', icon: <AutoAwesomeRoundedIcon/>, variant: 'outlined', onClick: () => { setPage(1); setFavoriteOnly(false); setActorCategoryId(-1); setPendingOpenRecommendations(true) } },
+        { key: 'actor-maintenance', label: duplicateGroupCount > 0 ? `演员整理与修复 (${duplicateGroupCount})` : '演员整理与修复', icon: <HandymanRoundedIcon/>, variant: 'outlined', onClick: () => openMaintenance('overview') },
         { key: 'complete-profiles', label: profileCompleting ? '创建中' : '补全全部演员', icon: <GroupsRoundedIcon/>, variant: 'outlined', disabled: profileCompleting, onClick: completeActorProfiles },
       ]
     : customTagMode
@@ -1215,10 +1174,9 @@ export default function EntityPage({ type }: { type: EntityPageType }) {
         ? [{ key: 'custom-tags', label: '前往自定义标签', icon: <SettingsSuggestRoundedIcon/>, variant: 'outlined', onClick: () => navigate('/tags?category=tags') }]
         : undefined
 
-  const moreActions: WorkspaceAction[] | undefined = actorMode && !customActorMode
+  const moreActions: WorkspaceAction[] | undefined = customActorMode
     ? [
-      { key: 'clean-empty-actors', label: '清理空演员', icon: <CleaningServicesRoundedIcon fontSize="small"/>, onClick: openEmptyActorsDialog },
-      { key: 'repair', label: '检查关系', icon: <HandymanRoundedIcon fontSize="small"/>, onClick: repairActors },
+      { key: 'actor-maintenance-custom', label: '演员整理与修复', icon: <HandymanRoundedIcon fontSize="small"/>, onClick: () => openMaintenance('misclassified') },
     ]
     : undefined
 
@@ -1239,11 +1197,8 @@ export default function EntityPage({ type }: { type: EntityPageType }) {
         ref={customActorsRef}
         query={query}
         sort={sort === 'name' ? 'name' : 'count'}
-        cardStyle={actorCardStyle}
         onTotalChange={setTotal}
         onStateChange={setCustomActorState}
-        autoOpenRecommendations={pendingOpenRecommendations}
-        onAutoOpenHandled={handlePendingRecommendationsHandled}
       />
     )}
     {!customTagMode && !customActorMode && (items.length ? <Box ref={gridRef} sx={{ display: 'grid', gridTemplateColumns: actorMode ? { xs: 'repeat(4,minmax(0,1fr))', sm: 'repeat(5,minmax(0,1fr))', md: 'repeat(auto-fill,minmax(min(100%,150px),1fr))' } : { xs: 'repeat(2,minmax(0,1fr))', md: 'repeat(auto-fill,minmax(min(100%,155px),1fr))' }, gap: { xs: 0.65, md: 1.25 }, pb: total > pageSize ? { xs: 9, md: 10 } : 0 }}>
@@ -1267,7 +1222,6 @@ export default function EntityPage({ type }: { type: EntityPageType }) {
           sx={{ flex: 1, ...(actorMode ? { position: 'relative', width: '100%', height: '100%', display: 'block' } : {}) }}
         >
           {actorMode ? (
-            actorCardStyle === 'overlay' ? (
               <>
                 <ResourceAvatar
                   variant="square"
@@ -1291,9 +1245,9 @@ export default function EntityPage({ type }: { type: EntityPageType }) {
                     left: 0,
                     right: 0,
                     bottom: 0,
-                    px: { xs: 0.75, md: 1.05 },
-                    py: { xs: 0.45, md: 0.6 },
-                    pr: { xs: 0.75, md: 4.5 },
+                    px: { xs: 0.65, md: 0.85 },
+                    py: { xs: 0.25, md: 0.35 },
+                    pr: { xs: 0.65, md: 4.5 },
                     background: 'linear-gradient(to right, rgba(15,23,42,0.62) 0%, rgba(15,23,42,0.34) 55%, rgba(15,23,42,0) 92%)',
                     textAlign: 'left',
                     pointerEvents: 'none',
@@ -1304,8 +1258,8 @@ export default function EntityPage({ type }: { type: EntityPageType }) {
                     title={readable(item.name)}
                     sx={{
                       fontWeight: 800,
-                      fontSize: { xs: '0.75rem', md: '0.88rem' },
-                      lineHeight: 1.25,
+                      fontSize: { xs: '0.74rem', md: '0.84rem' },
+                      lineHeight: 1.15,
                       color: '#fff',
                       textShadow: '0 1px 2px rgba(0,0,0,0.65)',
                     }}
@@ -1317,9 +1271,9 @@ export default function EntityPage({ type }: { type: EntityPageType }) {
                     noWrap
                     sx={{
                       display: 'block',
-                      fontSize: { xs: '0.64rem', md: '0.7rem' },
-                      lineHeight: 1.25,
-                      mt: 0.1,
+                      fontSize: { xs: '0.62rem', md: '0.68rem' },
+                      lineHeight: 1.1,
+                      mt: 0,
                       color: 'rgba(255,255,255,0.88)',
                       textShadow: '0 1px 2px rgba(0,0,0,0.6)',
                     }}
@@ -1328,45 +1282,6 @@ export default function EntityPage({ type }: { type: EntityPageType }) {
                   </Typography>
                 </Box>
               </>
-            ) : (
-              <Box sx={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column' }}>
-                <Box sx={{ position: 'relative', width: '100%', flex: '1 1 0%', minHeight: 0, overflow: 'hidden' }}>
-                  <ResourceAvatar
-                    variant="square"
-                    src={actorAvatarUrl(item.id)}
-                    alt={readable(item.name)}
-                    sx={{
-                      width: '100%',
-                      height: '100%',
-                      bgcolor: 'action.selected',
-                      color: 'text.secondary',
-                      fontSize: { xs: 24, md: 34 },
-                      fontWeight: 800,
-                      '& .MuiAvatar-img': { objectFit: 'cover', objectPosition: 'center 20%' },
-                    }}
-                  >
-                    {readable(item.name).slice(0, 1)}
-                  </ResourceAvatar>
-                </Box>
-                <Box sx={{ px: { xs: 0.65, md: 1 }, py: { xs: 0.55, md: 0.85 }, textAlign: 'center', flexShrink: 0, minWidth: 0 }}>
-                  <Typography
-                    noWrap
-                    title={readable(item.name)}
-                    sx={{ fontWeight: 800, fontSize: { xs: '0.74rem', md: '0.88rem' }, lineHeight: 1.25 }}
-                  >
-                    {readable(item.name)}
-                  </Typography>
-                  <Typography
-                    variant="caption"
-                    color="text.secondary"
-                    noWrap
-                    sx={{ display: 'block', fontSize: { xs: '0.63rem', md: '0.72rem' }, lineHeight: 1.25, mt: 0.15 }}
-                  >
-                    {item.movieCount} 部影片
-                  </Typography>
-                </Box>
-              </Box>
-            )
           ) : (
             <CardContent sx={{ p: { xs: 0.65, md: 2 }, '&:last-child': { pb: { xs: 0.7, md: 2 } }, display: 'flex', flexDirection: 'row', alignItems: 'center', gap: { xs: 0.45, md: 1.25 }, textAlign: 'left' }}>
               <Box sx={{ width: { xs: 28, md: 38 }, height: { xs: 28, md: 38 }, borderRadius: 1.5, bgcolor: 'action.hover', color: 'primary.main', display: 'grid', placeItems: 'center', flexShrink: 0 }}>{icon}</Box>
@@ -1435,123 +1350,39 @@ export default function EntityPage({ type }: { type: EntityPageType }) {
         )}
       </Card>)}
     </Box> : <EmptyState title={favoriteOnly ? '暂无收藏内容' : '没有匹配内容'} description={favoriteOnly ? `在详情页或本页点亮星标即可收藏${meta.noun}。` : '尝试清除搜索条件。'}/>)}
-    {!customTagMode && !customActorMode && total > pageSize && <FloatingPagination page={page} totalPages={totalPages} loading={loading} onPageChange={(value) => { setPage(value); scrollMainTo(0, 'smooth') }}/>}
-    {actorMode && <Dialog open={Boolean(editItem)} onClose={() => setEditItem(null)} fullWidth maxWidth="sm"><DialogTitle>编辑演员</DialogTitle><DialogContent dividers><TextField autoFocus fullWidth margin="normal" label="名称" value={editName} onChange={(event) => setEditName(event.target.value)} slotProps={{ htmlInput: { maxLength: 100 } }}/><Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 160px' }, gap: 1.5 }}><TextField label="别名" value={actorAlias} onChange={(event) => setActorAlias(event.target.value)}/><TextField select label="性别" value={actorGender} onChange={(event) => setActorGender(event.target.value)}><MenuItem value="">未设置</MenuItem><MenuItem value="0">未知</MenuItem><MenuItem value="1">男</MenuItem><MenuItem value="2">女</MenuItem></TextField><TextField label="生日" type="date" value={actorBirthDate.slice(0, 10)} onChange={(event) => setActorBirthDate(event.target.value)} slotProps={{ inputLabel: { shrink: true } }}/><TextField label="简介" multiline minRows={3} value={actorDescription} onChange={(event) => setActorDescription(event.target.value)} sx={{ gridColumn: { sm: '1 / -1' } }}/></Box></DialogContent><DialogActions><Button onClick={() => setEditItem(null)}>取消</Button><Button variant="contained" disabled={!editName.trim()} onClick={saveEdit}>保存</Button></DialogActions></Dialog>}
-    <Dialog open={Boolean(actorRepair)} onClose={() => setActorRepair(undefined)} fullWidth maxWidth="sm"><DialogTitle>修复演员关系？</DialogTitle><DialogContent dividers><Alert severity="warning" sx={{ mb: 1.5 }}>将修复 {actorRepair?.affectedRelations ?? 0} 条 ActorID=0 关系。</Alert>{actorRepair?.warnings.map((warning) => <Typography key={warning} variant="body2">{warning}</Typography>)}</DialogContent><DialogActions><Button onClick={() => setActorRepair(undefined)}>取消</Button><Button color="warning" variant="contained" onClick={confirmActorRepair}>确认修复</Button></DialogActions></Dialog>
-    {actorMode && <Dialog open={emptyCleanOpen} onClose={() => { if (!emptyCleanBusy) setEmptyCleanOpen(false) }} fullWidth maxWidth="sm">
-      <DialogTitle>清理 0 部影片的空演员</DialogTitle>
-      <DialogContent dividers>
-        <Stack spacing={1.25}>
-          {emptyCleanError && <Alert severity="error">{emptyCleanError}</Alert>}
-          {emptyCleanLoading && !emptyCleanPreview ? (
-            <Box sx={{ py: 3, display: 'grid', placeItems: 'center' }}><CircularProgress size={28}/></Box>
-          ) : emptyCleanPreview && (
-            <>
-              <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
-                <Chip size="small" color={emptyCleanPreview.eligibleCount > 0 ? 'warning' : 'success'} label={`本次可清理 ${Math.max(0, emptyCleanPreview.eligibleCount - emptyCleanExcludedIds.length)} 位`}/>
-                <Chip size="small" variant="outlined" label={`系统/同步 ${emptyCleanPreview.systemCount} 位`}/>
-                <Chip size="small" variant="outlined" label={`已保护自定义 ${emptyCleanPreview.customCount} 位`}/>
-                <Chip size="small" variant="outlined" label={`已保护手工编辑资料 ${emptyCleanPreview.userEditedCount} 位`}/>
-                <Chip size="small" variant="outlined" color="warning" label={`已保护收藏 ${emptyCleanPreview.favoriteCount ?? 0} 位`}/>
-                {(emptyCleanPreview.maleActorCount ?? 0) > 0 && <Chip size="small" variant="outlined" color="secondary" label={`已识别男优 ${emptyCleanPreview.maleActorCount} 位`}/>}
-                {(emptyCleanPreview.dirtyNameCount ?? 0) > 0 && <Chip size="small" variant="outlined" color="error" label={`网页脏词 ${emptyCleanPreview.dirtyNameCount} 条`}/>}
-                {emptyCleanPreview.avatarFileCount > 0 && <Chip size="small" variant="outlined" color="info" label={`同步清理头像 ${emptyCleanPreview.avatarFileCount} 个`}/>}
-              </Stack>
-              <Stack direction="column" spacing={0.25}>
-                <FormControlLabel
-                  control={<Checkbox size="small" checked={emptyCleanIncludeCustom} disabled={emptyCleanLoading || emptyCleanBusy} onChange={(e) => { const next = e.target.checked; setEmptyCleanIncludeCustom(next); loadEmptyActorsPreview(next, emptyCleanIncludeUserEdited, emptyCleanIncludeFavorites, emptyCleanIncludeMaleActors, emptyCleanIncludeDirtyNames) }}/>}
-                  label={`同时包含 0 影片的自定义演员 (${emptyCleanPreview.customCount})`}
-                />
-                <FormControlLabel
-                  control={<Checkbox size="small" checked={emptyCleanIncludeUserEdited} disabled={emptyCleanLoading || emptyCleanBusy} onChange={(e) => { const next = e.target.checked; setEmptyCleanIncludeUserEdited(next); loadEmptyActorsPreview(emptyCleanIncludeCustom, next, emptyCleanIncludeFavorites, emptyCleanIncludeMaleActors, emptyCleanIncludeDirtyNames) }}/>}
-                  label={`同时包含已手工编辑资料的演员 (${emptyCleanPreview.userEditedCount})`}
-                />
-                <FormControlLabel
-                  control={<Checkbox size="small" checked={emptyCleanIncludeFavorites} disabled={emptyCleanLoading || emptyCleanBusy} onChange={(e) => { const next = e.target.checked; setEmptyCleanIncludeFavorites(next); loadEmptyActorsPreview(emptyCleanIncludeCustom, emptyCleanIncludeUserEdited, next, emptyCleanIncludeMaleActors, emptyCleanIncludeDirtyNames) }}/>}
-                  label={`同时包含已收藏的演员 (${emptyCleanPreview.favoriteCount ?? 0})`}
-                />
-                <FormControlLabel
-                  control={<Checkbox size="small" checked={emptyCleanIncludeMaleActors} disabled={emptyCleanLoading || emptyCleanBusy} onChange={(e) => { const next = e.target.checked; setEmptyCleanIncludeMaleActors(next); loadEmptyActorsPreview(emptyCleanIncludeCustom, emptyCleanIncludeUserEdited, emptyCleanIncludeFavorites, next, emptyCleanIncludeDirtyNames) }}/>}
-                  label={`同时清理已识别男优（仅移除男优记录与关联，不动影片文件）(${emptyCleanPreview.maleActorCount ?? 0})`}
-                />
-                <FormControlLabel
-                  control={<Checkbox size="small" checked={emptyCleanIncludeDirtyNames} disabled={emptyCleanLoading || emptyCleanBusy} onChange={(e) => { const next = e.target.checked; setEmptyCleanIncludeDirtyNames(next); loadEmptyActorsPreview(emptyCleanIncludeCustom, emptyCleanIncludeUserEdited, emptyCleanIncludeFavorites, emptyCleanIncludeMaleActors, next) }}/>}
-                  label={`同时清理网页脏词演员（如 ▼すべて表示する，不动影片文件）(${emptyCleanPreview.dirtyNameCount ?? 0})`}
-                />
-              </Stack>
-              {emptyCleanPreview.eligibleCount === 0 ? (
-                <Typography variant="body2" color="text.secondary" sx={{ py: 1 }}>当前没有符合勾选条件的待清理演员。</Typography>
-              ) : (
-                <>
-                  <TextField
-                    size="small"
-                    placeholder="按演员姓名或别名筛选预览列表"
-                    value={emptyCleanFilter}
-                    onChange={(e) => setEmptyCleanFilter(e.target.value)}
-                  />
-                  {emptyCleanPreview.truncated && (
-                    <Typography variant="caption" color="text.secondary">共 {emptyCleanPreview.eligibleCount} 位，下方展示前 500 位（确认后将清理全部未取消勾选的匹配项）。</Typography>
-                  )}
-                  <Box sx={{ maxHeight: 280, overflowY: 'auto', border: 1, borderColor: 'divider', borderRadius: 1, p: 0.75 }}>
-                    <Stack spacing={0.25}>
-                      {emptyCleanPreview.items
-                        .filter(item => {
-                          const q = emptyCleanFilter.trim().toLocaleLowerCase()
-                          if (!q) return true
-                          return item.name.toLocaleLowerCase().includes(q) || (item.alias ?? '').toLocaleLowerCase().includes(q)
-                        })
-                        .map(item => {
-                          const checked = !emptyCleanExcludedIds.includes(item.id)
-                          return <Box key={item.id} sx={{ display: 'flex', alignItems: 'center', gap: 0.75, px: 0.5, py: 0.25, borderRadius: 1, '&:hover': { bgcolor: 'action.hover' } }}>
-                            <Checkbox
-                              size="small"
-                              checked={checked}
-                              disabled={emptyCleanBusy}
-                              onChange={(_, nextChecked) => {
-                                setEmptyCleanExcludedIds(prev => nextChecked ? prev.filter(id => id !== item.id) : prev.includes(item.id) ? prev : [...prev, item.id])
-                              }}
-                            />
-                            <Typography variant="body2" sx={{ fontWeight: 700, minWidth: 0, flex: '1 1 auto' }} noWrap>{readable(item.name)}</Typography>
-                            {item.alias && <Typography variant="caption" color="text.secondary" noWrap sx={{ maxWidth: 160 }}>{item.alias}</Typography>}
-                            {item.reason === 'Male' && <Chip size="small" variant="outlined" color="secondary" label={`男优${(item.movieCount ?? 0) > 0 ? ` · ${item.movieCount}部` : ''}`}/>}
-                            {item.reason === 'DirtyName' && <Chip size="small" variant="outlined" color="error" label={`脏词${(item.movieCount ?? 0) > 0 ? ` · ${item.movieCount}部` : ''}`}/>}
-                            {item.isCustom && <Chip size="small" variant="outlined" label="自定义"/>}
-                            {item.hasUserEditedProfile && <Chip size="small" variant="outlined" color="info" label="已编辑"/>}
-                            {item.isFavorite && <Chip size="small" variant="outlined" color="warning" label="已收藏"/>}
-                            {item.hasAvatar && <Chip size="small" variant="outlined" label="含头像"/>}
-                          </Box>
-                        })}
-                    </Stack>
-                  </Box>
-                </>
-              )}
-            </>
-          )}
-        </Stack>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={() => setEmptyCleanOpen(false)} disabled={emptyCleanBusy}>取消</Button>
-        <Button
-          color="error"
-          variant="contained"
-          disabled={emptyCleanLoading || emptyCleanBusy || !emptyCleanPreview || Math.max(0, emptyCleanPreview.eligibleCount - emptyCleanExcludedIds.length) === 0}
-          onClick={confirmEmptyActorsClean}
-        >
-          {emptyCleanBusy ? '清理中…' : `确认清理 (${emptyCleanPreview ? Math.max(0, emptyCleanPreview.eligibleCount - emptyCleanExcludedIds.length) : 0})`}
-        </Button>
-      </DialogActions>
-    </Dialog>}
+    {!customTagMode && !customActorMode && !waterfall && total > pageSize && <FloatingPagination page={page} totalPages={totalPages} loading={loading} onPageChange={(value) => { setPage(value); scrollMainTo(0, 'smooth') }}/>}
+    {!customTagMode && !customActorMode && waterfall && items.length > 0 && (
+      <Box ref={waterfallSentinelRef} sx={{ py: 2.5, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1 }}>
+        {loadingMore ? (
+          <>
+            <CircularProgress size={18}/>
+            <Typography variant="caption" color="text.secondary">正在加载更多{meta.noun}…</Typography>
+          </>
+        ) : hasMoreWaterfall ? (
+          <Button size="small" variant="text" onClick={loadMoreWaterfall}>加载更多（已显示 {items.length} / {total}）</Button>
+        ) : (
+          <Typography variant="caption" color="text.disabled">已加载全部 {total} {actorMode ? '位' : '个'}{meta.noun}</Typography>
+        )}
+      </Box>
+    )}
+    <ScrollTopFab visible={waterfall && !customTagMode && !customActorMode && showBackToTop} isMobile={isMobile}/>
     {actorMode && (
-      <ActorDuplicatesDialog
-        open={duplicatesOpen}
-        onClose={() => setDuplicatesOpen(false)}
-        onMerged={(remaining) => {
-          setDuplicateGroupCount(remaining)
+      <ActorMaintenanceDialog
+        open={maintenanceOpen}
+        initialTab={maintenanceInitialTab}
+        initialTotalActors={total}
+        onClose={() => setMaintenanceOpen(false)}
+        onChanged={(remaining) => {
+          if (typeof remaining === 'number') {
+            setDuplicateGroupCount(remaining)
+          } else {
+            bridge.actorDuplicates().then(groups => setDuplicateGroupCount(groups.length)).catch(() => undefined)
+          }
+          invalidateBridgeCache('/api/entities/actors')
+          invalidateBridgeCache('/api/actors/groups')
           load(false)
         }}
-        onNotice={(msg) => showToast({ message: msg, severity: 'success' })}
-        onError={(msg) => setError(msg)}
-        initialTotalActors={total}
+        onNotice={(msg, severity = 'success') => showToast({ message: msg, severity })}
       />
     )}
     <Menu

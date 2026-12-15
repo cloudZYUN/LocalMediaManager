@@ -25,7 +25,8 @@ public sealed record RenameSettingsDto(
     bool SyncEditedTitleOnRename = true,
     bool AutoLinkDetectedActorsOnRename = true,
     IReadOnlyList<string>? CustomNoiseWords = null,
-    IReadOnlyList<RenameAliasRuleDto>? CustomAliasRules = null)
+    IReadOnlyList<RenameAliasRuleDto>? CustomAliasRules = null,
+    bool PreserveCodeSuffix = true)
 {
     public static RenameSettingsDto Default => new(
         TrimTitle: true,
@@ -45,7 +46,8 @@ public sealed record RenameSettingsDto(
         SyncEditedTitleOnRename: true,
         AutoLinkDetectedActorsOnRename: true,
         CustomNoiseWords: Array.Empty<string>(),
-        CustomAliasRules: Array.Empty<RenameAliasRuleDto>());
+        CustomAliasRules: Array.Empty<RenameAliasRuleDto>(),
+        PreserveCodeSuffix: true);
 
     public bool Equals(RenameSettingsDto? other) =>
         other is not null &&
@@ -65,6 +67,7 @@ public sealed record RenameSettingsDto(
         MaxTitleWidth == other.MaxTitleWidth &&
         SyncEditedTitleOnRename == other.SyncEditedTitleOnRename &&
         AutoLinkDetectedActorsOnRename == other.AutoLinkDetectedActorsOnRename &&
+        PreserveCodeSuffix == other.PreserveCodeSuffix &&
         (CustomNoiseWords ?? []).SequenceEqual(other.CustomNoiseWords ?? [], StringComparer.OrdinalIgnoreCase) &&
         (CustomAliasRules ?? []).SequenceEqual(other.CustomAliasRules ?? []);
 
@@ -87,6 +90,7 @@ public sealed record RenameSettingsDto(
         hash.Add(MaxTitleWidth);
         hash.Add(SyncEditedTitleOnRename);
         hash.Add(AutoLinkDetectedActorsOnRename);
+        hash.Add(PreserveCodeSuffix);
         if (CustomNoiseWords is not null) {
             foreach (string w in CustomNoiseWords)
                 hash.Add(w, StringComparer.OrdinalIgnoreCase);

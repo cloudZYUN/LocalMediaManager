@@ -50,6 +50,7 @@ public sealed class AiUsageStatsService
         "movie_enrich" => "详情补全",
         "movie_translate" => "标题简介翻译",
         "movie_translate_batch" => "批量翻译",
+        "actor_translate_batch" => "演员翻译",
         "rename_shorten" => "重命名缩短",
         "vision_lookup" => "视觉识图",
         "actor_profile" => "演员资料",

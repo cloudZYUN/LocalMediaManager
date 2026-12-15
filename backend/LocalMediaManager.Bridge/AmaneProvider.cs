@@ -169,7 +169,8 @@ public sealed class AmaneProvider(
             catch (HttpRequestException error) when (error.StatusCode == HttpStatusCode.NotFound) {
                 if (settings.ClearAmaneRemoteTaskId is not null)
                     await settings.ClearAmaneRemoteTaskId(cancellationToken);
-                await LogAsync(settings, $"先前保存的 Amane TaskId={pendingTaskId.Value} 已不存在（HTTP 404）；本次不自动重提，后续手动重试可重新提交。", cancellationToken);
+                await LogDebugAsync(settings, $"Previously saved Amane TaskId={pendingTaskId.Value} returned HTTP 404; cleared.", cancellationToken);
+                await LogAsync(settings, "先前的 Amane 同步进度已失效，已清理记录，后续重试将重新提交。", cancellationToken);
                 throw;
             }
             catch (InvalidOperationException) {
@@ -178,8 +179,11 @@ public sealed class AmaneProvider(
                 throw;
             }
             resume.Stop();
+            await LogDebugAsync(settings,
+                $"Resume Amane task: TaskId={task.Id}; status={task.Status}; elapsed={resume.ElapsedMilliseconds}ms.",
+                cancellationToken);
             await LogAsync(settings,
-                $"恢复查询先前 Amane 任务：TaskId={task.Id}；当前状态={task.Status}；读取耗时={resume.ElapsedMilliseconds}ms；不重复提交 POST。",
+                $"已续接先前的 Amane 同步任务（当前状态：{LocalizeRemoteStatus(task.Status)}），无需重复提交。",
                 cancellationToken);
         }
         else {
@@ -189,33 +193,43 @@ public sealed class AmaneProvider(
             using CancellationTokenSource submitDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             submitDeadline.CancelAfter(submitBudget);
             try {
-                await LogAsync(settings, $"提交单部同步任务：番号={queryNumber}；等待上限={budgetSeconds}s；缓存={(settings.ForceRefresh ? "强制重同步" : "优先命中")}。", cancellationToken);
+                await LogAsync(settings, $"正在向 Amane 提交同步请求（番号：{queryNumber}，等待上限：{budgetSeconds} 秒，{(settings.ForceRefresh ? "强制刷新" : "优先复用缓存")}）。", cancellationToken);
                 task = await api.SubmitScrapeAsync(queryNumber, settings.ForceRefresh, submitDeadline.Token);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) {
                 submit.Stop(); total.Stop();
-                await LogAsync(settings,
-                    $"提交阶段超时：耗时={submit.ElapsedMilliseconds}ms；远端是否受理无法确认，未自动重复 POST。", CancellationToken.None);
-                throw new TimeoutException($"Amane 提交阶段超时（{budgetSeconds}s）；远端是否受理未知，未自动重提。TaskId 未取得。", new OperationCanceledException());
+                await LogDebugAsync(settings, $"Amane submit timeout: elapsed={submit.ElapsedMilliseconds}ms; code={queryNumber}.", CancellationToken.None);
+                await LogAsync(settings, $"向 Amane 提交同步请求超时（已等待 {budgetSeconds} 秒），未自动重复提交。", CancellationToken.None);
+                throw new TimeoutException($"Amane 提交同步请求超时（{budgetSeconds} 秒），请检查 Amane 容器状态与代理后重试。", new OperationCanceledException());
             }
             catch (Exception error) when (error is not OperationCanceledException) {
                 submit.Stop(); total.Stop();
-                await LogAsync(settings, $"提交阶段失败：耗时={submit.ElapsedMilliseconds}ms；{DescribeError(error, settings.Amane.ApiToken)}。", CancellationToken.None);
+                await LogDebugAsync(settings, $"Amane submit failed: elapsed={submit.ElapsedMilliseconds}ms; {DescribeError(error, settings.Amane.ApiToken)}.", CancellationToken.None);
+                await LogAsync(settings, $"向 Amane 提交同步请求失败：{DescribeError(error, settings.Amane.ApiToken)}。", CancellationToken.None);
                 throw;
             }
             submit.Stop();
             if (settings.SaveAmaneRemoteTaskId is not null)
                 await settings.SaveAmaneRemoteTaskId(queryNumber, task.Id, cancellationToken);
-            await LogAsync(settings,
-                $"Amane 任务已受理：TaskId={task.Id}；初始状态={task.Status}；提交耗时={submit.ElapsedMilliseconds}ms；远端 ID 已持久化。", cancellationToken);
+            await LogDebugAsync(settings,
+                $"Amane task accepted: TaskId={task.Id}; status={task.Status}; submitElapsed={submit.ElapsedMilliseconds}ms.",
+                cancellationToken);
         }
 
         TimeSpan remaining = budget - total.Elapsed;
         if (remaining <= TimeSpan.Zero) {
             total.Stop();
-            string diagnostic = $"TaskId={task.Id}；状态={task.Status}；总耗时={total.ElapsedMilliseconds}ms；等待上限={budgetSeconds}s；保留远端任务，不自动重提。";
-            await LogAsync(settings, $"等待超时：{diagnostic}", CancellationToken.None);
-            throw new TimeoutException($"Amane 等待超时；{diagnostic}");
+            bool isQueuedZombie = IsQueuedRemoteStatus(task.Status);
+            if (isQueuedZombie)
+                await TryCancelQueuedTaskAsync(api, task.Id, settings);
+            await LogDebugAsync(settings,
+                $"Amane wait timeout before poll: TaskId={task.Id}; status={task.Status}; elapsed={total.ElapsedMilliseconds}ms; budget={budgetSeconds}s; cancelled={isQueuedZombie}.",
+                CancellationToken.None);
+            string userMsg = isQueuedZombie
+                ? $"Amane 远端排队超时（超过 {budgetSeconds} 秒），已自动取消排队占位释放队列，稍后可重试。"
+                : $"Amane 远端抓取等待超时（超过 {budgetSeconds} 秒），已保留远端进度避免重复提交。";
+            await LogAsync(settings, userMsg, CancellationToken.None);
+            throw new TimeoutException(userMsg);
         }
 
         AmaneResult completed;
@@ -228,10 +242,13 @@ public sealed class AmaneProvider(
                 && settings.ClearAmaneRemoteTaskId is not null) {
                 await settings.ClearAmaneRemoteTaskId(CancellationToken.None);
             }
-            await LogAsync(settings,
-                $"远端任务查询或详情读取失败：TaskId={task.Id}；初始状态={task.Status}；总耗时={total.ElapsedMilliseconds}ms；{DescribeError(error, settings.Amane.ApiToken)}；未自动重提。",
+            await LogDebugAsync(settings,
+                $"Amane poll/detail failed: TaskId={task.Id}; status={task.Status}; elapsed={total.ElapsedMilliseconds}ms; {DescribeError(error, settings.Amane.ApiToken)}.",
                 CancellationToken.None);
-            throw new InvalidOperationException($"Amane 远端任务 {task.Id} 的轮询或详情读取失败：{DescribeError(error, settings.Amane.ApiToken)}。", error);
+            await LogAsync(settings,
+                $"读取 Amane 同步结果失败：{DescribeError(error, settings.Amane.ApiToken)}。",
+                CancellationToken.None);
+            throw new InvalidOperationException($"读取 Amane 同步结果失败：{DescribeError(error, settings.Amane.ApiToken)}。", error);
         }
 
         if ((completed.Status is "done" or "no_result" or "failed" || completed.LastKnownTaskStatus is "done" or "failed")
@@ -243,8 +260,8 @@ public sealed class AmaneProvider(
         int fieldCount = completed.Metadata is JsonElement resolved ? CountUsefulFields(resolved) : 0;
         string remoteQueue = ElapsedBetween(completed.RemoteCreatedAt, completed.RemoteStartedAt);
         string remoteExecution = ElapsedBetween(completed.RemoteStartedAt, completed.RemoteFinishedAt);
-        await LogAsync(settings,
-            $"Amane 任务结束：TaskId={completed.TaskId}；状态={completed.Status}；远端末次状态={completed.LastKnownTaskStatus ?? "未知"}；本地提交至结果耗时={total.ElapsedMilliseconds}ms；远端队列等待={remoteQueue}；远端执行时长={remoteExecution}；任务轮询及详情读取阶段={completed.ElapsedMilliseconds}ms；metadata 详情读取={completed.MetadataReadMilliseconds}ms；metadata_id={(metadataId?.ToString() ?? "无")}；有效字段={fieldCount}；来源结果={outcomeSummary}。",
+        await LogDebugAsync(settings,
+            $"Amane done: TaskId={completed.TaskId}; status={completed.Status}; lastStatus={completed.LastKnownTaskStatus ?? "unknown"}; totalMs={total.ElapsedMilliseconds}; queue={remoteQueue}; exec={remoteExecution}; pollMs={completed.ElapsedMilliseconds}; metaMs={completed.MetadataReadMilliseconds}; metadata_id={(metadataId?.ToString() ?? "none")}; fields={fieldCount}; outcomes={outcomeSummary}.",
             cancellationToken);
 
         if (settings.DeepRetry) {
@@ -255,31 +272,46 @@ public sealed class AmaneProvider(
         }
 
         if (completed.Status is "no_result" or "failed") {
+            await LogAsync(settings,
+                completed.Status == "no_result"
+                    ? $"Amane 未查到该番号的有效资料（耗时 {total.Elapsed.TotalSeconds:0.0} 秒）。"
+                    : $"Amane 刮削未返回有效资料（耗时 {total.Elapsed.TotalSeconds:0.0} 秒）。",
+                cancellationToken);
             if (!string.IsNullOrWhiteSpace(completed.Error))
-                await LogAsync(settings, $"Amane 终态错误摘要：TaskId={completed.TaskId}；{Sanitize(completed.Error, settings.Amane.ApiToken)}。", cancellationToken);
+                await LogDebugAsync(settings, $"Amane terminal error: TaskId={completed.TaskId}; {Sanitize(completed.Error, settings.Amane.ApiToken)}.", cancellationToken);
             string? diagnosticHint = BuildOutcomeDiagnosticHint(queryNumber, completed.Evidence, settings.Amane);
             if (!string.IsNullOrWhiteSpace(diagnosticHint)) {
                 settings.RecordDiagnosticHint?.Invoke(diagnosticHint);
-                await LogAsync(settings, $"根因提示：{diagnosticHint}", cancellationToken);
+                await LogAsync(settings, $"排查建议：{diagnosticHint}", cancellationToken);
             }
             return null;
         }
         if (completed.Status == "timed_out") {
-            await LogAsync(settings,
-                $"等待超时：TaskId={completed.TaskId}；超时阶段={completed.TimedOutStage ?? "未知"}；远端末次状态={completed.LastKnownTaskStatus ?? "未知"}；已保留任务 ID，未自动重提。",
-                cancellationToken);
-            throw new TimeoutException($"Amane 任务等待超时；TaskId={completed.TaskId}；超时阶段={completed.TimedOutStage ?? "未知"}；远端末次状态={completed.LastKnownTaskStatus ?? "未知"}；来源结果={outcomeSummary}。未自动重提。");
+            bool isQueuedZombie = IsQueuedRemoteStatus(completed.LastKnownTaskStatus);
+            if (isQueuedZombie)
+                await TryCancelQueuedTaskAsync(api, completed.TaskId, settings);
+            await LogDebugAsync(settings,
+                $"Amane wait timeout: TaskId={completed.TaskId}; stage={completed.TimedOutStage ?? "unknown"}; lastStatus={completed.LastKnownTaskStatus ?? "unknown"}; cancelled={isQueuedZombie}; outcomes={outcomeSummary}.",
+                CancellationToken.None);
+            string timeoutMsg = isQueuedZombie
+                ? $"Amane 远端排队等待超时（超过 {budgetSeconds} 秒），已自动取消排队占位释放队列，稍后可重试。"
+                : $"Amane 远端抓取等待超时（超过 {budgetSeconds} 秒），任务仍在处理中，已保留进度避免重复提交。";
+            await LogAsync(settings, timeoutMsg, CancellationToken.None);
+            throw new TimeoutException(timeoutMsg);
         }
         if (completed.Metadata is not JsonElement metadata) {
-            await LogAsync(settings, $"详情读取完成但 metadata 为空：TaskId={completed.TaskId}；status={completed.Status}；metadata_id={(metadataId?.ToString() ?? "无")}。", cancellationToken);
+            await LogDebugAsync(settings, $"Amane metadata payload empty: TaskId={completed.TaskId}; status={completed.Status}; metadata_id={(metadataId?.ToString() ?? "none")}.", cancellationToken);
+            await LogAsync(settings, "Amane 未返回可合并的影片详情。", cancellationToken);
             return null;
         }
         if (!metadata.TryGetProperty("number", out JsonElement number)
             || !AmaneApiClient.IsCompatibleResultNumber(number.GetString() ?? "", queryNumber)) {
             string actual = metadata.TryGetProperty("number", out JsonElement actualNumber) ? actualNumber.ToString() : "缺失";
-            await LogAsync(settings, $"Amane 详情因番号校验被拒绝：TaskId={completed.TaskId}；metadata_id={(metadataId?.ToString() ?? "无")}；期望={queryNumber}；实际={actual}。", cancellationToken);
+            await LogDebugAsync(settings, $"Amane code mismatch: TaskId={completed.TaskId}; metadata_id={(metadataId?.ToString() ?? "none")}; expected={queryNumber}; actual={actual}.", cancellationToken);
+            await LogAsync(settings, $"Amane 返回的番号（{actual}）与目标番号（{queryNumber}）不一致，已忽略。", cancellationToken);
             throw new InvalidOperationException("Amane 返回的番号与影片不匹配。");
         }
+        await LogAsync(settings, $"Amane 已返回影片资料（获取 {fieldCount} 项有效信息，耗时 {total.Elapsed.TotalSeconds:0.0} 秒）。", cancellationToken);
 
         string returnedCode = AmaneApiClient.NormalizeNumber(number.GetString() ?? queryNumber);
         string raw = metadata.GetRawText();
@@ -439,6 +471,38 @@ public sealed class AmaneProvider(
 
     private static Task LogAsync(MetadataProviderContext settings, string message, CancellationToken token) =>
         settings.ProviderLog?.Invoke("Amane", message, token) ?? Task.CompletedTask;
+
+    private static Task LogDebugAsync(MetadataProviderContext settings, string message, CancellationToken token)
+    {
+        RuntimeLogHub.WriteApp("Info", "Amane", message);
+        return settings.ProviderDebugLog?.Invoke("Amane", message, token) ?? Task.CompletedTask;
+    }
+
+    private static bool IsQueuedRemoteStatus(string? status) =>
+        string.IsNullOrWhiteSpace(status) || string.Equals(status.Trim(), "queued", StringComparison.OrdinalIgnoreCase);
+
+    private static string LocalizeRemoteStatus(string? status) => (status ?? "").Trim().ToLowerInvariant() switch {
+        "queued" or "pending" => "排队中",
+        "running" => "处理中",
+        "done" or "completed" => "已完成",
+        "failed" => "失败",
+        "no_result" => "无结果",
+        "cancelled" or "canceled" => "已取消",
+        _ => "处理中",
+    };
+
+    private static async Task TryCancelQueuedTaskAsync(AmaneApiClient api, long taskId, MetadataProviderContext settings)
+    {
+        try {
+            using var cancelCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await api.CancelAsync(taskId, cancelCts.Token);
+        } catch {
+            // Best-effort cancellation of timed-out queued zombie task; never mask the TimeoutException.
+        }
+        if (settings.ClearAmaneRemoteTaskId is not null) {
+            try { await settings.ClearAmaneRemoteTaskId(CancellationToken.None); } catch { }
+        }
+    }
 
     private HttpClient CreateClient(MetadataProviderContext settings)
     {

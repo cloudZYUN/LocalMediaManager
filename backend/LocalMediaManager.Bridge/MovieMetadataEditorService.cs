@@ -426,9 +426,10 @@ public sealed class MovieMetadataEditorService(
                     existingMovieActorIds.Add(actorReader.GetInt64(0));
             }
             await ExecuteAsync(connection, transaction, "DELETE FROM MovieActors WHERE MovieId=$id", cancellationToken, ("$id", movieId));
+            bool isNonStandardMovie = await IsNonStandardCustomMovieAsync(connection, transaction, movieId, code, cancellationToken);
             int sortOrder = 0;
             foreach (string actorName in actors) {
-                long actorId = await EnsureActorAsync(connection, transaction, actorName, at, cancellationToken, existingMovieActorIds);
+                long actorId = await EnsureActorAsync(connection, transaction, actorName, at, cancellationToken, existingMovieActorIds, isNonStandardMovie);
                 await ExecuteAsync(connection, transaction,
                     "INSERT OR IGNORE INTO MovieActors(MovieId,ActorId,RoleName,SortOrder) VALUES($movie,$actor,'',$order)",
                     cancellationToken, ("$movie", movieId), ("$actor", actorId), ("$order", sortOrder++));
@@ -592,8 +593,42 @@ public sealed class MovieMetadataEditorService(
             """, token, ("$name", name), ("$normalized", normalized), ("$at", at));
     }
 
+    private static async Task<bool> IsNonStandardCustomMovieAsync(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        long movieId,
+        string? code,
+        CancellationToken token)
+    {
+        if (!string.IsNullOrWhiteSpace(code))
+            return false;
+        if (!await TableExistsAsync(connection, "MediaFiles", token, transaction)
+            || !await TableExistsAsync(connection, "Libraries", token, transaction))
+            return false;
+
+        bool hasLibType = await HasColumnAsync(connection, "Libraries", "LibraryType", token, transaction);
+        bool hasIsFolder = await HasColumnAsync(connection, "Libraries", "IsFolder", token, transaction);
+        bool hasIsReadOnly = await HasColumnAsync(connection, "Libraries", "IsReadOnlySidecar", token, transaction);
+        string libTypeExpr = MediaLibraryType.SqlEffectiveTypeExpression("l", hasLibType, hasIsFolder, hasIsReadOnly);
+
+        await using SqliteCommand cmd = connection.CreateCommand();
+        cmd.Transaction = transaction;
+        cmd.CommandText = $"""
+            SELECT {libTypeExpr}
+              FROM MediaFiles mf
+              JOIN Libraries l ON l.Id = mf.LibraryId
+             WHERE mf.MovieId=$movie AND mf.IsPrimary=1 AND mf.MediaType='Video'
+             LIMIT 1
+            """;
+        cmd.Parameters.AddWithValueSafe("$movie", movieId);
+        string? libType = Convert.ToString(await cmd.ExecuteScalarAsync(token));
+        return string.Equals(libType, "Local", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(libType, "Folder", StringComparison.OrdinalIgnoreCase);
+    }
+
     private async Task<long> EnsureActorAsync(SqliteConnection connection, SqliteTransaction transaction,
-        string rawName, string at, CancellationToken token, IReadOnlyCollection<long>? preferredMovieActorIds = null)
+        string rawName, string at, CancellationToken token, IReadOnlyCollection<long>? preferredMovieActorIds = null,
+        bool createAsCustomActor = false)
     {
         string name = rawName.Trim();
         string normalized = Normalize(name);
@@ -603,7 +638,7 @@ public sealed class MovieMetadataEditorService(
             connection, transaction, name, preferredMovieActorIds, token);
         if (existingId > 0) return existingId;
 
-        if (hasSourceCol && hasCategoryCol) {
+        if (createAsCustomActor && hasSourceCol && hasCategoryCol) {
             long catId = await ScalarLongAsync(connection, transaction,
                 "SELECT COALESCE((SELECT Id FROM ActorCategories ORDER BY SortOrder,Id LIMIT 1), 0)", token);
             if (catId > 0) {
@@ -612,6 +647,12 @@ public sealed class MovieMetadataEditorService(
                     VALUES($name,$normalized,$name,'Manual','User',$category,$at,$at); SELECT last_insert_rowid();
                     """, token, ("$name", name), ("$normalized", normalized), ("$category", catId), ("$at", at));
             }
+        }
+        if (hasSourceCol) {
+            return await InsertIdAsync(connection, transaction, """
+                INSERT INTO Actors(Name,NormalizedName,SortName,LegacySource,Source,CreatedAt,UpdatedAt)
+                VALUES($name,$normalized,$name,'Manual','Scraper',$at,$at); SELECT last_insert_rowid();
+                """, token, ("$name", name), ("$normalized", normalized), ("$at", at));
         }
         return await InsertIdAsync(connection, transaction, """
             INSERT INTO Actors(Name,NormalizedName,SortName,LegacySource,CreatedAt,UpdatedAt)

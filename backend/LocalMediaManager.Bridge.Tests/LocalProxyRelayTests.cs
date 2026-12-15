@@ -171,31 +171,6 @@ public sealed class LocalProxyRelayTests
         Assert.Equal(0, provider.ConsecutiveEmptySearches);
     }
 
-    [Fact]
-    public void JavinizerConfigSyncRoutesSystemAndLoopbackManualThroughRelayWhenConfigured()
-    {
-        Uri jvUri = new("http://127.0.0.1:8765/");
-        const string relay = LocalProxyRelayService.DefaultContainerRelayUrl;
-
-        var directTarget = JavinizerConfigSyncService.ResolveTargetProxy(new("Direct", ""), jvUri, relay);
-        Assert.NotNull(directTarget);
-        Assert.False(directTarget!.Enabled);
-
-        var sysTarget = JavinizerConfigSyncService.ResolveTargetProxy(new("System", ""), jvUri, relay);
-        Assert.NotNull(sysTarget);
-        Assert.True(sysTarget!.Enabled);
-        Assert.Equal(relay, sysTarget.Url);
-
-        var loopbackManual = JavinizerConfigSyncService.ResolveTargetProxy(new("Manual", "http://127.0.0.1:7890"), jvUri, relay);
-        Assert.NotNull(loopbackManual);
-        Assert.True(loopbackManual!.Enabled);
-        Assert.Equal(relay, loopbackManual.Url);
-
-        var lanManual = JavinizerConfigSyncService.ResolveTargetProxy(new("Manual", "http://192.168.1.50:7890"), jvUri, relay);
-        Assert.NotNull(lanManual);
-        Assert.Equal("http://192.168.1.50:7890", lanManual!.Url);
-    }
-
     private static async Task WaitForListeningAsync(LocalProxyRelayService relay)
     {
         for (int i = 0; i < 50 && !relay.IsListening; i++)

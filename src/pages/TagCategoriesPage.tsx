@@ -18,12 +18,14 @@ import { EmptyState } from '@/components/ProductComponents'
 import { UnifiedSearchField } from '@/components/UnifiedSearchField'
 import { FloatingPagination } from '@/components/workspace/FloatingPagination'
 import { WorkspacePage, refreshAction, type WorkspaceAction } from '@/components/workspace/Workspace'
+import { MOVIE_WALL_DISPLAY_UPDATED_EVENT, movieWallBrowseMode, readCachedMovieWallDisplay, type MovieWallDisplaySettings } from '@/components/workspace/movieWallDisplay'
 import { useAdaptiveGridPageSize } from '@/components/workspace/useAdaptiveGridPageSize'
+import { ScrollTopFab } from '@/components/BackToTopFab'
 import { useMobileLayout } from '@/hooks/useMobileLayout'
 import { bridge, invalidateBridgeCache } from '@/services/bridge'
 import { showToast } from '@/services/toast'
 import { CustomTagsBoard, type CustomTagsBoardHandle } from '@/pages/EntityPage'
-import { getMainScrollTop, scrollMainTo } from '@/utils/mainScroll'
+import { getMainScrollContainer, getMainScrollTop, scrollMainTo } from '@/utils/mainScroll'
 import type { EntityCard, FavoriteEntityType, MediaLibrary } from '@/types/media'
 
 const defaultPageSize = 48
@@ -58,6 +60,7 @@ interface SavedState {
   query?: string
   input?: string
   page?: number
+  loadedCount?: number
   scrollY?: number
   restoreScroll?: boolean
 }
@@ -103,6 +106,12 @@ export default function TagCategoriesPage() {
   const [error, setError] = useState('')
   const restoreScroll = useRef(saved.restoreScroll === true)
   const pendingScrollY = useRef(saved.scrollY ?? 0)
+  const restoreLoadedCountRef = useRef<number>(saved.restoreScroll && (saved.loadedCount ?? 0) > 0 ? (saved.loadedCount ?? 0) : 0)
+  const [waterfall, setWaterfall] = useState<boolean>(() => movieWallBrowseMode(readCachedMovieWallDisplay()) === 'waterfall')
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [showBackToTop, setShowBackToTop] = useState(false)
+  const loadingMoreRef = useRef(false)
+  const waterfallSentinelRef = useRef<HTMLDivElement | null>(null)
   const loadSeq = useRef(0)
   const customTagsRef = useRef<CustomTagsBoardHandle>(null)
   const [customTagTotal, setCustomTagTotal] = useState(0)
@@ -112,6 +121,39 @@ export default function TagCategoriesPage() {
   const meta = categories[category]
   const supportsFavorites = !customTabActive && (category === 'all' || favTypeForCategory(category) !== null)
 
+  useEffect(() => {
+    const cached = readCachedMovieWallDisplay()
+    if (cached) {
+      setWaterfall(movieWallBrowseMode(cached) === 'waterfall')
+    } else {
+      bridge.allSettings()
+        .then((s) => setWaterfall(movieWallBrowseMode(s.movieWallDisplay) === 'waterfall'))
+        .catch(() => undefined)
+    }
+    const onDisplayUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<MovieWallDisplaySettings>).detail
+      setWaterfall(movieWallBrowseMode(detail ?? readCachedMovieWallDisplay()) === 'waterfall')
+    }
+    window.addEventListener(MOVIE_WALL_DISPLAY_UPDATED_EVENT, onDisplayUpdated)
+    return () => window.removeEventListener(MOVIE_WALL_DISPLAY_UPDATED_EVENT, onDisplayUpdated)
+  }, [])
+
+  useEffect(() => {
+    if (!waterfall || customTabActive) {
+      setShowBackToTop(false)
+      return
+    }
+    const update = () => setShowBackToTop(getMainScrollTop() > 600)
+    update()
+    const main = getMainScrollContainer()
+    main?.addEventListener('scroll', update, { passive: true })
+    window.addEventListener('scroll', update, { passive: true })
+    return () => {
+      main?.removeEventListener('scroll', update)
+      window.removeEventListener('scroll', update)
+    }
+  }, [customTabActive, waterfall])
+
   const load = useCallback(() => {
     if (customTabActive) {
       customTagsRef.current?.refresh()
@@ -119,11 +161,18 @@ export default function TagCategoriesPage() {
       return
     }
     const seq = ++loadSeq.current
+    loadingMoreRef.current = false
+    setLoadingMore(false)
     setError('')
     setLoading(true)
+    const requestLimit = waterfall
+      ? Math.min(Math.max(pageSize, restoreLoadedCountRef.current), 480)
+      : pageSize
+    const requestOffset = waterfall ? 0 : (page - 1) * pageSize
+    if (waterfall) restoreLoadedCountRef.current = 0
     if (category === 'all') {
       const types = favoriteOnly ? 'directors,genres,series,studios' : 'directors,genres,series,studios,custom-tags'
-      bridge.entitiesAll(query, sort, pageSize, (page - 1) * pageSize, libraryId || undefined, types, favoriteOnly)
+      bridge.entitiesAll(query, sort, requestLimit, requestOffset, libraryId || undefined, types, favoriteOnly)
         .then((result) => {
           if (seq !== loadSeq.current) return
           const mapped: DisplayEntityCard[] = result.items.map(item => ({
@@ -137,11 +186,72 @@ export default function TagCategoriesPage() {
         .finally(() => { if (seq === loadSeq.current) setLoading(false) })
       return
     }
-    bridge.entities(meta.apiType, query, sort, pageSize, (page - 1) * pageSize, libraryId || undefined, undefined, Boolean(supportsFavorites && favoriteOnly))
+    bridge.entities(meta.apiType, query, sort, requestLimit, requestOffset, libraryId || undefined, undefined, Boolean(supportsFavorites && favoriteOnly))
       .then((result) => { if (seq === loadSeq.current) { setItems(result.items); setTotal(result.total) } })
       .catch((reason: Error) => { if (seq === loadSeq.current) setError(reason.message) })
       .finally(() => { if (seq === loadSeq.current) setLoading(false) })
-  }, [category, customTabActive, favoriteOnly, libraryId, meta.apiType, page, pageSize, query, sort, supportsFavorites])
+  }, [category, customTabActive, favoriteOnly, libraryId, meta.apiType, page, pageSize, query, sort, supportsFavorites, waterfall])
+
+  const hasMoreWaterfall = waterfall && !customTabActive && items.length < total
+  const loadMoreWaterfall = useCallback(() => {
+    if (!hasMoreWaterfall || loading || loadingMoreRef.current) return
+    loadingMoreRef.current = true
+    setLoadingMore(true)
+    const seq = loadSeq.current
+    const offset = items.length
+    const finish = () => {
+      if (seq === loadSeq.current) {
+        loadingMoreRef.current = false
+        setLoadingMore(false)
+      }
+    }
+    if (category === 'all') {
+      const types = favoriteOnly ? 'directors,genres,series,studios' : 'directors,genres,series,studios,custom-tags'
+      bridge.entitiesAll(query, sort, pageSize, offset, libraryId || undefined, types, favoriteOnly)
+        .then((result) => {
+          if (seq !== loadSeq.current) return
+          const mapped: DisplayEntityCard[] = result.items.map(item => ({
+            ...item,
+            categoryKey: (item.entityType === 'custom-tags' ? 'tags' : item.entityType) as CategoryKey,
+          }))
+          setItems((prev) => {
+            const seen = new Set(prev.map(x => `${x.categoryKey ?? category}-${x.id}`))
+            const appended = mapped.filter(x => !seen.has(`${x.categoryKey ?? category}-${x.id}`))
+            return appended.length > 0 ? [...prev, ...appended] : prev
+          })
+          setTotal(result.total)
+        })
+        .catch((reason: Error) => { if (seq === loadSeq.current) setError(reason.message) })
+        .finally(finish)
+      return
+    }
+    bridge.entities(meta.apiType, query, sort, pageSize, offset, libraryId || undefined, undefined, Boolean(supportsFavorites && favoriteOnly))
+      .then((result) => {
+        if (seq !== loadSeq.current) return
+        setItems((prev) => {
+          const seen = new Set(prev.map(x => x.id))
+          const appended = result.items.filter(x => !seen.has(x.id))
+          return appended.length > 0 ? [...prev, ...appended] : prev
+        })
+        setTotal(result.total)
+      })
+      .catch((reason: Error) => { if (seq === loadSeq.current) setError(reason.message) })
+      .finally(finish)
+  }, [category, favoriteOnly, hasMoreWaterfall, items.length, libraryId, loading, meta.apiType, pageSize, query, sort, supportsFavorites])
+
+  useEffect(() => {
+    if (!hasMoreWaterfall || loading) return
+    const node = waterfallSentinelRef.current
+    if (!node || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some(e => e.isIntersecting)) loadMoreWaterfall()
+      },
+      { rootMargin: '320px 0px' },
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [hasMoreWaterfall, loadMoreWaterfall, loading])
 
   useEffect(() => {
     if (!customTabActive) load()
@@ -153,15 +263,16 @@ export default function TagCategoriesPage() {
   useEffect(() => {
     window.sessionStorage.setItem(stateKey, JSON.stringify({
       category, sort, libraryId, favoriteOnly, input, query, page,
+      loadedCount: waterfall ? items.length : undefined,
       ...(restoreScroll.current ? { scrollY: pendingScrollY.current, restoreScroll: true } : {}),
     }))
-  }, [category, favoriteOnly, input, libraryId, page, query, sort])
+  }, [category, favoriteOnly, input, items.length, libraryId, page, query, sort, waterfall])
   useLayoutEffect(() => {
     if (customTabActive || !restoreScroll.current || loading || error || items.length === 0) return
     restoreScroll.current = false
     scrollMainTo(pendingScrollY.current, 'auto')
-    window.sessionStorage.setItem(stateKey, JSON.stringify({ category, sort, libraryId, favoriteOnly, input, query, page }))
-  }, [category, customTabActive, error, favoriteOnly, input, items.length, libraryId, loading, page, query, sort])
+    window.sessionStorage.setItem(stateKey, JSON.stringify({ category, sort, libraryId, favoriteOnly, input, query, page, loadedCount: waterfall ? items.length : undefined }))
+  }, [category, customTabActive, error, favoriteOnly, input, items.length, libraryId, loading, page, query, sort, waterfall])
 
   const selectCategory = (next: CategoryKey) => {
     setCategory(next)
@@ -205,7 +316,7 @@ export default function TagCategoriesPage() {
       target.set('libraryId', String(library.id))
       target.set('libraryName', library.name)
     }
-    window.sessionStorage.setItem(stateKey, JSON.stringify({ category, sort, libraryId, favoriteOnly, input, query, page, scrollY: getMainScrollTop(), restoreScroll: true }))
+    window.sessionStorage.setItem(stateKey, JSON.stringify({ category, sort, libraryId, favoriteOnly, input, query, page, loadedCount: waterfall ? items.length : undefined, scrollY: getMainScrollTop(), restoreScroll: true }))
     navigate(`/media?${target.toString()}`)
   }
   const dirty = libraryId !== 0 || category !== 'all' || sort !== 'count' || favoriteOnly || Boolean(query)
@@ -385,7 +496,22 @@ export default function TagCategoriesPage() {
           </Box> : <EmptyState title={favoriteOnly ? '暂无收藏内容' : '没有匹配内容'} description={favoriteOnly ? '可在影片详情页或本页点亮星标收藏标签、厂商、导演或系列。' : '当前范围下没有可展示的分类项。'}/>
         )
       )}
-      {!customTabActive && total > pageSize && <FloatingPagination page={page} totalPages={totalPages} loading={loading} onPageChange={(value) => { setPage(value); scrollMainTo(0, 'smooth') }}/>}
+      {!customTabActive && !waterfall && total > pageSize && <FloatingPagination page={page} totalPages={totalPages} loading={loading} onPageChange={(value) => { setPage(value); scrollMainTo(0, 'smooth') }}/>}
+      {!customTabActive && waterfall && items.length > 0 && (
+        <Box ref={waterfallSentinelRef} sx={{ py: 2, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          {loadingMore ? (
+            <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+              <CircularProgress size={16}/>
+              <Typography variant="caption" color="text.secondary">正在加载更多…</Typography>
+            </Stack>
+          ) : hasMoreWaterfall ? (
+            <Button size="small" variant="text" onClick={loadMoreWaterfall}>加载更多（已显示 {items.length} / {total}）</Button>
+          ) : (
+            <Typography variant="caption" color="text.secondary">已全部加载（共 {total} 项）</Typography>
+          )}
+        </Box>
+      )}
+      <ScrollTopFab visible={waterfall && !customTabActive && showBackToTop} isMobile/>
       <Menu
         open={Boolean(tagCtxMenu)}
         onClose={() => setTagCtxMenu(null)}
@@ -465,7 +591,22 @@ export default function TagCategoriesPage() {
         })}
       </Box> : <EmptyState title={favoriteOnly ? '暂无收藏内容' : '没有匹配内容'} description={favoriteOnly ? '可在影片详情页或本页点亮星标收藏标签、厂商或导演。' : '当前范围下没有可展示的分类项。'}/>
     )}
-    {!customTabActive && total > pageSize && <FloatingPagination page={page} totalPages={totalPages} loading={loading} onPageChange={(value) => { setPage(value); scrollMainTo(0, 'smooth') }}/>}
+    {!customTabActive && !waterfall && total > pageSize && <FloatingPagination page={page} totalPages={totalPages} loading={loading} onPageChange={(value) => { setPage(value); scrollMainTo(0, 'smooth') }}/>}
+    {!customTabActive && waterfall && items.length > 0 && (
+      <Box ref={waterfallSentinelRef} sx={{ py: 2.5, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        {loadingMore ? (
+          <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+            <CircularProgress size={16}/>
+            <Typography variant="caption" color="text.secondary">正在加载更多…</Typography>
+          </Stack>
+        ) : hasMoreWaterfall ? (
+          <Button size="small" variant="text" onClick={loadMoreWaterfall}>加载更多（已显示 {items.length} / {total}）</Button>
+        ) : (
+          <Typography variant="caption" color="text.secondary">已全部加载（共 {total} 项）</Typography>
+        )}
+      </Box>
+    )}
+    <ScrollTopFab visible={waterfall && !customTabActive && showBackToTop}/>
     <Menu
       open={Boolean(tagCtxMenu)}
       onClose={() => setTagCtxMenu(null)}

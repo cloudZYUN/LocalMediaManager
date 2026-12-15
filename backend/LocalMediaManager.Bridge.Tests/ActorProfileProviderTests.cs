@@ -93,13 +93,57 @@ public sealed class ActorProfileProviderTests
         int posts = 0;
         var provider = new AmaneActorProfileProvider(Factory(request => {
             if (request.Method == HttpMethod.Post) posts++;
+            if (request.RequestUri!.AbsolutePath.Contains("/api/actors/12"))
+                return Ok("""{"id":12,"name":"架空花子","aliases":[]}""", "application/json");
+            if (request.RequestUri!.AbsolutePath.Contains("/api/actors/13"))
+                return Ok("""{"id":13,"name":"花子","aliases":["架空花子"]}""", "application/json");
             return Ok("""{"items":[{"id":12,"name":"架空花子","aliases":[]},{"id":13,"name":"花子","aliases":["架空花子"]}],"total":2}""", "application/json");
         }));
 
-        InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(() => provider.SearchAsync("架空花子", [],
-            new(true, 1, "http://amane.test/", 35, 0, "", true, true), CancellationToken.None));
-        Assert.Contains("无法确认唯一身份", error.Message);
+        IReadOnlyList<ActorProfileCandidate> result = await provider.SearchAsync("架空花子", [],
+            new(true, 1, "http://amane.test/", 35, 0, "", true, true), CancellationToken.None);
+        Assert.Empty(result);
         Assert.Equal(0, posts);
+    }
+
+    [Fact]
+    public async Task AmaneAutoSelectsSamePersonRenamedMatchesAndSkipsConflictingBirthdays()
+    {
+        // 1) Renamed stage-name pair sharing the exact same birthday & mutual aliases -> picks primary exact match!
+        var samePersonProvider = new AmaneActorProfileProvider(Factory(request => {
+            string path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/api/actors"))
+                return Ok("""{"items":[{"id":201,"name":"汐世","aliases":["凪ひかる"]},{"id":202,"name":"凪ひかる","aliases":["汐世"]}],"total":2}""", "application/json");
+            if (path.EndsWith("/api/actors/201"))
+                return Ok("""{"id":201,"name":"汐世","aliases":["凪ひかる"],"birthday":"1997-04-06","height":161,"cup":"J","image_urls":["/img/201.jpg"]}""", "application/json");
+            if (path.EndsWith("/api/actors/202"))
+                return Ok("""{"id":202,"name":"凪ひかる","aliases":["汐世"],"birthday":"1997-04-06","height":161,"cup":"J","image_urls":["/img/202.jpg"]}""", "application/json");
+            throw new InvalidOperationException("Unexpected request: " + path);
+        }));
+
+        ActorProfileCandidate picked = Assert.Single(await samePersonProvider.SearchAsync("凪ひかる", [],
+            new(true, 1, "http://amane.test/", 35, 0, "", true, true), CancellationToken.None));
+        Assert.Equal("凪ひかる", picked.MatchedName);
+        Assert.Equal("1997-04-06", picked.Profile.BirthDate);
+        Assert.Equal("http://amane.test/img/202.jpg", picked.Profile.AvatarUrl);
+
+        // 2) Two candidates with conflicting birthdays -> safely returns empty without throwing!
+        int conflictPosts = 0;
+        var conflictProvider = new AmaneActorProfileProvider(Factory(request => {
+            if (request.Method == HttpMethod.Post) conflictPosts++;
+            string path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/api/actors"))
+                return Ok("""{"items":[{"id":301,"name":"同名甲","aliases":["同名乙"]},{"id":302,"name":"同名乙","aliases":["同名甲"]}],"total":2}""", "application/json");
+            if (path.EndsWith("/api/actors/301"))
+                return Ok("""{"id":301,"name":"同名甲","aliases":["同名乙"],"birthday":"1995-01-01"}""", "application/json");
+            if (path.EndsWith("/api/actors/302"))
+                return Ok("""{"id":302,"name":"同名乙","aliases":["同名甲"],"birthday":"2001-08-09"}""", "application/json");
+            throw new InvalidOperationException("Unexpected request: " + path);
+        }));
+
+        Assert.Empty(await conflictProvider.SearchAsync("同名甲", [],
+            new(true, 1, "http://amane.test/", 35, 0, "", true, true), CancellationToken.None));
+        Assert.Equal(0, conflictPosts);
     }
 
     [Fact]

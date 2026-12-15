@@ -19,6 +19,11 @@ public sealed class ActorProfileService(string databasePath)
 {
     internal const string ExtendedProfileChecked0043Marker = "_extendedChecked0043";
     internal const string BatchNoMetadataCheckedMarker = "_batchNoMetadataChecked";
+    // Mathematical anti-loop invariant: auto-enrichment caps MUST remain strictly below
+    // ActorCatalogService.InspectActorPollution thresholds (AliasExplosion: >= 35 total or >= 12 kanji full aliases).
+    internal const int MaxIncomingAliasesPerCandidate = 25;
+    internal const int MaxTotalAutoAliases = 30;
+    internal const int MaxAutoKanjiFullAliases = 10;
     internal static readonly TimeSpan BatchNoMetadataCooldown = TimeSpan.FromDays(30);
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -42,7 +47,26 @@ public sealed class ActorProfileService(string databasePath)
         var conflicts = new List<string>();
         string now = DateTimeOffset.UtcNow.ToString("O");
 
-        Add("BirthDate", actor.BirthDate, NormalizeDate(candidate.Profile.BirthDate));
+        // Identity conflict circuit breaker: if this actor already has a valid stored BirthDate
+        // and an alias-matched or short-name candidate has a DIFFERENT valid BirthDate, refuse the
+        // entire merge so unrelated actresses are never combined onto one card.
+        // When an exact same safe full primary name has a minor birth-year discrepancy across sources,
+        // keep existing BirthDate (tracked in conflicts) while still filling other empty fields.
+        string? existingValidBirth = IsValidStoredDate(actor.BirthDate) ? NormalizeDate(actor.BirthDate) ?? actor.BirthDate?.Trim() : null;
+        string? incomingValidBirth = NormalizeDate(candidate.Profile.BirthDate);
+        bool exactSameSafePrimary = ActorNameSanitizer.IsSafeForAliasReverseMatch(actor.Name)
+            && string.Equals(ActorCatalogService.CanonicalKey(actor.Name), ActorCatalogService.CanonicalKey(candidate.MatchedName), StringComparison.Ordinal);
+        if (existingValidBirth is not null && incomingValidBirth is not null
+            && !string.Equals(existingValidBirth, incomingValidBirth, StringComparison.OrdinalIgnoreCase)
+            && !exactSameSafePrimary) {
+            conflicts.Add($"IdentityConflict:BirthDate:{candidate.Source}");
+            RuntimeLogHub.WriteApp("Warning", "ActorProfile",
+                $"Refused auto-merge for actor #{actorId} ({actor.Name}) from {candidate.Source} ({candidate.MatchedName}): existing BirthDate={existingValidBirth} conflicts with incoming BirthDate={incomingValidBirth}.");
+            await transaction.CommitAsync(cancellationToken);
+            return new(actorId, updated, conflicts, JsonSerializer.Serialize(sources, JsonOptions));
+        }
+
+        Add("BirthDate", existingValidBirth, incomingValidBirth);
         Add("Gender", actor.Gender is 0 ? null : actor.Gender, candidate.Profile.Gender is >= 1 and <= 2 ? candidate.Profile.Gender : null);
         Add("HeightCm", actor.HeightCm, candidate.Profile.HeightCm is >= 100 and <= 250 ? candidate.Profile.HeightCm : null);
         Add("Cup", actor.Cup, NormalizeCup(candidate.Profile.Cup));
@@ -52,12 +76,16 @@ public sealed class ActorProfileService(string databasePath)
         if (hasExtended) {
             Add("Measurements", actor.Measurements, NormalizeMeasurements(candidate.Profile.Measurements));
             Add("BloodType", actor.BloodType, NormalizeBloodType(candidate.Profile.BloodType));
-            Add("DebutDate", actor.DebutDate, NormalizeDebutDate(candidate.Profile.DebutDate));
+            Add("DebutDate", ActorProfileService.IsValidStoredDate(actor.DebutDate) ? actor.DebutDate : null, NormalizeDebutDate(candidate.Profile.DebutDate));
             Add("SourceUrl", actor.SourceUrl, NormalizeSourceUrl(candidate.Profile.SourceUrl) ?? NormalizeSourceUrl(candidate.SourceUrl));
         }
 
-        string? aliases = MergeAliases(actor.Alias, candidate.Profile.Aliases);
-        if (!string.Equals(actor.Alias, aliases, StringComparison.Ordinal)) {
+        (string? aliases, string? aliasGuardConflict) = MergeAliasesGuarded(actor.Name, actor.Alias, candidate.Profile.Aliases);
+        if (aliasGuardConflict is not null) {
+            conflicts.Add(aliasGuardConflict);
+            RuntimeLogHub.WriteApp("Warning", "ActorProfile",
+                $"Blocked suspicious alias expansion for actor #{actorId} ({actor.Name}) from {candidate.Source} ({candidate.MatchedName}): {aliasGuardConflict}.");
+        } else if (!string.Equals(actor.Alias, aliases, StringComparison.Ordinal)) {
             bool aliasEmpty = string.IsNullOrWhiteSpace(actor.Alias);
             if (!aliasEmpty && sources.TryGetValue("Alias", out ActorProfileFieldSource? tracked) && tracked.UserEdited)
                 conflicts.Add("Alias:userEdited");
@@ -204,12 +232,12 @@ public sealed class ActorProfileService(string databasePath)
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         string extendedCols = hasExtended ? ",Measurements,BloodType,DebutDate,SourceUrl" : ",NULL,NULL,NULL,NULL";
-        command.CommandText = $"SELECT Alias,BirthDate,Description,HeightCm,Cup,BirthPlace,ActivityPeriod,ProfileFieldSourcesJson,Gender{extendedCols} FROM Actors WHERE Id=$id AND Id>0";
+        command.CommandText = $"SELECT Alias,BirthDate,Description,HeightCm,Cup,BirthPlace,ActivityPeriod,ProfileFieldSourcesJson,Gender{extendedCols},Name FROM Actors WHERE Id=$id AND Id>0";
         command.Parameters.AddWithValueSafe("$id", actorId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken)
             ? new(Text(reader, 0), Text(reader, 1), Text(reader, 2), Int(reader, 3), Text(reader, 4), Text(reader, 5), Text(reader, 6), reader.GetString(7), Int(reader, 8),
-                Text(reader, 9), Text(reader, 10), Text(reader, 11), Text(reader, 12))
+                Text(reader, 9), Text(reader, 10), Text(reader, 11), Text(reader, 12), Text(reader, 13) ?? "")
             : null;
     }
 
@@ -228,16 +256,78 @@ public sealed class ActorProfileService(string databasePath)
         catch (JsonException) { return new(StringComparer.OrdinalIgnoreCase); }
     }
 
-    private static string? MergeAliases(string? existing, IReadOnlyList<string>? incoming)
+    internal static (string? Merged, string? Conflict) MergeAliasesGuarded(string? primaryName, string? existing, IReadOnlyList<string>? incoming)
     {
+        if (incoming is null || incoming.Count == 0)
+            return (existing, null);
+
+        string primaryCanon = ActorCatalogService.CanonicalKey(primaryName);
+        var cleanIncoming = new List<string>();
+        var incomingSeen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string raw in incoming) {
+            foreach (string part in ActorCatalogService.SplitAliases(raw)) {
+                string trimmed = part.Trim();
+                if (trimmed.Length == 0) continue;
+                if (ActorNameSanitizer.IsDirtyUiActorName(trimmed) || ActorNameSanitizer.IsAmateurPersonaName(trimmed))
+                    continue;
+                string canon = ActorCatalogService.CanonicalKey(trimmed);
+                if (canon.Length == 0) continue;
+                if (primaryCanon.Length > 0 && canon == primaryCanon) continue;
+                if (incomingSeen.Add(canon))
+                    cleanIncoming.Add(trimmed);
+            }
+        }
+
+        if (cleanIncoming.Count == 0)
+            return (existing, null);
+        if (ActorNameSanitizer.IsUltraShortGenericName(primaryName, primaryCanon)
+            && cleanIncoming.Any(item => ActorNameSanitizer.IsKanjiFullActorName(item)))
+            return (existing, "Alias:ultraShortPrimaryBlocked");
+        int incomingKanjiCount = cleanIncoming.Count(item => ActorNameSanitizer.IsKanjiFullActorName(item));
+        if (cleanIncoming.Count > MaxIncomingAliasesPerCandidate || incomingKanjiCount > MaxAutoKanjiFullAliases)
+            return (existing, $"Alias:tooManyIncoming({cleanIncoming.Count},kanji={incomingKanjiCount})");
+
         var values = new List<string>();
-        if (!string.IsNullOrWhiteSpace(existing)) values.AddRange(existing.Split([',', '，', '/', '／'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
-        if (incoming is not null) values.AddRange(incoming);
-        string[] merged = values.Select(value => value.Trim()).Where(value => value.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        return merged.Length == 0 ? existing : string.Join(", ", merged);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string part in ActorCatalogService.SplitAliases(existing)) {
+            string trimmed = part.Trim();
+            if (trimmed.Length == 0) continue;
+            string canon = ActorCatalogService.CanonicalKey(trimmed);
+            if (canon.Length == 0) continue;
+            if (seen.Add(canon)) values.Add(trimmed);
+        }
+        int existingCount = values.Count;
+        foreach (string item in cleanIncoming) {
+            string canon = ActorCatalogService.CanonicalKey(item);
+            if (seen.Add(canon)) values.Add(item);
+        }
+        if (values.Count == existingCount)
+            return (existing, null);
+        int totalKanjiCount = values.Count(item => ActorNameSanitizer.IsKanjiFullActorName(item));
+        if (values.Count > MaxTotalAutoAliases || totalKanjiCount > MaxAutoKanjiFullAliases)
+            return (existing, $"Alias:limitExceeded({values.Count},kanji={totalKanjiCount})");
+
+        return (string.Join(", ", values), null);
     }
 
-    private static string? NormalizeDate(string? value) => DateOnly.TryParse(value, out DateOnly date) ? date.ToString("yyyy-MM-dd") : null;
+    internal static bool IsValidStoredDate(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return false;
+        string trimmed = value.Trim();
+        Match yearMatch = Regex.Match(trimmed, @"^(\d{4})");
+        if (yearMatch.Success && int.TryParse(yearMatch.Groups[1].Value, out int year))
+            return year is >= 1900 and <= 2100;
+        if (DateOnly.TryParse(trimmed, out DateOnly parsed))
+            return parsed.Year is >= 1900 and <= 2100;
+        return false;
+    }
+
+    internal static string? SanitizeStoredDate(string? value) => IsValidStoredDate(value) ? value!.Trim() : null;
+
+    internal static string? NormalizeDate(string? value) =>
+        DateOnly.TryParse(value, out DateOnly date) && date.Year is >= 1900 and <= 2100
+            ? date.ToString("yyyy-MM-dd")
+            : null;
     private static string? NormalizeCup(string? value)
     {
         string? clean = Clean(value, 8)?.ToUpperInvariant().Replace("カップ", "", StringComparison.Ordinal);
@@ -322,7 +412,10 @@ public sealed class ActorProfileService(string databasePath)
         }
         Match yOnly = Regex.Match(text, @"^(?<y>19\d{2}|20\d{2})\s*年?$");
         if (yOnly.Success) return yOnly.Groups["y"].Value;
-        return DateTimeOffset.TryParse(text, out DateTimeOffset dto) ? dto.ToString("yyyy-MM-dd") : null;
+        return DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset dto)
+            && dto.Year is >= 1900 and <= 2100
+            ? dto.ToString("yyyy-MM-dd")
+            : null;
     }
 
     public static string? NormalizeSourceUrl(string? value)
@@ -354,5 +447,5 @@ public sealed class ActorProfileService(string databasePath)
     private static string? Text(SqliteDataReader reader, int index) => reader.IsDBNull(index) ? null : reader.GetString(index);
     private static int? Int(SqliteDataReader reader, int index) => reader.IsDBNull(index) ? null : reader.GetInt32(index);
     private sealed record ActorRow(string? Alias, string? BirthDate, string? Description, int? HeightCm, string? Cup, string? BirthPlace, string? ActivityPeriod, string SourcesJson, int? Gender,
-        string? Measurements = null, string? BloodType = null, string? DebutDate = null, string? SourceUrl = null);
+        string? Measurements = null, string? BloodType = null, string? DebutDate = null, string? SourceUrl = null, string Name = "");
 }

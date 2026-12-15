@@ -505,10 +505,6 @@ public sealed class ImageDownloadService(IHttpClientFactory? clients = null, Met
             && Uri.TryCreate(settings.Amane.BaseUrl, UriKind.Absolute, out Uri? amaneUri))
             return new(RestrictedHost: amaneUri.Host, BearerToken: settings.Amane.ApiToken,
                 UseKnownSourceReferer: true, AmaneCacheBaseUrl: settings.Amane.BaseUrl, KnownMirrorHosts: javBusHosts);
-        if (source.Equals("Javinizer", StringComparison.OrdinalIgnoreCase)
-            && Uri.TryCreate(settings.Javinizer.BaseUrl, UriKind.Absolute, out Uri? javUri))
-            return new(RestrictedHost: javUri.Host, BearerToken: settings.Javinizer.ApiToken,
-                UseKnownSourceReferer: true, KnownMirrorHosts: javBusHosts);
         if (source.Equals("JavBus", StringComparison.OrdinalIgnoreCase)
             && Uri.TryCreate(settings.JavBus.BaseUrl, UriKind.Absolute, out Uri? busUri))
             return new(string.IsNullOrWhiteSpace(settings.JavBus.Cookie) ? null : settings.JavBus.Cookie,
@@ -911,7 +907,9 @@ public sealed class MetadataWriteService(string databasePath)
         {
         if (!actorsManuallyLocked) {
             foreach (string actor in metadata.Actors) {
-                if (string.IsNullOrWhiteSpace(actor) || ActorNameSanitizer.IsDirtyUiActorName(actor)) continue;
+                if (string.IsNullOrWhiteSpace(actor)
+                    || ActorNameSanitizer.IsDirtyUiActorName(actor)
+                    || ActorNameSanitizer.IsAmateurPersonaName(actor)) continue;
                 long id = await EnsureActorAsync(connection, transaction, actor, metadata.Provider, existingMovieActorIds, cancellationToken);
                 if (await ExecuteCountAsync(connection, transaction, "INSERT OR IGNORE INTO MovieActors(MovieId,ActorId,RoleName,SortOrder) VALUES($movie,$id,'',999)", ("$movie", movie.Id), ("$id", id)) > 0)
                     actorsWritten++;
@@ -1158,7 +1156,11 @@ public sealed class MetadataWriteService(string databasePath)
         long movieId, string entityTable, string relationTable, string relationKey, IReadOnlyList<string> values)
     {
         if (!await TableExistsAsync(connection, transaction, entityTable) || !await TableExistsAsync(connection, transaction, relationTable)) return false;
-        foreach (string value in values.Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.OrdinalIgnoreCase)) {
+        foreach (string value in values
+            .Where(value => !string.IsNullOrWhiteSpace(value)
+                && !ActorNameSanitizer.IsDirtyUiActorName(value)
+                && !ActorNameSanitizer.IsAmateurPersonaName(value))
+            .Distinct(StringComparer.OrdinalIgnoreCase)) {
             long exists = await ScalarLongAsync(connection, transaction,
                 $"SELECT COUNT(*) FROM {relationTable} r JOIN {entityTable} e ON e.Id=r.{relationKey} WHERE r.MovieId=$movie AND e.NormalizedName=$name",
                 ("$movie", movieId), ("$name", Normalize(value)));
@@ -1173,7 +1175,11 @@ public sealed class MetadataWriteService(string databasePath)
         if (!await TableExistsAsync(connection, transaction, "Actors")
             || !await TableExistsAsync(connection, transaction, "MovieActors")) return false;
         existingMovieActorIds ??= new HashSet<long>();
-        foreach (string value in values.Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.OrdinalIgnoreCase)) {
+        foreach (string value in values
+            .Where(value => !string.IsNullOrWhiteSpace(value)
+                && !ActorNameSanitizer.IsDirtyUiActorName(value)
+                && !ActorNameSanitizer.IsAmateurPersonaName(value))
+            .Distinct(StringComparer.OrdinalIgnoreCase)) {
             long resolvedId = await ActorCatalogService.ResolveExistingActorForSyncAsync(
                 connection, transaction as SqliteTransaction, value, existingMovieActorIds);
             if (resolvedId == 0 || !existingMovieActorIds.Contains(resolvedId)) return true;
@@ -1662,54 +1668,22 @@ public sealed partial class MetadataSyncExecutor(
         if (created > 0) TaskQueueWakeup.Signal(TaskQueueWakeup.MetadataSync);
         // Log only newly created tasks (skipping reused) to avoid flooding TaskLogs on huge batches.
         foreach (var item in batchCandidates.Take(200))
-            await logs.EnqueueDetachedAsync(item.LocalTaskId, "Info", deepRetry ? $"同步任务已创建（{trigger}，批量深度重试）。" : $"同步任务已创建（{trigger}，批量）。", token);
-        // In deep-retry mode, Amane's global route/timeout expansion must take effect
-        // inside ExecuteOneAsync before any scrape jobs are submitted to Amane.
-        if (!deepRetry)
-            _ = TryPrefetchAmaneBatchAsync(batchCandidates, CancellationToken.None);
+            await logs.EnqueueDetachedAsync(item.LocalTaskId, "Info", deepRetry ? $"同步任务已创建（{LocalizeTrigger(trigger)}，批量深度重试）。" : $"同步任务已创建（{LocalizeTrigger(trigger)}，批量）。", token);
         return (created, reused, skipped, taskIds, issues);
     }
 
-    private async Task TryPrefetchAmaneBatchAsync(IReadOnlyList<(long LocalTaskId, long MovieId, string Code)> candidates, CancellationToken token)
-    {
-        if (candidates.Count == 0) return;
-        try
-        {
-            MetadataProviderContext settings = await ReadProviderContextAsync(token);
-            if (!settings.Amane.Enabled || string.IsNullOrWhiteSpace(settings.Amane.BaseUrl)) return;
-            var validCandidates = new List<(long LocalTaskId, long MovieId, string Code)>(candidates.Count);
-            foreach (var item in candidates) {
-                try {
-                    string? extracted = movieNumberExtractor?.Extract(item.Code)?.NormalizedNumber ?? NormalizeSyncCode(item.Code);
-                    if (string.IsNullOrWhiteSpace(extracted)) continue;
-                    string amaneCode = AmaneApiClient.NormalizeNumber(extracted);
-                    if (!string.IsNullOrWhiteSpace(amaneCode))
-                        validCandidates.Add((item.LocalTaskId, item.MovieId, amaneCode));
-                } catch { /* Skip individual malformed code instead of aborting the entire batch chunk. */ }
-            }
-            if (validCandidates.Count == 0) return;
-            using HttpClient client = httpClientFactory is not null
-                && settings.NetworkSettings.ProxyMode.Equals("System", StringComparison.OrdinalIgnoreCase)
-                ? httpClientFactory.CreateClient("Amane")
-                : ProviderHttpClients.Create(settings.Amane.TimeoutSeconds,
-                    ProviderHttpClients.ForEndpoint(settings.Amane.BaseUrl, settings.NetworkSettings));
-            var api = new AmaneApiClient(client, settings.Amane.BaseUrl, settings.Amane.ApiToken);
-            // Submit in 50-item chunks so Amane's remote queue stays responsive within the 35s worker budget.
-            foreach (var chunk in validCandidates.Chunk(50))
-            {
-                IReadOnlyList<AmaneBatchSubmission> submitted = await api.SubmitScrapeBatchAsync(
-                    chunk.Select(item => (item.Code, false)).ToArray(), token);
-                await SaveAmaneRemoteTaskIdsBatchAsync(chunk, submitted, token);
-            }
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-        catch (Exception error)
-        {
-            // The local tasks remain valid and fall back to the existing per-movie submission path.
-            foreach (var item in candidates.Take(200))
-                await logs.EnqueueDetachedAsync(item.LocalTaskId, "Warning", $"Amane 批量预提交未完成，将按单部任务继续：{error.Message}", CancellationToken.None);
-        }
-    }
+    private static string LocalizeTrigger(string? trigger) => (trigger ?? "").Trim().ToLowerInvariant() switch {
+        "manual" => "手动同步",
+        "manual-batch" => "手动批量同步",
+        "auto" or "scan" or "scan-import" => "扫描自动同步",
+        "rescrape" => "重新刮削",
+        "candidate" => "候选匹配",
+        "deep-retry" => "深度重试",
+        "filter-sync" => "筛选批量同步",
+        "library-sync" => "媒体库批量同步",
+        "" => "同步",
+        _ => trigger!,
+    };
 
     public async Task<SyncBatchProgress> ReadBatchProgressAsync(IReadOnlyList<long> taskIds, CancellationToken token) {
         long[] ids = taskIds.Distinct().Where(id => id > 0).ToArray();
@@ -1875,7 +1849,7 @@ public sealed partial class MetadataSyncExecutor(
                 throw new MetadataProviderBlockedException("影片没有可用于同步的番号。");
             movie = movie with { Code = normalizedCode };
             if (extraction is not null)
-                await logs.EnqueueDetachedAsync(taskId, "Info", $"影片番号识别：原始文件名：{extraction.OriginalFileName}；匹配规则：{extraction.MatchedRule ?? "无"}；识别结果：{extraction.DetectedNumber ?? "无"}；标准番号：{extraction.NormalizedNumber ?? "无"}；置信度：{extraction.Confidence:0.00}；分集：{extraction.PartIndex?.ToString() ?? "无"}", cancellationToken);
+                await logs.EnqueueDetachedAsync(taskId, "Info", $"影片番号识别：原始文件名：{extraction.OriginalFileName}；匹配规则：{LocalizeMatchedRule(extraction.MatchedRule)}；识别结果：{extraction.DetectedNumber ?? "无"}；标准番号：{extraction.NormalizedNumber ?? "无"}；置信度：{extraction.Confidence:0.00}；分集：{extraction.PartIndex?.ToString() ?? "无"}", cancellationToken);
             await StageAsync(taskId, "Preparing", 8, deepRetry ? $"深度准备影片 {movie.Code}" : $"准备影片 {movie.Code}", cancellationToken);
 
             (HashSet<string>? enabledHealthSet, HashSet<string>? missingFieldsHint, HashSet<string>? allMissingCatalogFields) =
@@ -1895,7 +1869,7 @@ public sealed partial class MetadataSyncExecutor(
                 Completion = value => completion = value,
                 RecordDiagnosticHint = hint => { if (!string.IsNullOrWhiteSpace(hint)) diagnosticHints.Enqueue(hint); },
                 ProviderLog = (source, message, token) => logs.EnqueueDetachedAsync(taskId, "Info", $"【{source}】{message}", token),
-                ProviderDebugLog = (source, message, token) => logs.EnqueueDetachedAsync(taskId, "Debug", $"【{source}】{message}", token),
+                ProviderDebugLog = (source, message, _) => { RuntimeLogHub.WriteApp("Debug", source, $"TaskId={taskId} {message}"); return Task.CompletedTask; },
                 ProviderFailure = diagnostics.ReportRuntimeFailureAsync,
                 ProviderSuccess = diagnostics.ReportRuntimeSuccessAsync,
                 ReadAmaneRemoteTaskId = (code, token) => ReadAmaneRemoteTaskIdAsync(taskId, code, token),
@@ -1910,7 +1884,6 @@ public sealed partial class MetadataSyncExecutor(
                     || configuredSettings.PreferredSource.Equals(name, StringComparison.OrdinalIgnoreCase);
                 if (selected("Amane") && configuredSettings.Amane.Enabled && !settings.Amane.Enabled) skippedSources.Add("Amane");
                 if (selected("MetaTube") && configuredSettings.MetaTube.Enabled && !settings.MetaTube.Enabled) skippedSources.Add("MetaTube");
-                if (selected("Javinizer") && configuredSettings.Javinizer.Enabled && !settings.Javinizer.Enabled) skippedSources.Add("Javinizer");
                 if (selected("JavBus") && configuredSettings.JavBus.Enabled && !settings.JavBus.Enabled) skippedSources.Add("JavBus");
                 if (skippedSources.Count > 0)
                     await logs.EnqueueDetachedAsync(taskId, "Warning", $"已配置来源 {string.Join("、", skippedSources)} 未通过当前健康或路径检查，本次不会把剩余来源查空认定为全部来源无结果。", cancellationToken);
@@ -1947,13 +1920,13 @@ public sealed partial class MetadataSyncExecutor(
                             ? await provider.GetMetadataAsync(candidateResult, callSettings, cancellationToken)
                             : await RunProviderCallAsync(() => provider.GetMetadataAsync(candidateResult, callSettings, cancellationToken), cancellationToken);
                         if (candidate is null) {
-                            attemptErrors.Add($"{candidateResult.Provider}: empty metadata");
+                            attemptErrors.Add($"{candidateResult.Provider}：返回结果为空");
                             await logs.EnqueueDetachedAsync(taskId, "Warning", $"{candidateResult.Provider} 返回结果缺少可用元数据，继续尝试下一个候选。", cancellationToken);
                             continue;
                         }
                         if (!isManualCandidate && !(movieNumberExtractor?.AreEquivalent(movie.Code, candidate.Code, candidate.ExternalId)
                             ?? Comparable(candidate.Code).Equals(Comparable(movie.Code), StringComparison.OrdinalIgnoreCase))) {
-                            attemptErrors.Add($"{candidateResult.Provider}: expected {movie.Code}, got {candidate.Code}");
+                            attemptErrors.Add($"{candidateResult.Provider}：番号不匹配（期望 {movie.Code}，实际 {candidate.Code}）");
                             await logs.EnqueueDetachedAsync(taskId, "Warning", $"{candidateResult.Provider} 结果番号不匹配：期望 {movie.Code}，实际 {candidate.Code}，继续尝试下一个候选。", cancellationToken);
                             continue;
                         }
@@ -2140,7 +2113,7 @@ public sealed partial class MetadataSyncExecutor(
                         allSaved.AddRange(fallbackResult.Images);
                         allFailures.AddRange(fallbackResult.Failures);
                         if (recoveredTypes.Count > 0)
-                            await logs.EnqueueDetachedAsync(taskId, "Info", $"备用来源已补齐：{string.Join("、", recoveredTypes)}。", cancellationToken);
+                            await logs.EnqueueDetachedAsync(taskId, "Info", $"备用来源已补齐：{string.Join("、", recoveredTypes.Select(LocalizeImageType))}。", cancellationToken);
                     }
                     savedImages = allSaved;
                     createdPaths.AddRange(savedImages.Where(value => value.Created).Select(value => value.Path));
@@ -2198,7 +2171,8 @@ public sealed partial class MetadataSyncExecutor(
                 await EnqueueAutoScreenshotAfterSyncAsync(movieId, automatic, CancellationToken.None);
                 return;
             }
-            await logs.EnqueueDetachedAsync(taskId, "Info", $"数据库合并：{summary}", cancellationToken);
+            RuntimeLogHub.WriteApp("Debug", "MetadataSync", $"TaskId={taskId} DatabaseMerge={summary}");
+            await logs.EnqueueDetachedAsync(taskId, "Info", $"数据库合并：{FormatSyncCompletedSummary(summary, overwrite)}", cancellationToken);
             await logs.EnqueueDetachedAsync(taskId, "Info", "数据库合并成功。", cancellationToken);
             if (savedImages.Any(x => x.Created)) {
                 try {
@@ -2221,7 +2195,7 @@ public sealed partial class MetadataSyncExecutor(
             await MarkInterruptedAsync(taskId);
         } catch (MetadataProviderBlockedException error) {
             await SafeDeleteAsync(createdPaths);
-            await FinishWithoutWriteAsync(taskId, "Blocked", "同步被 Provider 可用性检查阻断", error.Message);
+            await FinishWithoutWriteAsync(taskId, "Blocked", "同步被数据源可用性检查阻断", error.Message);
             await SelectCoverFallbackAsync(movieId, automatic, CancellationToken.None);
             await EnqueueAutoScreenshotAfterSyncAsync(movieId, automatic, CancellationToken.None);
             if (automatic && movieId > 0 && autoSyncFailures is not null && IsInvalidNumberFailure(error))
@@ -2233,7 +2207,7 @@ public sealed partial class MetadataSyncExecutor(
             await EnqueueAutoScreenshotAfterSyncAsync(movieId, automatic, CancellationToken.None);
         } catch (MetadataNoResultException error) {
             await SafeDeleteAsync(createdPaths);
-            await FinishWithoutWriteAsync(taskId, "NoResult", "Provider 没有返回匹配结果", error.Message);
+            await FinishWithoutWriteAsync(taskId, "NoResult", "数据源没有返回匹配结果", error.Message);
             await SelectCoverFallbackAsync(movieId, automatic, CancellationToken.None);
             await EnqueueAutoScreenshotAfterSyncAsync(movieId, automatic, CancellationToken.None);
             if (automatic && movieId > 0 && autoSyncFailures is not null && error.StableResourceFailure)
@@ -2294,16 +2268,12 @@ public sealed partial class MetadataSyncExecutor(
             try {
                 string? bearerToken = providerName.Equals("Amane", StringComparison.OrdinalIgnoreCase)
                     ? settings.Amane.ApiToken
-                    : providerName.Equals("Javinizer", StringComparison.OrdinalIgnoreCase)
-                        ? settings.Javinizer.ApiToken
-                        : null;
+                    : null;
                 string? restrictedOrigin = providerName.Equals("Amane", StringComparison.OrdinalIgnoreCase)
                     ? settings.Amane.BaseUrl
                     : providerName.Equals("JavBus", StringComparison.OrdinalIgnoreCase)
                         ? settings.JavBus.BaseUrl
-                        : providerName.Equals("Javinizer", StringComparison.OrdinalIgnoreCase)
-                            ? settings.Javinizer.BaseUrl
-                            : null;
+                        : null;
                 string? cookie = providerName.Equals("JavBus", StringComparison.OrdinalIgnoreCase) ? settings.JavBus.Cookie : null;
                 MovieImageImportResult result = await actorImageImporter.ImportActorImagesAsync(
                     group.ToArray(),
@@ -2492,31 +2462,6 @@ public sealed partial class MetadataSyncExecutor(
         command.Parameters.AddWithValueSafe("$id", syncTaskId);
         object? value = await command.ExecuteScalarAsync(token);
         return value is null or DBNull ? null : Convert.ToInt64(value);
-    }
-    private async Task SaveAmaneRemoteTaskIdsBatchAsync(
-        (long LocalTaskId, long MovieId, string Code)[] chunk,
-        IReadOnlyList<AmaneBatchSubmission> submitted,
-        CancellationToken token)
-    {
-        if (submitted.Count == 0) return;
-        await SqliteBusyRetry.ExecuteAsync(async ct => {
-            await using var connection = await OpenAsync();
-            await using var transaction = await connection.BeginTransactionAsync(ct);
-            await using var command = connection.CreateCommand();
-            command.Transaction = (SqliteTransaction)transaction;
-            command.CommandText = "UPDATE Tasks SET PayloadJson=json_set(COALESCE(PayloadJson,'{}'),'$.AmaneTaskCode',$code,'$.AmaneTaskId',$remote) WHERE Id=$id AND TaskType='Sync' AND Status IN ('Pending','Retrying') AND json_extract(PayloadJson,'$.AmaneTaskId') IS NULL";
-            SqliteParameter pCode = command.Parameters.Add("$code", SqliteType.Text);
-            SqliteParameter pRemote = command.Parameters.Add("$remote", SqliteType.Integer);
-            SqliteParameter pId = command.Parameters.Add("$id", SqliteType.Integer);
-            int count = Math.Min(chunk.Length, submitted.Count);
-            for (int index = 0; index < count; index++) {
-                pCode.Value = submitted[index].Number;
-                pRemote.Value = submitted[index].TaskId;
-                pId.Value = chunk[index].LocalTaskId;
-                await command.ExecuteNonQueryAsync(ct);
-            }
-            await transaction.CommitAsync(ct);
-        }, token, maxAttempts: 4);
     }
     private async Task SaveAmaneRemoteTaskIdAsync(long syncTaskId, string code, long remoteTaskId, CancellationToken token) {
         await SqliteBusyRetry.ExecuteAsync(async ct => {
@@ -2840,7 +2785,7 @@ public sealed partial class MetadataSyncExecutor(
         }
     }
 
-    private static string? NormalizeSource(string? value) => value?.Trim().ToLowerInvariant() switch { "javbus" => "JavBus", "metatube" => "MetaTube", "amane" => "Amane", "javinizer" => "Javinizer", _ => null };
+    private static string? NormalizeSource(string? value) => value?.Trim().ToLowerInvariant() switch { "javbus" => "JavBus", "metatube" => "MetaTube", "amane" => "Amane", _ => null };
     private static bool IsAutomaticTrigger(string? trigger) =>
         string.Equals(trigger, "ScanImport", StringComparison.OrdinalIgnoreCase)
         || string.Equals(trigger, "Library", StringComparison.OrdinalIgnoreCase);
@@ -2940,7 +2885,41 @@ public sealed partial class MetadataSyncExecutor(
             return (overwrite ? "元数据同步完成" : "未补充新内容（已有资料完整或已锁定）") + warnSuffix;
         }
     }
-    private async Task FinishWithoutWriteAsync(long id,string status,string summary,string reason){await logs.WriteAsync(id,status=="Blocked"?"Warning":"Info",$"[Final] {status}: {reason}");await SqliteBusyRetry.ExecuteAsync(async ct=>{await using var c=await OpenAsync();await ExecuteAsync(c,"UPDATE Tasks SET Status=$status,Stage=$status,Progress=100,CompletedItems=0,ResultSummary=$summary,ErrorMessage=$reason,CompletedAt=$at,UpdatedAt=$at WHERE Id=$id",("$status",status),("$summary",summary),("$reason",reason),("$at",Now()),("$id",id));},CancellationToken.None, maxAttempts: 4);}
+    private static string LocalizeMatchedRule(string? rule) => (rule ?? "").Trim() switch {
+        "" => "无",
+        "StandardDash" => "标准连字符番号",
+        "StandardCompact" => "紧凑型字母数字番号",
+        "Fc2" or "FC2" => "FC2 番号",
+        "UncensoredDateThreeDigit" => "无码日期番号",
+        "TokyoHot" => "Tokyo-Hot 番号",
+        "Caribbeancom" => "加勒比无码番号",
+        "OnePondo" or "1Pondo" => "一本道无码番号",
+        "Heyzo" => "Heyzo 无码番号",
+        "Pacopacomama" => "Pacopacomama 无码番号",
+        "Siro" or "AmateurPrefix" => "素人前缀番号",
+        "DmmCid" => "DMM 内容编号",
+        "GenericAlphaNum" => "通用字母数字番号",
+        _ => rule!,
+    };
+
+    private static string LocalizeImageType(string? type) => (type ?? "").Trim().ToLowerInvariant() switch {
+        "poster" => "封面图",
+        "fanart" => "背景图",
+        "preview" => "剧照",
+        "thumbnail" => "缩略图",
+        "screenshot" => "截图",
+        _ => type ?? "",
+    };
+
+    private static string LocalizeFinalStatus(string? status) => status switch {
+        "Blocked" => "同步已阻断",
+        "NoResult" => "未命中结果",
+        "Failed" => "同步失败",
+        "Cancelled" => "已取消",
+        _ => status ?? "已结束",
+    };
+
+    private async Task FinishWithoutWriteAsync(long id,string status,string summary,string reason){await logs.WriteAsync(id,status=="Blocked"?"Warning":"Info",$"{LocalizeFinalStatus(status)}：{reason}");await SqliteBusyRetry.ExecuteAsync(async ct=>{await using var c=await OpenAsync();await ExecuteAsync(c,"UPDATE Tasks SET Status=$status,Stage=$status,Progress=100,CompletedItems=0,ResultSummary=$summary,ErrorMessage=$reason,CompletedAt=$at,UpdatedAt=$at WHERE Id=$id",("$status",status),("$summary",summary),("$reason",reason),("$at",Now()),("$id",id));},CancellationToken.None, maxAttempts: 4);}
     private async Task FailAsync(long id,Exception error){try{await logs.WriteAsync(id,"Error",error.Message);await SqliteBusyRetry.ExecuteAsync(async ct=>{await using var c=await OpenAsync();await ExecuteAsync(c,"UPDATE Tasks SET Status='Failed',Stage='Failed',ErrorMessage=$error,ResultSummary='同步失败，已有有效数据未被覆盖',CompletedAt=$at,UpdatedAt=$at WHERE Id=$id",("$error",error.Message),("$at",Now()),("$id",id));},CancellationToken.None, maxAttempts: 4);}catch(Exception e){Console.Error.WriteLine($"Could not persist sync failure {id}: {e}");}}
     private async Task MarkInterruptedAsync(long id){try{await SqliteBusyRetry.ExecuteAsync(async ct=>{await using var c=await OpenAsync();string active=string.Join(',',ActiveStates.Select((_,index)=>"$state"+index));await using var x=c.CreateCommand();x.CommandText=$"""
         UPDATE Tasks
@@ -2982,7 +2961,10 @@ public sealed class TaskCommandService(string databasePath, LibraryWorkflowServi
     MetadataRepairWorkflow? repair = null, TaskLogService? logs = null,
     LocalSidecarImportService? sidecarImport = null, VisualDuplicateService? visualDuplicate = null,
     Crawl4AiWebEnrichService? webEnrich = null, StorageLayoutMigrationService? storageMigration = null,
-    AiActorDuplicateTaskService? aiActorDuplicates = null)
+    AiActorDuplicateTaskService? aiActorDuplicates = null,
+    AiActorRecommendFilterTaskService? aiActorRecommendFilter = null,
+    AiBatchTranslateTaskService? aiBatchTranslate = null,
+    ActorMovieRecalibrationTaskService? actorMovieRecalibration = null)
 {
     private static readonly HashSet<string> TerminalStatuses = new(StringComparer.OrdinalIgnoreCase) { "Completed", "CompletedWithErrors", "CompletedWithWarnings", "NoResult", "Blocked", "Failed", "Cancelled" };
     private static bool IsImageGeneration(string type) => type is "Poster" or "Preview" or "Screenshot" or "GIF";
@@ -3002,6 +2984,12 @@ public sealed class TaskCommandService(string databasePath, LibraryWorkflowServi
             return await storageMigration.CancelAsync(id);
         if (type == "AiActorDuplicateScan" && aiActorDuplicates is not null)
             return await aiActorDuplicates.CancelAsync(id);
+        if (type == "AiActorRecommendFilter" && aiActorRecommendFilter is not null)
+            return await aiActorRecommendFilter.CancelAsync(id);
+        if (type == "AiBatchTranslate" && aiBatchTranslate is not null)
+            return await aiBatchTranslate.CancelAsync(id);
+        if (type == ActorMovieRecalibrationTaskService.TaskTypeName && actorMovieRecalibration is not null)
+            return await actorMovieRecalibration.CancelAsync(id);
         return type switch { "Sync"=>await sync.CancelAsync(id), "MetadataRepair" when repair is not null=>await repair.CancelAsync(id), "SidecarImport" when sidecarImport is not null=>await sidecarImport.CancelAsync(id), "ImageCacheRebuild"=>await imageCache.CancelAsync(id), "Organizer"=>await organizer.CancelAsync(id), "ActorProfileComplete"=>await actorProfileComplete.CancelAsync(id), "GeneratedCover" when generatedCover is not null=>await generatedCover.CancelAsync(id), var t when IsImageGeneration(t)=>await imageGeneration.CancelAsync(id), var t when IsDelete(t)=>await safeDelete.CancelAsync(id), _=>await libraries.CancelTaskAsync(id) };
     }
     public async Task<object> RetryAsync(long id)
@@ -3271,7 +3259,9 @@ public sealed class TaskCommandService(string databasePath, LibraryWorkflowServi
         || actorProfileComplete?.IsExecuting(id) == true || generatedCover?.IsExecuting(id) == true
         || repair?.IsExecuting(id) == true
         || sidecarImport?.IsExecuting(id) == true || visualDuplicate?.IsExecuting(id) == true
-        || webEnrich?.IsExecuting(id) == true || aiActorDuplicates?.IsExecuting(id) == true;
+        || webEnrich?.IsExecuting(id) == true || aiActorDuplicates?.IsExecuting(id) == true
+        || aiActorRecommendFilter?.IsExecuting(id) == true || aiBatchTranslate?.IsExecuting(id) == true
+        || actorMovieRecalibration?.IsExecuting(id) == true;
 
     public async Task<BatchTaskMutationResult> CancelBatchAsync(IReadOnlyList<long> ids)
     {
@@ -3307,6 +3297,9 @@ public sealed class TaskCommandService(string databasePath, LibraryWorkflowServi
                     "Organizer" => organizer?.SignalCancellation(task.Id),
                     "ActorProfileComplete" => actorProfileComplete?.SignalCancellation(task.Id),
                     "AiActorDuplicateScan" => aiActorDuplicates?.SignalCancellation(task.Id),
+                    "AiActorRecommendFilter" => aiActorRecommendFilter?.SignalCancellation(task.Id),
+                    "AiBatchTranslate" => aiBatchTranslate?.SignalCancellation(task.Id),
+                    ActorMovieRecalibrationTaskService.TaskTypeName => actorMovieRecalibration?.SignalCancellation(task.Id),
                     "GeneratedCover" => generatedCover?.SignalCancellation(task.Id),
                     var type when IsImageGeneration(type) => imageGeneration?.SignalCancellation(task.Id),
                     var type when IsDelete(type) => safeDelete?.SignalCancellation(task.Id),

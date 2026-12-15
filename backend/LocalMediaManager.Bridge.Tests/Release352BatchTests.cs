@@ -518,6 +518,9 @@ public sealed class Release352BatchTests : IDisposable
             new AiResultCache(root),
             usageStats: stats);
 
+        AiUntranslatedMoviesPageDto preCandidates = await ai.ListUntranslatedMoviesAsync(null, null, 50, 0, CancellationToken.None);
+        Assert.Contains(preCandidates.Items, c => c.MovieId == lockedMovieId && !c.TitleNeedsTranslation && c.DescriptionNeedsTranslation);
+
         AiMovieTranslateResultDto singleRes = await ai.TranslateMovieAsync(lockedMovieId, new AiMovieTranslateCommand(), CancellationToken.None);
         Assert.True(singleRes.Changed);
         Assert.False(singleRes.TitleTranslated);
@@ -528,7 +531,8 @@ public sealed class Release352BatchTests : IDisposable
         AiUntranslatedMoviesPageDto candidates = await ai.ListUntranslatedMoviesAsync(null, null, 50, 0, CancellationToken.None);
         Assert.Contains(candidates.Items, c => c.MovieId == batchMovieId && c.TitleNeedsTranslation && c.DescriptionNeedsTranslation);
         Assert.DoesNotContain(candidates.Items, c => c.Code == "SSIS-103");
-        Assert.Contains(candidates.Items, c => c.MovieId == lockedMovieId && !c.DescriptionNeedsTranslation);
+        // lockedMovieId has Title manually locked and Description already translated -> no ghost candidate remains.
+        Assert.DoesNotContain(candidates.Items, c => c.MovieId == lockedMovieId);
 
         AiBatchTranslateResultDto batchRes = await ai.TranslateMoviesBatchAsync(
             new AiBatchTranslateCommand([batchMovieId], true, true), CancellationToken.None);

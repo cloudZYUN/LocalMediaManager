@@ -37,7 +37,7 @@ public static class MetadataSyncFailureCatalog
             || ContainsAny(text, "timeout", "timed out", "超时"))
             return noExternalProxyDetected
                 ? Make("Timeout", "未检测到可用外网代理", "当前直连外网受阻且未检测到运行中的代理软件（如 Clash / v2rayN）；请先开启代理软件，或前往「设置 → 插件中心」配置代理后重试。")
-                : Make("Timeout", "网络或代理超时", $"请求超时（代理模式：{proxyMode ?? "未知"}），请检查网络连接、代理设置或来源服务是否繁忙。");
+                : Make("Timeout", "网络或代理超时", $"请求超时（代理模式：{LocalizeProxyMode(proxyMode)}），请检查网络连接、代理设置或来源服务是否繁忙。");
 
         if (ContainsAny(text, "connection refused", "actively refused", "no connection could be made", "econnrefused", "连接被拒绝", "端口无监听"))
             return Make("ConnectionRefused", "连接被拒绝", "本地或远端服务未启动、端口未监听；请确认服务已运行且地址/端口正确。");
@@ -79,10 +79,18 @@ public static class MetadataSyncFailureCatalog
 
     private static string? DetectProvider(string text)
     {
-        foreach (string provider in new[] { "Amane", "MetaTube", "JavBus", "Javinizer", "Minnano", "Wikipedia JP", "Wikipedia" })
+        foreach (string provider in new[] { "Amane", "MetaTube", "JavBus", "Minnano", "Wikipedia JP", "Wikipedia" })
             if (text.Contains(provider, StringComparison.OrdinalIgnoreCase)) return provider;
         return null;
     }
+
+    private static string LocalizeProxyMode(string? mode) => (mode ?? "").Trim().ToLowerInvariant() switch {
+        "system" => "自动 / 系统代理",
+        "manual" => "手动代理",
+        "direct" => "直连",
+        "" => "未知",
+        _ => mode!,
+    };
 
     private static string? DetectProxyMode(string text)
     {

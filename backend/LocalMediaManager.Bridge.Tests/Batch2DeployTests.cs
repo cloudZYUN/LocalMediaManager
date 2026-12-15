@@ -14,7 +14,7 @@ public sealed class Batch2DeployTests : IDisposable
     }
 
     [Fact]
-    public async Task FnosStatusExposesJavinizerErrorAndLogsAreRedacted()
+    public async Task FnosStatusExposesAmaneLogsRedactedAndRejectsRemovedJavinizer()
     {
         string runDir = Path.Combine(root, "run");
         Directory.CreateDirectory(runDir);
@@ -32,33 +32,36 @@ public sealed class Batch2DeployTests : IDisposable
               "hostLanIp": "192.168.10.21",
               "amanePort": 18086,
               "metaTubePort": 8080,
-              "javinizerPort": 8765,
-              "javinizerRunning": false,
-              "javinizerStatus": "exited",
-              "javinizerInitialized": false,
-              "javinizerTokenReady": false,
-              "javinizerError": "容器启动后退出",
+              "amaneRunning": false,
+              "amaneStatus": "exited",
               "updatedAt": 1
             }
             """;
         await File.WriteAllTextAsync(Path.Combine(runDir, "scraper-deploy-status.json"), status);
-        await File.WriteAllTextAsync(Path.Combine(runDir, "scraper-javinizer-logs.txt"),
+        await File.WriteAllTextAsync(Path.Combine(runDir, "scraper-amane-logs.txt"),
             "line one token=secret-value\nline two password: hunter2\nline three\n");
+        string staleJavinizerFile = Path.Combine(runDir, "scraper-javinizer-logs.txt");
+        await File.WriteAllTextAsync(staleJavinizerFile, "legacy");
 
         var service = new FnosScraperDeployService("/host/data", runDir);
+        service.CleanupLegacyJavinizerFiles();
+        Assert.False(File.Exists(staleJavinizerFile));
+
         FnosScraperDeployStatusDto dto = await service.GetStatusAsync(false, CancellationToken.None);
         Assert.True(dto.Supported);
-        Assert.False(dto.JavinizerRunning);
-        Assert.Equal("exited", dto.JavinizerStatus);
-        Assert.Contains("容器启动后退出", dto.JavinizerError);
+        Assert.False(dto.AmaneRunning);
+        Assert.Equal("exited", dto.AmaneStatus);
 
-        FnosScraperLogsDto logs = await service.GetLogsAsync("javinizer", 50, CancellationToken.None);
-        Assert.Equal("javinizer", logs.Service);
+        FnosScraperLogsDto logs = await service.GetLogsAsync("amane", 50, CancellationToken.None);
+        Assert.Equal("amane", logs.Service);
         Assert.NotEmpty(logs.Lines);
         string joined = string.Join("\n", logs.Lines);
         Assert.DoesNotContain("secret-value", joined);
         Assert.DoesNotContain("hunter2", joined);
         Assert.Contains("<redacted>", joined);
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            service.GetLogsAsync("javinizer", 50, CancellationToken.None));
     }
 
     [Fact]

@@ -19,7 +19,7 @@ public static class ImageUploadStaging
     public const long MaximumBytes = 64L * 1024 * 1024;
     public const long MaximumGifBytes = 128L * 1024 * 1024;
     private static readonly HashSet<string> AllowedContentTypes = new(StringComparer.OrdinalIgnoreCase)
-        { "image/jpeg", "image/png", "image/webp", "image/gif" };
+        { "image/jpeg", "image/jpg", "image/pjpeg", "image/png", "image/webp", "image/gif", "application/octet-stream" };
     private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
         { ".jpg", ".jpeg", ".png", ".webp", ".gif" };
 
@@ -57,10 +57,18 @@ public static class ImageUploadStaging
         long sizeLimit = isGif ? MaximumGifBytes : MaximumBytes;
         if (file.Length <= 0 || file.Length > sizeLimit)
             throw new ArgumentException(isGif ? "GIF 文件缺失或超过 128 MB 限制。" : "图片文件缺失或超过 64 MB 限制。", nameof(file));
-        if (!AllowedContentTypes.Contains(declaredType))
+        if (!string.IsNullOrEmpty(declaredType) && !AllowedContentTypes.Contains(declaredType))
             throw new ArgumentException("不支持的图片 MIME。", nameof(file));
         if (!AllowedExtensions.Contains(extension))
             throw new ArgumentException("不支持的图片扩展名。", nameof(file));
+
+        // Browsers and desktop pickers frequently report empty/octet-stream MIME or mislabeled
+        // extensions (e.g. a WebP/PNG image saved from a web page as .jpg). Trust SkiaSharp's
+        // real header + full pixel decode verification instead of rejecting benign MIME mismatches.
+        string? validatorDeclaredType = string.IsNullOrEmpty(declaredType)
+            || declaredType.Equals("application/octet-stream", StringComparison.OrdinalIgnoreCase)
+                ? null
+                : declaredType;
 
         string root = temporaryRoot is null ? System.IO.Path.GetTempPath() : System.IO.Path.GetFullPath(temporaryRoot);
         Directory.CreateDirectory(root);
@@ -68,7 +76,9 @@ public static class ImageUploadStaging
         try {
             await using (FileStream output = new(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 await file.CopyToAsync(output, token);
-            ImageValidationResult validation = await ImageFileValidator.ValidateAsync(temporary, declaredType, token, verifyDecode: true);
+            ImageValidationResult validation = await ImageFileValidator.ValidateAsync(
+                temporary, validatorDeclaredType, token,
+                allowCdnImageMimeMismatch: true, verifyDecode: true);
             if (!validation.Valid) throw new InvalidDataException(validation.Error ?? "图片实际内容校验失败。");
             return new StagedImageUpload(temporary, validation);
         } catch {

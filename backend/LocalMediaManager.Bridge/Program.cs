@@ -262,6 +262,7 @@ builder.Services.AddSingleton(new FnosPathSelectionService(fnosMediaHostPaths, f
 builder.Services.AddSingleton(serviceProvider => new AccessLockService(
     databasePath,
     serviceProvider.GetRequiredService<ResourceAccessTicketService>()));
+builder.Services.AddSingleton(new DirectWebAccessService(configDatabasePath));
 builder.Services.AddSingleton(new OrphanMovieCleanupService(databasePath));
 builder.Services.AddSingleton(new FnosScraperDeployService(fnosHostDataPath));
 builder.Services.AddSingleton(serviceProvider => new RuntimeLogService(
@@ -302,7 +303,6 @@ builder.Services.AddSingleton(serviceProvider => new AmaneConfigSyncService(
     databasePath,
     null,
     serviceProvider.GetRequiredService<MetadataProviderSettingsService>()));
-builder.Services.AddSingleton(_ => new JavinizerConfigSyncService(relayUrl: LocalProxyRelayService.DefaultContainerRelayUrl));
 builder.Services.AddSingleton(serviceProvider => new SettingsSaveCoordinator(
     databasePath,
     installRoot,
@@ -311,17 +311,18 @@ builder.Services.AddSingleton(serviceProvider => new SettingsSaveCoordinator(
     serviceProvider.GetRequiredService<NfoService>(),
     serviceProvider.GetRequiredService<PlaybackSettingsService>(),
     configuredImageRoot,
-    serviceProvider.GetRequiredService<AmaneConfigSyncService>(),
-    serviceProvider.GetRequiredService<JavinizerConfigSyncService>()));
+    serviceProvider.GetRequiredService<AmaneConfigSyncService>()));
+builder.Services.AddSingleton<MetadataResourceGates>();
+builder.Services.AddSingleton<AdaptiveMetadataScheduler>();
+builder.Services.AddSingleton<AdaptiveMetadataConcurrency>();
 builder.Services.AddSingleton(_ => new MetaTubeProvider());
-builder.Services.AddSingleton(_ => new AmaneProvider());
-builder.Services.AddSingleton(_ => new JavinizerProvider());
+builder.Services.AddSingleton(serviceProvider => new AmaneProvider(
+    adaptiveConcurrency: serviceProvider.GetRequiredService<AdaptiveMetadataConcurrency>()));
 builder.Services.AddSingleton(_ => new JavBusProvider());
 builder.Services.AddSingleton(serviceProvider => new ProviderManager(
     new IMetadataProvider[] {
         serviceProvider.GetRequiredService<AmaneProvider>(),
         serviceProvider.GetRequiredService<MetaTubeProvider>(),
-        serviceProvider.GetRequiredService<JavinizerProvider>(),
         serviceProvider.GetRequiredService<JavBusProvider>(),
     }, serviceProvider.GetRequiredService<IMovieNumberExtractor>()));
 builder.Services.AddSingleton<ProviderPlaygroundService>();
@@ -330,7 +331,9 @@ builder.Services.AddSingleton(serviceProvider => new MinnanoActorProfileProvider
 builder.Services.AddSingleton(serviceProvider => new WikipediaJpActorProfileProvider(
     null, serviceProvider.GetRequiredService<MetadataProviderSettingsService>()));
 builder.Services.AddSingleton(serviceProvider => new AmaneActorProfileProvider(
-    null, serviceProvider.GetRequiredService<MetadataProviderSettingsService>()));
+    null,
+    serviceProvider.GetRequiredService<MetadataProviderSettingsService>(),
+    serviceProvider.GetRequiredService<AdaptiveMetadataConcurrency>()));
 builder.Services.AddSingleton(serviceProvider => new MetaTubeActorProfileProvider(
     null, serviceProvider.GetRequiredService<MetadataProviderSettingsService>()));
 builder.Services.AddSingleton(new ActorProfileService(databasePath));
@@ -355,6 +358,23 @@ builder.Services.AddSingleton(serviceProvider => new AiActorDuplicateTaskService
     serviceProvider.GetRequiredService<AiMetadataService>(),
     serviceProvider.GetRequiredService<TaskLogService>()));
 builder.Services.AddHostedService(serviceProvider => serviceProvider.GetRequiredService<AiActorDuplicateTaskService>());
+builder.Services.AddSingleton(serviceProvider => new AiActorRecommendFilterTaskService(
+    databasePath,
+    serviceProvider.GetRequiredService<AiMetadataService>(),
+    serviceProvider.GetRequiredService<TaskLogService>()));
+builder.Services.AddHostedService(serviceProvider => serviceProvider.GetRequiredService<AiActorRecommendFilterTaskService>());
+builder.Services.AddSingleton(serviceProvider => new AiBatchTranslateTaskService(
+    databasePath,
+    serviceProvider.GetRequiredService<AiMetadataService>(),
+    serviceProvider.GetRequiredService<TaskLogService>()));
+builder.Services.AddHostedService(serviceProvider => serviceProvider.GetRequiredService<AiBatchTranslateTaskService>());
+builder.Services.AddSingleton(serviceProvider => new ActorMovieRecalibrationTaskService(
+    databasePath,
+    serviceProvider.GetRequiredService<MetadataProviderSettingsService>(),
+    serviceProvider.GetRequiredService<IMetadataProvider>(),
+    serviceProvider.GetRequiredService<TaskLogService>(),
+    serviceProvider.GetRequiredService<IMovieNumberExtractor>()));
+builder.Services.AddHostedService(serviceProvider => serviceProvider.GetRequiredService<ActorMovieRecalibrationTaskService>());
 builder.Services.AddSingleton(serviceProvider => new ProviderDiagnosticsService(
     serviceProvider.GetRequiredService<MetadataProviderSettingsService>(),
     serviceProvider.GetRequiredService<MetaTubeProvider>(),
@@ -366,13 +386,8 @@ builder.Services.AddSingleton(serviceProvider => new ProviderDiagnosticsService(
     minnanoActors: serviceProvider.GetRequiredService<MinnanoActorProfileProvider>(),
     wikipediaActors: serviceProvider.GetRequiredService<WikipediaJpActorProfileProvider>(),
     ffmpegLocator: serviceProvider.GetRequiredService<FfmpegLocator>(),
-    ffmpegSettings: serviceProvider.GetRequiredService<FfmpegPluginSettingsService>(),
-    javinizerMovie: serviceProvider.GetRequiredService<JavinizerProvider>(),
-    fnosScraper: serviceProvider.GetRequiredService<FnosScraperDeployService>()));
+    ffmpegSettings: serviceProvider.GetRequiredService<FfmpegPluginSettingsService>()));
 builder.Services.AddHostedService(serviceProvider => serviceProvider.GetRequiredService<ProviderDiagnosticsService>());
-builder.Services.AddSingleton<MetadataResourceGates>();
-builder.Services.AddSingleton<AdaptiveMetadataScheduler>();
-builder.Services.AddSingleton<AdaptiveMetadataConcurrency>();
 builder.Services.AddSingleton<IMetadataProvider>(serviceProvider => new CompositeMetadataProvider(
     serviceProvider.GetRequiredService<ProviderManager>(),
     serviceProvider.GetRequiredService<AmaneProvider>(),
@@ -380,7 +395,6 @@ builder.Services.AddSingleton<IMetadataProvider>(serviceProvider => new Composit
     serviceProvider.GetRequiredService<JavBusProvider>(),
     serviceProvider.GetRequiredService<IMovieNumberExtractor>(),
     serviceProvider.GetRequiredService<AdaptiveMetadataConcurrency>(),
-    serviceProvider.GetRequiredService<JavinizerProvider>(),
     serviceProvider.GetRequiredService<AiMetadataService>()));
 builder.Services.AddSingleton<CandidateCoverPreviewStore>();
 builder.Services.AddSingleton(serviceProvider => new MetadataSyncExecutor(
@@ -500,7 +514,10 @@ builder.Services.AddSingleton(serviceProvider => new TaskCommandService(database
     serviceProvider.GetRequiredService<VisualDuplicateService>(),
     serviceProvider.GetRequiredService<Crawl4AiWebEnrichService>(),
     serviceProvider.GetRequiredService<StorageLayoutMigrationService>(),
-    aiActorDuplicates: serviceProvider.GetRequiredService<AiActorDuplicateTaskService>()));
+    aiActorDuplicates: serviceProvider.GetRequiredService<AiActorDuplicateTaskService>(),
+    aiActorRecommendFilter: serviceProvider.GetRequiredService<AiActorRecommendFilterTaskService>(),
+    aiBatchTranslate: serviceProvider.GetRequiredService<AiBatchTranslateTaskService>(),
+    actorMovieRecalibration: serviceProvider.GetRequiredService<ActorMovieRecalibrationTaskService>()));
 
 var app = builder.Build();
 // Register business adapters only after the complete service graph exists. Disabled
@@ -545,7 +562,15 @@ app.Lifetime.ApplicationStarted.Register(() => {
         _ = app.Services.GetRequiredService<DashboardSnapshotService>().GetSnapshotAndRefresh(false);
         _ = Task.Run(async () => {
             try {
-                ProviderNetworkSettingsDto currentNet = await app.Services.GetRequiredService<MetadataProviderSettingsService>().ReadNetworkAsync();
+                MetadataProviderSettingsService metadataSettings = app.Services.GetRequiredService<MetadataProviderSettingsService>();
+                int cleanedKeys = await metadataSettings.CleanupLegacyJavinizerSettingsAsync(app.Lifetime.ApplicationStopping);
+                if (cleanedKeys > 0)
+                    RuntimeLogHub.WriteApp("Info", "Migration", $"已自动清理旧版 Javinizer 配置项（{cleanedKeys} 项）。");
+                FnosScraperDeployService fnosDeploy = app.Services.GetRequiredService<FnosScraperDeployService>();
+                fnosDeploy.CleanupLegacyJavinizerFiles();
+                if (fnosDeploy.IsSupported)
+                    _ = await fnosDeploy.GetStatusAsync(requestRefresh: true, app.Lifetime.ApplicationStopping);
+                ProviderNetworkSettingsDto currentNet = await metadataSettings.ReadNetworkAsync();
                 if (currentNet.ProxyMode.Equals("System", StringComparison.OrdinalIgnoreCase))
                     await AutoProxyResolver.Shared.ResolveAsync(currentNet, includeImageEnvFallbacks: false, forceRefresh: false, allowAutoSave: true, app.Lifetime.ApplicationStopping);
             } catch { }
@@ -630,6 +655,7 @@ app.Use(async (context, next) => {
             context.Request.Path.Equals("/api/tasks", StringComparison.OrdinalIgnoreCase)
             || context.Request.Path.Equals("/api/tasks/page", StringComparison.OrdinalIgnoreCase)
             || context.Request.Path.Equals("/api/actors/ai/suggest-duplicates/latest", StringComparison.OrdinalIgnoreCase)
+            || context.Request.Path.Equals("/api/actors/maintenance/recalibrate-movies/latest", StringComparison.OrdinalIgnoreCase)
             || (context.Request.Path.StartsWithSegments("/api/tasks") && path.EndsWith("/logs", StringComparison.OrdinalIgnoreCase))
             || context.Request.Path.StartsWithSegments("/api/orphan-resources/tasks")
             || context.Request.Path.Equals("/api/delete/tasks/active", StringComparison.OrdinalIgnoreCase)
@@ -863,10 +889,16 @@ app.MapPost("/api/access-lock/reset", (AccessLockResetCommand command, HttpConte
     return result.Success ? Results.Ok(result) : Results.Json(result, statusCode: result.RetryAfterSeconds > 0 ? StatusCodes.Status429TooManyRequests : StatusCodes.Status401Unauthorized);
 });
 app.MapPost("/api/access-lock/lock", (HttpContext context, AccessLockService service) => Results.Ok(service.Lock(context)));
+app.MapGet("/api/settings/direct-web", (DirectWebAccessService service) => Results.Ok(service.Status()));
+app.MapPut("/api/settings/direct-web", (DirectWebAccessUpdateCommand command, DirectWebAccessService service) =>
+    Results.Ok(service.SetEnabled(command.Enabled)));
+string? devBuildTag = Environment.GetEnvironmentVariable("LMM_DEV_BUILD_TAG")?.Trim();
+if (string.IsNullOrWhiteSpace(devBuildTag)) devBuildTag = null;
 app.MapGet("/health", () => Results.Ok(new {
     product = "Local Media Manager",
     abbreviation = "LMM",
     version = ProductVersion.Current,
+    devTag = devBuildTag,
     status = "ok",
     databaseAvailable = File.Exists(databasePath),
     configDatabaseAvailable = File.Exists(configDatabasePath),
@@ -931,44 +963,26 @@ app.MapGet("/api/fnos/scraper/logs", async (string? service, int? tail, HttpCont
     if (!BridgeRequestSecurity.HasValidInternalSession(context, sessionToken)) return Results.Unauthorized();
     return Results.Ok(await deployService.GetLogsAsync(service, tail ?? 50, token));
 });
-app.MapPost("/api/platform/fnos/scrapers/sync-settings", async (HttpContext context, FnosScraperDeployService deployService, SettingsSaveCoordinator settings, JavinizerConfigSyncService javinizerConfigSync, CancellationToken token) => {
+app.MapPost("/api/platform/fnos/scrapers/sync-settings", async (HttpContext context, FnosScraperDeployService deployService, SettingsSaveCoordinator settings, CancellationToken token) => {
     if (!BridgeRequestSecurity.HasValidInternalSession(context, sessionToken)) return Results.Unauthorized();
     FnosScraperDeployStatusDto status = await deployService.GetStatusAsync(false, token);
     if (!status.Supported) return Results.BadRequest(new { message = "当前不是由 fnOS 管理的 NAS 运行环境。" });
-    (string amaneToken, string javinizerToken) = await deployService.ReadTokensAsync(token);
+    string amaneToken = await deployService.ReadAmaneTokenForSyncAsync(token);
     UnifiedSettingsDto current = await settings.ReadAsync(token);
     AmaneSettingsDto amane = current.Amane ?? SettingsDefaults.Amane;
     MetaTubeSettingsDto metaTube = current.MetaTube;
-    JavinizerSettingsDto javinizer = current.Javinizer ?? SettingsDefaults.Javinizer;
     if (status.AmaneRunning && !string.IsNullOrWhiteSpace(status.AmaneUrl))
         amane = amane with { Enabled = true, BaseUrl = status.AmaneUrl, ApiToken = string.IsNullOrWhiteSpace(amaneToken) ? amane.ApiToken : amaneToken };
     if (status.MetaTubeRunning && !string.IsNullOrWhiteSpace(status.MetaTubeUrl))
         metaTube = metaTube with { Enabled = true, BaseUrl = status.MetaTubeUrl };
-    if (status.JavinizerRunning && !string.IsNullOrWhiteSpace(status.JavinizerUrl))
-        javinizer = javinizer with {
-            Enabled = true,
-            BaseUrl = status.JavinizerUrl,
-            ApiToken = string.IsNullOrWhiteSpace(javinizerToken) ? javinizer.ApiToken : javinizerToken,
-            ApiTokenUpdateRequested = !string.IsNullOrWhiteSpace(javinizerToken),
-        };
-    UnifiedSettingsSaveResult saved = await settings.SaveAsync(current with { Amane = amane, MetaTube = metaTube, Javinizer = javinizer }, false, token);
+    UnifiedSettingsSaveResult saved = await settings.SaveAsync(current with { Amane = amane, MetaTube = metaTube }, false, token);
     string syncMessage = string.IsNullOrWhiteSpace(saved.Message) ? "NAS 同步服务地址与 Token 已由服务端读取并写入软件设置。" : saved.Message;
-    // If settings values did not change (e.g., user clicked sync again after container restart/proxy change),
-    // still synchronize LMM's effective proxy into Javinizer so scrapers.proxy stays active.
-    if (saved.ChangedFields.Count == 0 && saved.Settings.Javinizer is { Enabled: true } activeJavinizer) {
-        JavinizerProxySyncResult jvSync = await javinizerConfigSync.SyncProxyAsync(
-            activeJavinizer, saved.Settings.ProviderNetwork ?? ProviderNetworkSettingsDto.Default, token);
-        if (!string.IsNullOrWhiteSpace(jvSync.Message))
-            syncMessage = $"{syncMessage.TrimEnd('。')}；{jvSync.Message}";
-    }
     return Results.Ok(new FnosScraperSettingsSyncResultDto(
         true,
         syncMessage,
         status.AmaneUrl,
         status.MetaTubeUrl,
-        status.JavinizerUrl,
-        status.AmaneTokenReady,
-        status.JavinizerTokenReady));
+        status.AmaneTokenReady));
 });
 
 app.MapGet("/api/settings", async (MetadataProviderSettingsService settings) =>
@@ -1065,21 +1079,6 @@ app.MapPost("/api/settings/providers/amane/test", async (AmaneSettingsDto input,
     if (result.Success) diagnostics.RecordManualTestSuccess("Amane");
     return Results.Ok(result);
 });
-app.MapPost("/api/settings/providers/javinizer/test", async (JavinizerSettingsDto input,
-    MetadataProviderSettingsService settingsService, ProviderDiagnosticsService diagnostics, CancellationToken token) => {
-    JavinizerSettingsDto clean = MetadataProviderSettingsService.NormalizeJavinizer(input);
-    if (!clean.ApiTokenUpdateRequested && string.IsNullOrWhiteSpace(clean.ApiToken)) {
-        JavinizerSettingsDto saved = await settingsService.ReadJavinizerAsync();
-        if (!string.IsNullOrWhiteSpace(saved.ApiToken)) clean = clean with { ApiToken = saved.ApiToken };
-    }
-    ProviderConnectionResult result = await diagnostics.TestJavinizerConnectionAsync(new(await settingsService.ReadMetaTubeAsync(),
-        await settingsService.ReadJavBusAsync(), Network: await settingsService.ReadNetworkAsync()) {
-        Javinizer = clean,
-        DiagnosticDryRun = true,
-    }, token);
-    if (result.Success) diagnostics.RecordManualTestSuccess("Javinizer");
-    return Results.Ok(result);
-});
 app.MapGet("/api/settings/providers/ai/status", async (AiMetadataService ai, CancellationToken token) =>
     Results.Ok(await ai.GetStatusAsync(token)));
 app.MapPost("/api/settings/providers/ai/test", async (AiProviderSettingsDto input, AiMetadataService ai, MetadataProviderSettingsService settingsService, CancellationToken token) =>
@@ -1094,8 +1093,14 @@ app.MapPost("/api/ai/usage-stats/reset", (AiUsageStatsService stats) => {
 });
 app.MapGet("/api/ai/translate/candidates", async (long? libraryId, string? query, int? limit, int? offset, AiMetadataService ai, CancellationToken token) =>
     Results.Ok(await ai.ListUntranslatedMoviesAsync(libraryId, query, limit ?? 50, offset ?? 0, token)));
+app.MapGet("/api/ai/translate/actor-candidates", async (string? query, int? limit, int? offset, AiMetadataService ai, CancellationToken token) =>
+    Results.Ok(await ai.ListUntranslatedActorsAsync(query, limit ?? 100, offset ?? 0, token)));
 app.MapPost("/api/ai/translate/batch", async (AiBatchTranslateCommand command, AiMetadataService ai, CancellationToken token) =>
     Results.Ok(await ai.TranslateMoviesBatchAsync(command, token)));
+app.MapPost("/api/ai/translate/batch/start", async (AiBatchTranslateTaskStartCommand command, AiBatchTranslateTaskService service, CancellationToken token) =>
+    Results.Ok(await service.StartAsync(command, token)));
+app.MapGet("/api/ai/translate/batch/latest", async (AiBatchTranslateTaskService service, CancellationToken token) =>
+    Results.Ok(await service.GetLatestResultAsync(token)));
 app.MapPost("/api/videos/{movieId:long}/ai/translate", async (long movieId, AiMovieTranslateCommand? command, AiMetadataService ai, CancellationToken token) =>
     Results.Ok(await ai.TranslateMovieAsync(movieId, command ?? new AiMovieTranslateCommand(), token)));
 app.MapPost("/api/videos/{movieId:long}/ai/enrich-preview", async (long movieId, bool? force, AiMetadataService ai, CancellationToken token) =>
@@ -1948,6 +1953,10 @@ app.MapGet("/api/actors/ai/suggest-duplicates/latest", async (AiActorDuplicateTa
     Results.Ok(await service.GetLatestResultAsync(token)));
 app.MapPost("/api/actors/{actorId:long}/link-matched", async (long actorId, ActorCatalogService catalog) =>
     Results.Ok(await catalog.LinkMatchedMoviesAsync(actorId)));
+app.MapGet("/api/actors/library-folders", async (string? query, int? limit, ActorCatalogService catalog, CancellationToken token) =>
+    Results.Ok(await catalog.ListLibraryFoldersAsync(query, limit ?? 200, token)));
+app.MapPost("/api/actors/{actorId:long}/link-folders", async (long actorId, ActorLinkFoldersCommand command, ActorCatalogService catalog, CancellationToken token) =>
+    Results.Ok(await catalog.LinkActorToFoldersAsync(actorId, command.FolderPaths, command.Folders, token)));
 app.MapPost("/api/actors/link-matched-all", async (ActorCatalogService catalog) =>
     Results.Ok(await catalog.LinkAllCustomActorsMatchedMoviesAsync()));
 app.MapPost("/api/actors/merge", async (ActorMergeCommand command, ActorCatalogService catalog) =>
@@ -1956,10 +1965,30 @@ app.MapGet("/api/actors/{actorId:long}/delete-preview", async (long actorId, Act
     Results.Ok(await catalog.PreviewDeleteAsync(actorId)));
 app.MapPost("/api/actors/{actorId:long}/delete", async (long actorId, ActorDeleteCommand command, ActorCatalogService catalog) =>
     Results.Ok(await catalog.DeleteAsync(actorId, command)));
-app.MapGet("/api/actors/empty-preview", async (bool? includeCustom, bool? includeUserEdited, bool? includeFavorites, bool? includeMaleActors, bool? includeDirtyNames, ActorCatalogService catalog, CancellationToken token) =>
-    Results.Ok(await catalog.PreviewEmptyActorsCleanAsync(includeCustom ?? false, includeUserEdited ?? false, token, includeFavorites ?? false, includeMaleActors ?? false, includeDirtyNames ?? false)));
+app.MapGet("/api/actors/empty-preview", async (bool? includeCustom, bool? includeUserEdited, bool? includeFavorites, bool? includeMaleActors, bool? includeDirtyNames, bool? includeAmateurNames, bool? includeShortKanaBuckets, ActorCatalogService catalog, CancellationToken token) =>
+    Results.Ok(await catalog.PreviewEmptyActorsCleanAsync(includeCustom ?? false, includeUserEdited ?? false, token, includeFavorites ?? false, includeMaleActors ?? false, includeDirtyNames ?? false, includeAmateurNames ?? false, includeShortKanaBuckets ?? false)));
 app.MapPost("/api/actors/empty-clean", async (EmptyActorCleanCommand command, ActorCatalogService catalog, CancellationToken token) =>
     Results.Ok(await catalog.CleanEmptyActorsAsync(command, token)));
+app.MapGet("/api/actors/profile-pollution/preview", async (ActorCatalogService catalog, CancellationToken token) =>
+    Results.Ok(await catalog.PreviewProfilePollutionAsync(token)));
+app.MapPost("/api/actors/profile-pollution/repair", async (ActorProfilePollutionRepairCommand command, ActorCatalogService catalog, CancellationToken token) =>
+    Results.Ok(await catalog.RepairProfilePollutionAsync(command, token)));
+app.MapPost("/api/actors/{actorId:long}/unlink-movies", async (long actorId, ActorUnlinkMoviesCommand command, ActorCatalogService catalog, CancellationToken token) =>
+    Results.Ok(await catalog.UnlinkMoviesAsync(actorId, command, token)));
+app.MapGet("/api/actors/maintenance/mislinked-movies/preview", async (ActorCatalogService catalog, CancellationToken token) =>
+    Results.Ok(await catalog.PreviewMislinkedActorMoviesAsync(token)));
+app.MapPost("/api/actors/maintenance/mislinked-movies/unlink", async (MislinkedActorMoviesUnlinkCommand command, ActorCatalogService catalog, CancellationToken token) =>
+    Results.Ok(await catalog.UnlinkMislinkedActorMoviesAsync(command, token)));
+app.MapGet("/api/actors/maintenance/recalibrate-movies/preview", async (ActorMovieRecalibrationTaskService service, CancellationToken token) =>
+    Results.Ok(await service.PreviewAsync(token)));
+app.MapPost("/api/actors/maintenance/recalibrate-movies/start", async (ActorMovieRecalibrationStartCommand command, ActorMovieRecalibrationTaskService service, CancellationToken token) =>
+    Results.Ok(await service.StartAsync(command, token)));
+app.MapGet("/api/actors/maintenance/recalibrate-movies/latest", async (ActorMovieRecalibrationTaskService service, CancellationToken token) =>
+    Results.Ok(await service.GetLatestAsync(token)));
+app.MapGet("/api/actors/maintenance/misclassified-custom/preview", async (ActorCatalogService catalog, CancellationToken token) =>
+    Results.Ok(await catalog.PreviewMisclassifiedCustomActorsAsync(bridgeUrl, token)));
+app.MapPost("/api/actors/demote-to-standard", async (ActorDemoteCommand command, ActorCatalogService catalog, CancellationToken token) =>
+    Results.Ok(await catalog.DemoteToStandardAsync(command, token)));
 app.MapGet("/api/actors/recommendations", async (long? movieId, int? limit, ActorCatalogService catalog) =>
     Results.Ok(await catalog.ReadRecommendationsAsync(movieId, limit ?? 80)));
 app.MapPost("/api/actors/recommendations/adopt", async (ActorRecommendationAdoptCommand command, ActorCatalogService catalog) =>
@@ -1970,6 +1999,10 @@ app.MapDelete("/api/actors/recommendations/ignore", async (ActorCatalogService c
     Results.Ok(await catalog.ClearIgnoredRecommendationsAsync()));
 app.MapPost("/api/actors/recommendations/ai-filter", async (AiActorRecommendationFilterCommand command, AiMetadataService ai, CancellationToken token) =>
     Results.Ok(await ai.FilterActorRecommendationsAsync(command, token)));
+app.MapPost("/api/actors/recommendations/ai-filter/start", async (AiActorRecommendationFilterCommand command, AiActorRecommendFilterTaskService service, CancellationToken token) =>
+    Results.Ok(await service.StartFilterAsync(command, token)));
+app.MapGet("/api/actors/recommendations/ai-filter/latest", async (AiActorRecommendFilterTaskService service, CancellationToken token) =>
+    Results.Ok(await service.GetLatestResultAsync(token)));
 app.MapPut("/api/videos/{movieId:long}/actors", async (long movieId, MovieActorsCommand command, ProductWriter writer) =>
     Results.Ok(await writer.SetMovieActorsAsync(movieId, command)));
 app.MapPut("/api/videos/{movieId:long}/media-files/{mediaFileId:long}/primary", async (long movieId, long mediaFileId, ProductWriter writer) =>

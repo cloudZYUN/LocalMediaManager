@@ -25,7 +25,7 @@ import ScheduleRoundedIcon from '@mui/icons-material/ScheduleRounded'
 import TuneRoundedIcon from '@mui/icons-material/TuneRounded'
 import VisibilityOffRoundedIcon from '@mui/icons-material/VisibilityOffRounded'
 import VisibilityRoundedIcon from '@mui/icons-material/VisibilityRounded'
-import { Alert, Box, Button, ButtonBase, Card, CardContent, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Divider, FormControlLabel, IconButton, InputAdornment, LinearProgress, List, ListItemButton, ListItemIcon, ListItemText, MenuItem, Paper, Stack, Switch, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip, Typography, type SwitchProps } from '@mui/material'
+import { Alert, Box, Button, ButtonBase, Card, CardContent, Chip, CircularProgress, Collapse, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Divider, FormControlLabel, IconButton, InputAdornment, LinearProgress, List, ListItemButton, ListItemIcon, ListItemText, MenuItem, Paper, Stack, Switch, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip, Typography, type SwitchProps } from '@mui/material'
 import { useMobileLayout } from '@/hooks/useMobileLayout'
 import { showToast } from '@/services/toast'
 import { copyTextToClipboard } from '@/utils/clipboard'
@@ -98,7 +98,7 @@ import { serialPoll } from '@/services/serialPoll'
 import { getCachedUpdateCheckResult, LMM_UPDATE_CHECK_EVENT, openExternalUrl, openFeedbackPage, publishUpdateCheckResult } from '@/services/updateCheck'
 import { buildScraperComposeYaml } from '@/utils/scraperComposeTemplate'
 import type { BridgeHealth } from '@/types/media'
-import { type AmaneCookieTestStatus, type AmaneRemoteCookieStatus, type AmaneSettings, type AmaneSiteCookies, type AmaneSiteCookieTestItem, type AmaneToolStatus, type AutomationPlanRun, type AutoProxyStatus, type BackupValidation, type DataBackupSettings, type DataSafetyOverview, type DiagnosticCheck, type FfmpegPluginSettings, type FfmpegToolStatus, type FnosScraperDeployAction, type FnosScraperDeployStatus, type JavBusMirrorBatchTestResult, type JavBusSettings, type JavinizerSettings, type LocalDockerScraperLogs, type LocalDockerScrapersStatus, type ScraperPortCheckResult, type MediaStorageSettings, type MetaTubeSettings, type PersonDetectionStatus, type PlaybackSettings, type ProviderDiagnosticResult, type ProviderNetworkSettings, type RenameSettings, type RuntimeLogStatus, type RuntimeStorageInfo, type ScanSettings, type ScraperServiceVersion, type ScraperVersionsOverview, type SystemDiagnostic, type SystemSettings, type UnifiedSettings, type UpdateCheckResult, type WebMetadataSettings } from '@/types/settings'
+import { type AmaneCookieTestStatus, type AmaneRemoteCookieStatus, type AmaneSettings, type AmaneSiteCookies, type AmaneSiteCookieTestItem, type AmaneToolStatus, type AutomationPlanRun, type AutoProxyStatus, type BackupValidation, type DataBackupSettings, type DataSafetyOverview, type DiagnosticCheck, type FfmpegPluginSettings, type FfmpegToolStatus, type FnosScraperDeployAction, type FnosScraperDeployStatus, type JavBusMirrorBatchTestResult, type JavBusSettings, type LocalDockerScraperLogs, type LocalDockerScrapersStatus, type ScraperPortCheckResult, type MediaStorageSettings, type MetaTubeSettings, type PersonDetectionStatus, type PlaybackSettings, type ProviderDiagnosticResult, type ProviderNetworkSettings, type RenameSettings, type RuntimeLogStatus, type RuntimeStorageInfo, type ScanSettings, type ScraperServiceVersion, type ScraperVersionsOverview, type SystemDiagnostic, type SystemSettings, type UnifiedSettings, type UpdateCheckResult } from '@/types/settings'
 import type { ImageCachePreview } from '@/types/media'
 import type { MediaDirectoryListing } from '@/types/settings'
 
@@ -113,7 +113,7 @@ const getMobileCategoryMeta = (isDesktop: boolean): Record<Category, { subtitle:
   general: { subtitle: isDesktop ? '浅色深色、影片墙、语言与托盘' : '浅色深色、影片墙与语言', icon: <TuneRoundedIcon fontSize="small"/>, color: '#5856D6' },
   dataServer: { subtitle: '服务器连接方式与局域网模式', icon: <DnsRoundedIcon fontSize="small"/>, color: '#0EA5E9' },
   playback: { subtitle: '播放窗口、快进快退与进度', icon: <PlayCircleOutlineRoundedIcon fontSize="small"/>, color: '#0A84FF' },
-  plugins: { subtitle: 'Amane / MetaTube / Javinizer / JavBus / FFmpeg', icon: <ExtensionRoundedIcon fontSize="small"/>, color: '#8B5CF6' },
+  plugins: { subtitle: 'Amane / MetaTube / JavBus / FFmpeg', icon: <ExtensionRoundedIcon fontSize="small"/>, color: '#8B5CF6' },
   mediaStorage: { subtitle: '存储位置、扫描同步与缓存清理', icon: <PermMediaRoundedIcon fontSize="small"/>, color: '#F59E0B' },
   rename: { subtitle: '有番号/无番号命名模板与词表', icon: <DriveFileRenameOutlineRoundedIcon fontSize="small"/>, color: '#10B981' },
   automation: { subtitle: '定时扫描、清理与运行记录', icon: <ScheduleRoundedIcon fontSize="small"/>, color: '#06B6D4' },
@@ -985,7 +985,7 @@ export default function SettingsPage() {
   const activeCategorySection = <>
     {category === 'general' && <Stack spacing={2}><GeneralSection system={draft.system} setSystem={(value) => updateDraft('system', value)} mode={draft.appearance.themeMode} setMode={(value) => updateDraft('appearance', { themeMode: value })}/><AccessLockSettingsSection/></Stack>}
     {category === 'dataServer' && canConfigureRuntime && <DataServerSection onRuntimeReady={() => void load()}/>}
-    {category === 'plugins' && <PluginsSection amane={draft.amane ?? { enabled: false, baseUrl: 'http://127.0.0.1:18086/', apiToken: '', timeoutSeconds: 120, downloadImages: true, fillMissingOnly: true, actorProfilePriority: 3, maxConcurrent: 3, siteCookies: { javDb: '', javBus: '', javLibrary: '', dmm: '', fc2: '' } }} setAmane={(value) => updateDraft('amane', value)} metaTube={draft.metaTube} setMetaTube={(value) => updateDraft('metaTube', value)} javinizer={draft.javinizer ?? { enabled: false, baseUrl: 'http://127.0.0.1:8765/', apiToken: '', timeoutSeconds: 60, downloadImages: true, fillMissingOnly: true }} setJavinizer={(value) => updateDraft('javinizer', value)} providerNetwork={draft.providerNetwork} setProviderNetwork={(value) => updateDraft('providerNetwork', value)} onSyncAutoDetectedProxyUrl={(detectedUrl, autoSaved) => {
+    {category === 'plugins' && <PluginsSection amane={draft.amane ?? { enabled: false, baseUrl: 'http://127.0.0.1:18086/', apiToken: '', timeoutSeconds: 120, downloadImages: true, fillMissingOnly: true, actorProfilePriority: 3, maxConcurrent: 3, siteCookies: { javDb: '', javBus: '', javLibrary: '', dmm: '', fc2: '' } }} setAmane={(value) => updateDraft('amane', value)} metaTube={draft.metaTube} setMetaTube={(value) => updateDraft('metaTube', value)} providerNetwork={draft.providerNetwork} setProviderNetwork={(value) => updateDraft('providerNetwork', value)} onSyncAutoDetectedProxyUrl={(detectedUrl, autoSaved) => {
       setDraft(current => {
         if (!current) return current
         const prevNet = current.providerNetwork ?? { proxyMode: 'System' as const, proxyUrl: '', username: '', password: '' }
@@ -1000,7 +1000,7 @@ export default function SettingsPage() {
           return { ...current, providerNetwork: { ...prevNet, proxyUrl: detectedUrl } }
         })
       }
-    }} javBus={draft.javBus} setJavBus={(value) => updateDraft('javBus', value)} wikipediaJp={draft.wikipediaJp} setWikipediaJp={(value) => updateDraft('wikipediaJp', value)} setNotice={setNotice} onSave={() => saveAll()} onReloadSettings={load} onSaveAmane={(nextAmane) => saveAll(false, { amane: nextAmane })} onApplyScraperPreset={(nextAmane, nextMetaTube, nextJavinizer) => saveAll(false, { amane: nextAmane, metaTube: nextMetaTube, ...(nextJavinizer ? { javinizer: nextJavinizer } : {}) })} initialConfigureKey={initialConfigureKey} onInitialConfigureHandled={clearInitialPluginParam}/>}
+    }} javBus={draft.javBus} setJavBus={(value) => updateDraft('javBus', value)} setNotice={setNotice} onSave={() => saveAll()} onReloadSettings={load} onSaveAmane={(nextAmane) => saveAll(false, { amane: nextAmane })} onApplyScraperPreset={(nextAmane, nextMetaTube) => saveAll(false, { amane: nextAmane, metaTube: nextMetaTube })} initialConfigureKey={initialConfigureKey} onInitialConfigureHandled={clearInitialPluginParam}/>}
     {category === 'rename' && <RenameSettingsSection value={draft.rename} setValue={(value) => updateDraft('rename', value)}/>}
     {category === 'mediaStorage' && <Stack spacing={2}>
       <MediaStorageSection metaTube={draft.metaTube} setMetaTube={(value) => updateDraft('metaTube', value)} scan={draft.scan} setScan={(value) => updateDraft('scan', value)} mediaStorage={draft.mediaStorage} defaults={defaults.mediaStorage} runtimeStorage={runtimeStorage} setMediaStorage={(value) => updateDraft('mediaStorage', value)} setNotice={setNotice}/>
@@ -1268,25 +1268,21 @@ function normalizeAmaneCookiesDraft(value?: Partial<AmaneSiteCookies>): AmaneSit
   }
 }
 
-function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, setJavinizer, providerNetwork, setProviderNetwork, onSyncAutoDetectedProxyUrl, javBus, setJavBus, wikipediaJp, setWikipediaJp, setNotice, onSave, onReloadSettings, onSaveAmane, onApplyScraperPreset, initialConfigureKey, onInitialConfigureHandled }: {
+function PluginsSection({ amane, setAmane, metaTube, setMetaTube, providerNetwork, setProviderNetwork, onSyncAutoDetectedProxyUrl, javBus, setJavBus, setNotice, onSave, onReloadSettings, onSaveAmane, onApplyScraperPreset, initialConfigureKey, onInitialConfigureHandled }: {
   amane: AmaneSettings
   setAmane: (value: AmaneSettings) => void
   metaTube: MetaTubeSettings
   setMetaTube: (value: MetaTubeSettings) => void
-  javinizer: JavinizerSettings
-  setJavinizer: (value: JavinizerSettings) => void
   providerNetwork?: ProviderNetworkSettings
   setProviderNetwork: (value: ProviderNetworkSettings) => void
   onSyncAutoDetectedProxyUrl?: (detectedUrl: string, autoSaved: boolean) => void
   javBus: JavBusSettings
   setJavBus: (value: JavBusSettings) => void
-  wikipediaJp?: WebMetadataSettings
-  setWikipediaJp?: (value: WebMetadataSettings) => void
   setNotice: (value: string, severity?: NoticeSeverity) => void
   onSave: () => Promise<boolean>
   onReloadSettings: () => Promise<void>
   onSaveAmane: (nextAmane: AmaneSettings) => Promise<boolean>
-  onApplyScraperPreset: (nextAmane: AmaneSettings, nextMetaTube: MetaTubeSettings, nextJavinizer?: JavinizerSettings) => Promise<boolean>
+  onApplyScraperPreset: (nextAmane: AmaneSettings, nextMetaTube: MetaTubeSettings) => Promise<boolean>
   initialConfigureKey?: string
   onInitialConfigureHandled?: () => void
 }) {
@@ -1313,10 +1309,9 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
   const [dockerError, setDockerError] = useState('')
   const [dockerAmanePort, setDockerAmanePort] = useState('18086')
   const [dockerMetaTubePort, setDockerMetaTubePort] = useState('8080')
-  const [dockerJavinizerPort, setDockerJavinizerPort] = useState('8765')
   const [dockerPortCheck, setDockerPortCheck] = useState<ScraperPortCheckResult>()
   const [dockerPortChecking, setDockerPortChecking] = useState(false)
-  const [dockerLogsService, setDockerLogsService] = useState<'amane' | 'metatube' | 'javinizer' | ''>('')
+  const [dockerLogsService, setDockerLogsService] = useState<'amane' | 'metatube' | ''>('')
   const [dockerLogs, setDockerLogs] = useState<LocalDockerScraperLogs>()
   const [dockerLogsBusy, setDockerLogsBusy] = useState(false)
   const [dockerWaitingStart, setDockerWaitingStart] = useState(false)
@@ -1324,27 +1319,23 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
   const [ffmpegInstallBusy, setFfmpegInstallBusy] = useState(false)
   const [composeAmanePort, setComposeAmanePort] = useState('18086')
   const [composeMetaTubePort, setComposeMetaTubePort] = useState('8080')
-  const [composeJavinizerPort, setComposeJavinizerPort] = useState('8765')
   const [composeDataDir, setComposeDataDir] = useState('./scraper-data')
   const [composePreviewOpen, setComposePreviewOpen] = useState(false)
+  const [bypassDomainsOpen, setBypassDomainsOpen] = useState(false)
   const [fnosScraper, setFnosScraper] = useState<FnosScraperDeployStatus>()
   const [fnosScraperBusy, setFnosScraperBusy] = useState(false)
   const [fnosScraperError, setFnosScraperError] = useState('')
   const [fnosAmanePort, setFnosAmanePort] = useState('18086')
   const [fnosMetaTubePort, setFnosMetaTubePort] = useState('8080')
-  const [fnosJavinizerPort, setFnosJavinizerPort] = useState('8765')
   const fnosInitializedRef = useRef(false)
   const fnosAppliedRequestRef = useRef('')
   const metaTubeRef = useRef(metaTube)
   metaTubeRef.current = metaTube
-  const javinizerRef = useRef(javinizer)
-  javinizerRef.current = javinizer
   const javBusRef = useRef(javBus)
   javBusRef.current = javBus
   const [scraperVersions, setScraperVersions] = useState<ScraperVersionsOverview>()
   const [amaneWebOpening, setAmaneWebOpening] = useState(false)
   const [showAmaneToken, setShowAmaneToken] = useState(false)
-  const [showJavinizerToken, setShowJavinizerToken] = useState(false)
   const [amaneCookieDraft, setAmaneCookieDraft] = useState<AmaneSiteCookies>(() => normalizeAmaneCookiesDraft(amane.siteCookies))
   const [amaneCookieDirty, setAmaneCookieDirty] = useState(false)
   const [cookieDialogOpen, setCookieDialogOpen] = useState(false)
@@ -1544,15 +1535,11 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
   const refreshDiagnostics = useCallback(() => {
     setDiagnosticsError('')
     const currentMetaTube = metaTubeRef.current
-    const currentJavinizer = javinizerRef.current
     const currentJavBus = javBusRef.current
 
     const targets: Array<{ key: string; name: string; run: () => Promise<{ success: boolean; provider: string; message: string; elapsedMilliseconds: number }> }> = []
     if (currentMetaTube.enabled && currentMetaTube.baseUrl.trim()) {
       targets.push({ key: 'MetaTube', name: 'MetaTube', run: () => bridge.testMetaTube(currentMetaTube) })
-    }
-    if (currentJavinizer.enabled && currentJavinizer.baseUrl.trim()) {
-      targets.push({ key: 'Javinizer', name: 'Javinizer', run: () => bridge.testJavinizer(currentJavinizer) })
     }
     if (currentJavBus.enabled && (currentJavBus.baseUrl || 'https://www.javbus.com/').trim()) {
       targets.push({ key: 'JavBus', name: 'JavBus', run: () => bridge.testJavBus(currentJavBus) })
@@ -1611,7 +1598,6 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
           dockerInitializedRef.current = true
           if (status.amanePort >= 1024) setDockerAmanePort(String(status.amanePort))
           if (status.metaTubePort >= 1024) setDockerMetaTubePort(String(status.metaTubePort))
-          if (status.javinizerPort >= 1024) setDockerJavinizerPort(String(status.javinizerPort))
         }
       })
       .catch((reason: Error) => setDockerError(reason.message))
@@ -1621,21 +1607,20 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
     if (!capabilities.canManageLocalDockerScrapers) return
     const a = Number.parseInt(dockerAmanePort, 10)
     const m = Number.parseInt(dockerMetaTubePort, 10)
-    const j = Number.parseInt(dockerJavinizerPort, 10)
-    if (![a, m, j].every(port => Number.isInteger(port) && port >= 1024 && port <= 65535)) {
+    if (![a, m].every(port => Number.isInteger(port) && port >= 1024 && port <= 65535)) {
       setDockerPortCheck(undefined)
       return
     }
     setDockerPortChecking(true)
     setDockerPortCheck(undefined)
     const timer = window.setTimeout(() => {
-      desktopPlatform.checkLocalScraperPorts(a, m, j)
+      desktopPlatform.checkLocalScraperPorts(a, m)
         .then(setDockerPortCheck)
         .catch(() => setDockerPortCheck(undefined))
         .finally(() => setDockerPortChecking(false))
     }, 450)
     return () => { window.clearTimeout(timer); setDockerPortChecking(false) }
-  }, [capabilities.canManageLocalDockerScrapers, dockerAmanePort, dockerJavinizerPort, dockerMetaTubePort])
+  }, [capabilities.canManageLocalDockerScrapers, dockerAmanePort, dockerMetaTubePort])
   useEffect(() => {
     if (!capabilities.canManageLocalDockerScrapers || !dockerWaitingStart) return
     let active = true
@@ -1674,7 +1659,7 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
         return
       }
       // Reload draft & original from server so subsequent auto-saves never overwrite the newly synced
-      // Amane / MetaTube / Javinizer URLs, enabled flags, or tokens with stale in-memory state.
+      // Amane / MetaTube URLs, enabled flags, or tokens with stale in-memory state.
       await onReloadSettings()
       void refreshAmane()
       refreshDiagnostics()
@@ -1692,7 +1677,6 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
       fnosInitializedRef.current = true
       if (status.amanePort >= 1024) setFnosAmanePort(String(status.amanePort))
       if (status.metaTubePort >= 1024) setFnosMetaTubePort(String(status.metaTubePort))
-      if (status.javinizerPort && status.javinizerPort >= 1024) setFnosJavinizerPort(String(status.javinizerPort))
     }
     if (status.state === 'failed' && status.error) {
       setFnosScraperError(status.error)
@@ -1703,7 +1687,7 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
       status.state === 'succeeded'
       && status.requestId
       && (status.action === 'deploy' || status.action === 'pull' || status.action === 'start')
-      && (status.amaneRunning || status.metaTubeRunning || status.javinizerRunning)
+      && (status.amaneRunning || status.metaTubeRunning)
       && fnosAppliedRequestRef.current !== status.requestId
     ) {
       fnosAppliedRequestRef.current = status.requestId
@@ -1723,7 +1707,7 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
     if (action === 'remove') {
       const confirmed = await appConfirm({
         title: '移除 NAS 同步容器',
-        message: '确认移除 NAS 独立项目 lmm-scraper 中的容器（lmm-amane、lmm-metatube 与 lmm-javinizer）吗？独立数据目录与模型配置会保留，不影响 LMM 主程序，随时可重新一键部署。',
+        message: '确认移除 NAS 独立项目 lmm-scraper 中的容器（lmm-amane 与 lmm-metatube）吗？独立数据目录与模型配置会保留，不影响 LMM 主程序，随时可重新一键部署。',
         confirmText: '移除容器',
         tone: 'warning',
       })
@@ -1736,7 +1720,6 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
         action,
         amanePort: Number.parseInt(fnosAmanePort, 10) || 18086,
         metaTubePort: Number.parseInt(fnosMetaTubePort, 10) || 8080,
-        javinizerPort: Number.parseInt(fnosJavinizerPort, 10) || 8765,
         proxyUrl: UNIFIED_CONTAINER_PROXY_RELAY_URL,
       })
       handleFnosStatusUpdate(status)
@@ -1766,14 +1749,13 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
   const composeYamlText = useMemo(() => buildScraperComposeYaml({
     amanePort: Number.parseInt(composeAmanePort, 10) || 18086,
     metaTubePort: Number.parseInt(composeMetaTubePort, 10) || 8080,
-    javinizerPort: Number.parseInt(composeJavinizerPort, 10) || 8765,
     proxyUrl: UNIFIED_CONTAINER_PROXY_RELAY_URL,
     dataDir: composeDataDir,
-  }), [composeAmanePort, composeDataDir, composeJavinizerPort, composeMetaTubePort])
+  }), [composeAmanePort, composeDataDir, composeMetaTubePort])
   const normalizedComposeDataDir = (composeDataDir.trim().replace(/[\\/]+$/, '') || './scraper-data').replace(/^\.[\\/]/, '')
   const copyScraperCompose = async () => {
     if (await copyTextToClipboard(composeYamlText)) {
-      setNotice('已复制 Amane + MetaTube + Javinizer Docker Compose 模板到剪贴板。')
+      setNotice('已复制 Amane + MetaTube Docker Compose 模板到剪贴板。')
     } else {
       setComposePreviewOpen(true)
       setNotice('无法直接访问剪贴板，已展开下方模板请全选复制。')
@@ -1799,16 +1781,11 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
     const nextMetaTube: MetaTubeSettings = dockerStatus.metaTubeRunning
       ? { ...metaTube, enabled: true, baseUrl: dockerStatus.metaTubeUrl }
       : metaTube
-    const nextJavinizer: JavinizerSettings = dockerStatus.javinizerRunning && dockerStatus.javinizerTokenReady
-      ? { ...javinizer, enabled: true, baseUrl: dockerStatus.javinizerUrl, apiToken: dockerStatus.javinizerToken, apiTokenUpdateRequested: true }
-      : dockerStatus.javinizerRunning
-        ? { ...javinizer, enabled: true, baseUrl: dockerStatus.javinizerUrl }
-        : javinizer
-    const saved = await onApplyScraperPreset(nextAmane, nextMetaTube, nextJavinizer)
+    const saved = await onApplyScraperPreset(nextAmane, nextMetaTube)
     if (saved) {
       void refreshAmane()
       refreshDiagnostics()
-      setNotice('已同步本机 Amane / MetaTube / Javinizer 地址与 Token 并保存。')
+      setNotice('已同步本机 Amane / MetaTube 地址与 Token 并保存。')
     }
   }
   const launchDesktopDocker = async () => {
@@ -1834,14 +1811,12 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
         {
           amanePort: Number.parseInt(dockerAmanePort, 10) || 18086,
           metaTubePort: Number.parseInt(dockerMetaTubePort, 10) || 8080,
-          javinizerPort: Number.parseInt(dockerJavinizerPort, 10) || 8765,
         },
       )
       setDockerStatus(status)
       if (status.amanePort >= 1024) setDockerAmanePort(String(status.amanePort))
       if (status.metaTubePort >= 1024) setDockerMetaTubePort(String(status.metaTubePort))
-      if (status.javinizerPort >= 1024) setDockerJavinizerPort(String(status.javinizerPort))
-      if (status.amaneRunning || status.metaTubeRunning || status.javinizerRunning) {
+      if (status.amaneRunning || status.metaTubeRunning) {
         const nextAmane: AmaneSettings = status.amaneRunning && status.amaneTokenReady
           ? { ...amane, enabled: true, baseUrl: status.amaneUrl, apiToken: status.amaneToken }
           : status.amaneRunning
@@ -1850,12 +1825,7 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
         const nextMetaTube: MetaTubeSettings = status.metaTubeRunning
           ? { ...metaTube, enabled: true, baseUrl: status.metaTubeUrl }
           : metaTube
-        const nextJavinizer: JavinizerSettings = status.javinizerRunning && status.javinizerTokenReady
-          ? { ...javinizer, enabled: true, baseUrl: status.javinizerUrl, apiToken: status.javinizerToken, apiTokenUpdateRequested: true }
-          : status.javinizerRunning
-            ? { ...javinizer, enabled: true, baseUrl: status.javinizerUrl }
-            : javinizer
-        const saved = await onApplyScraperPreset(nextAmane, nextMetaTube, nextJavinizer)
+        const saved = await onApplyScraperPreset(nextAmane, nextMetaTube)
         if (saved) {
           void refreshAmane()
           refreshDiagnostics()
@@ -1877,7 +1847,7 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
     if (action === 'remove') {
       const confirmed = await appConfirm({
         title: '移除本机同步容器',
-        message: '确认移除本机 Docker 同步容器（lmm-amane、lmm-metatube 与 lmm-javinizer）吗？数据目录与配置将保留，随时可重新一键启动。',
+        message: '确认移除本机 Docker 同步容器（lmm-amane 与 lmm-metatube）吗？数据目录与配置将保留，随时可重新一键启动。',
         confirmText: '移除容器',
         tone: 'warning',
       })
@@ -1890,13 +1860,11 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
       setDockerStatus(status)
       if (status.amanePort >= 1024) setDockerAmanePort(String(status.amanePort))
       if (status.metaTubePort >= 1024) setDockerMetaTubePort(String(status.metaTubePort))
-      if (status.javinizerPort >= 1024) setDockerJavinizerPort(String(status.javinizerPort))
       if (action === 'start' || action === 'restart') {
         const portsChanged = (status.switchedPorts?.length ?? 0) > 0
           || (status.amaneRunning && status.amaneUrl && status.amaneUrl !== amane.baseUrl)
           || (status.metaTubeRunning && status.metaTubeUrl && status.metaTubeUrl !== metaTube.baseUrl)
-          || (status.javinizerRunning && status.javinizerUrl && status.javinizerUrl !== javinizer.baseUrl)
-        const tokenUpdated = Boolean(status.amaneToken || (status.javinizerRunning && status.javinizerTokenReady && status.javinizerToken))
+        const tokenUpdated = Boolean(status.amaneToken)
         if (portsChanged || tokenUpdated) {
           const nextAmane: AmaneSettings = status.amaneToken
             ? { ...amane, enabled: true, baseUrl: status.amaneUrl, apiToken: status.amaneToken }
@@ -1906,12 +1874,7 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
           const nextMetaTube: MetaTubeSettings = status.metaTubeRunning
             ? { ...metaTube, enabled: true, baseUrl: status.metaTubeUrl }
             : metaTube
-          const nextJavinizer: JavinizerSettings = status.javinizerRunning && status.javinizerTokenReady && status.javinizerToken
-            ? { ...javinizer, enabled: true, baseUrl: status.javinizerUrl, apiToken: status.javinizerToken, apiTokenUpdateRequested: true }
-            : status.javinizerRunning
-              ? { ...javinizer, enabled: true, baseUrl: status.javinizerUrl }
-              : javinizer
-          await onApplyScraperPreset(nextAmane, nextMetaTube, nextJavinizer)
+          await onApplyScraperPreset(nextAmane, nextMetaTube)
         }
         void refreshAmane()
         refreshDiagnostics()
@@ -1938,7 +1901,7 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
       setDockerBusy(false)
     }
   }
-  const toggleDockerLogs = async (service: 'amane' | 'metatube' | 'javinizer') => {
+  const toggleDockerLogs = async (service: 'amane' | 'metatube') => {
     if (dockerLogsService === service) { setDockerLogsService(''); setDockerLogs(undefined); return }
     setDockerLogsService(service)
     setDockerLogsBusy(true)
@@ -1954,7 +1917,6 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
     if (!initialConfigureKey) return
     if (initialConfigureKey === 'Amane') setExpandedPlugin('amane')
     else if (initialConfigureKey === 'MetaTube') setExpandedPlugin('metatube')
-    else if (initialConfigureKey === 'Javinizer') setExpandedPlugin('javinizer')
     else if (initialConfigureKey === 'JavBus') setExpandedPlugin('javbus')
     else if (initialConfigureKey === 'FFmpeg') {
       void Promise.all([bridge.ffmpegSettings(), bridge.personDetectionStatus()])
@@ -2080,9 +2042,6 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
     scraperVersions?.metaTube?.status === 'update-available' && scraperVersions.metaTube.latestVersion
       ? `MetaTube v${scraperVersions.metaTube.latestVersion}`
       : '',
-    scraperVersions?.javinizer?.status === 'update-available' && scraperVersions.javinizer.latestVersion
-      ? `Javinizer-Go v${scraperVersions.javinizer.latestVersion}`
-      : '',
   ].filter(Boolean)
   const scraperUpdateSummary = scraperUpdateItems.join(' · ')
   const renderVersionBadge = (info?: ScraperServiceVersion) => {
@@ -2164,8 +2123,8 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
     {capabilities.canManageLocalDockerScrapers && (
       <SurfaceSection
         title="本机同步服务部署"
-        titleExtra={<HelpTip heading="本机 Docker 部署说明" title="仅 Windows 桌面端本机模式可用；Amane、MetaTube 与 Javinizer-Go 容器数据放在独立目录，与 LMM 媒体数据隔离。部署完成后自动回填服务地址、Amane 与 Javinizer API Token。" />}
-        description="通过 Docker Desktop 在独立目录运行 Amane、MetaTube 与 Javinizer-Go 三件套。"
+        titleExtra={<HelpTip heading="本机 Docker 部署说明" title="仅 Windows 桌面端本机模式可用；Amane 与 MetaTube 容器数据放在独立目录，与 LMM 媒体数据隔离。部署完成后自动回填服务地址与 Amane API Token。" />}
+        description="通过 Docker Desktop 在独立目录运行 Amane 与 MetaTube。"
         action={<Button size="small" variant="outlined" startIcon={<RefreshRoundedIcon/>} disabled={dockerBusy} onClick={refreshDockerScrapers}>{dockerBusy ? '检测中…' : '重新检测'}</Button>}
       >
         <Stack spacing={1.5}>
@@ -2179,12 +2138,7 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
               tone={dockerStatus?.metaTubeRunning ? 'success' : dockerStatus?.metaTubeExists ? 'warning' : 'neutral'}
               label={`MetaTube：${dockerStatus?.metaTubeRunning ? '运行中' : dockerStatus?.metaTubeStatus || '未部署'}`}
             />
-            <StatusBadge
-              tone={dockerStatus?.javinizerRunning ? 'success' : dockerStatus?.javinizerExists ? 'warning' : 'neutral'}
-              label={`Javinizer：${dockerStatus?.javinizerRunning ? '运行中' : dockerStatus?.javinizerStatus || '未部署'}`}
-            />
             {dockerStatus?.amaneTokenReady && <Chip size="small" color="success" variant="outlined" label="Amane Token 已就绪"/>}
-            {dockerStatus?.javinizerTokenReady && <Chip size="small" color="success" variant="outlined" label="Javinizer Token 已就绪"/>}
             {dockerStatus?.dockerVersion && <Chip size="small" variant="outlined" label={dockerStatus.dockerVersion}/>}
             {dockerStatus?.dockerDesktopInstalled && <Chip size="small" variant="outlined" label="Docker Desktop 已安装"/>}
             {dockerStatus?.dockerComposeAvailable && <Chip size="small" variant="outlined" label={`Compose ${dockerStatus.dockerComposeVersion || 'v2'}`}/>}
@@ -2238,16 +2192,16 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
               当前 Docker 缺少 Compose v2（`docker compose` 不可用）。请更新 Docker Desktop 后重新检测。
             </Alert>
           )}
-          {dockerStatus && !dockerStatus.composeExists && (dockerStatus.amaneExists || dockerStatus.metaTubeExists || dockerStatus.javinizerExists) && (
+          {dockerStatus && !dockerStatus.composeExists && (dockerStatus.amaneExists || dockerStatus.metaTubeExists) && (
             <Alert severity="info">
-              检测到本机已存在同名容器（lmm-amane、lmm-metatube 或 lmm-javinizer）；如需改由此处一键托管，请先在 Docker Desktop 移除旧容器。
+              检测到本机已存在同名容器（lmm-amane 或 lmm-metatube）；如需改由此处一键托管，请先在 Docker Desktop 移除旧容器。
             </Alert>
           )}
           {(dockerStatus?.switchedPorts?.length ?? 0) > 0 && (
             <Alert severity="warning">
               <Typography variant="body2" sx={{ fontWeight: 800 }}>已自动切换冲突端口</Typography>
               {dockerStatus!.switchedPorts.map(item => <Typography key={`${item.service}:${item.oldPort}:${item.newPort}`} variant="body2">
-                {item.service === 'amane' ? 'Amane' : item.service === 'metatube' ? 'MetaTube' : 'Javinizer'}：{item.oldPort} → {item.newPort}（{item.reason}）
+                {item.service === 'amane' ? 'Amane' : 'MetaTube'}：{item.oldPort} → {item.newPort}（{item.reason}）
               </Typography>)}
             </Alert>
           )}
@@ -2256,7 +2210,6 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
               <Typography variant="caption" color="text.secondary">本机镜像状态：</Typography>
               <StatusBadge tone={dockerStatus.amaneImageExists ? 'success' : 'warning'} label={dockerStatus.amaneImageExists ? 'Amane 镜像已就绪' : '缺少 Amane 镜像'}/>
               <StatusBadge tone={dockerStatus.metaTubeImageExists ? 'success' : 'warning'} label={dockerStatus.metaTubeImageExists ? 'MetaTube 镜像已就绪' : '缺少 MetaTube 镜像'}/>
-              <StatusBadge tone={dockerStatus.javinizerImageExists ? 'success' : 'warning'} label={dockerStatus.javinizerImageExists ? 'Javinizer-Go 镜像已就绪' : '缺少 Javinizer-Go 镜像'}/>
             </Stack>
           )}
           {dockerStatus?.dockerRunning && (dockerStatus.missingImages?.length ?? 0) > 0 && (
@@ -2267,12 +2220,11 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
               </Typography>
             </Alert>
           )}
-          {dockerStatus?.javinizerError && <Alert severity="error">Javinizer 诊断：{dockerStatus.javinizerError}</Alert>}
           {dockerError && <Alert severity="error">{dockerError}</Alert>}
           {dockerStatus?.message && !dockerError && dockerStatus.dockerInstalled && (
             <Typography variant="body2" color="text.secondary">{dockerStatus.message}</Typography>
           )}
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, minmax(0, 1fr))' }, gap: 1 }}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 1 }}>
             <TextField
               size="small"
               type="number"
@@ -2289,29 +2241,21 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
               disabled={dockerBusy}
               onChange={event => setDockerMetaTubePort(event.target.value)}
             />
-            <TextField
-              size="small"
-              type="number"
-              label="Javinizer 端口"
-              value={dockerJavinizerPort}
-              disabled={dockerBusy}
-              onChange={event => setDockerJavinizerPort(event.target.value)}
-            />
           </Box>
           <Stack spacing={0.5}>
             {dockerPortChecking && <Typography variant="caption" color="text.secondary">正在预检端口…</Typography>}
-            {dockerPortCheck && [dockerPortCheck.amane, dockerPortCheck.metaTube, dockerPortCheck.javinizer].map((check, index) => (
+            {dockerPortCheck && [dockerPortCheck.amane, dockerPortCheck.metaTube].map((check, index) => (
               <Typography key={`${check.port}:${index}`} variant="caption" sx={{ color: check.status === 'free' ? 'success.main' : 'error.main', fontWeight: check.status === 'free' ? 500 : 700 }}>
-                {index === 0 ? 'Amane' : index === 1 ? 'MetaTube' : 'Javinizer'} 端口 {check.port}：{check.status === 'free' ? '可用' : check.message}
+                {index === 0 ? 'Amane' : 'MetaTube'} 端口 {check.port}：{check.status === 'free' ? '可用' : check.message}
               </Typography>
             ))}
           </Stack>
           <Stack spacing={0.75}>
             <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
               <Typography variant="caption" color="text.secondary">查看容器最近日志：</Typography>
-              {(['amane', 'metatube', 'javinizer'] as const).map(service => (
+              {(['amane', 'metatube'] as const).map(service => (
                 <Button key={service} size="small" variant={dockerLogsService === service ? 'contained' : 'outlined'} disabled={dockerLogsBusy} onClick={() => void toggleDockerLogs(service)}>
-                  {service === 'amane' ? 'Amane' : service === 'metatube' ? 'MetaTube' : 'Javinizer'}
+                  {service === 'amane' ? 'Amane' : 'MetaTube'}
                 </Button>
               ))}
             </Stack>
@@ -2321,9 +2265,6 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
                   : null}
             </Paper>}
           </Stack>
-          <Alert severity="info">
-            容器网络已自动接入 LMM 统一代理中继（<code>{UNIFIED_CONTAINER_PROXY_RELAY_URL}</code>），自动跟随下方「外网刮削与更新代理」设置并实时热生效，无需单独填容器代理或开启代理软件的「允许局域网」。
-          </Alert>
           {dockerStatus?.composeExists && (dockerStatus.configuredProxy || '').trim() !== UNIFIED_CONTAINER_PROXY_RELAY_URL && (
             <Alert severity="warning">
               检测到当前本机同步容器仍使用旧版独立代理配置（{dockerStatus.configuredProxy || '未配置/直连'}）；建议点击下方「应用配置并重新部署」（或「启动」）切换为 LMM 统一代理中继，后续改代理无需再重建容器。
@@ -2331,15 +2272,13 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
           )}
           {(() => {
             const dockerDeployed = Boolean(dockerStatus?.composeExists)
-            const dockerAnyRunning = Boolean(dockerStatus?.amaneRunning || dockerStatus?.metaTubeRunning || dockerStatus?.javinizerRunning)
-            const dockerAllRunning = Boolean(dockerStatus?.amaneRunning && dockerStatus?.metaTubeRunning && dockerStatus?.javinizerRunning)
+            const dockerAnyRunning = Boolean(dockerStatus?.amaneRunning || dockerStatus?.metaTubeRunning)
+            const dockerAllRunning = Boolean(dockerStatus?.amaneRunning && dockerStatus?.metaTubeRunning)
             const dockerPortAmane = Number.parseInt(dockerAmanePort, 10) || 18086
             const dockerPortMeta = Number.parseInt(dockerMetaTubePort, 10) || 8080
-            const dockerPortJavinizer = Number.parseInt(dockerJavinizerPort, 10) || 8765
             const dockerConfigDirty = dockerDeployed && Boolean(dockerStatus) && (
               (dockerStatus!.amanePort >= 1024 && dockerPortAmane !== dockerStatus!.amanePort)
               || (dockerStatus!.metaTubePort >= 1024 && dockerPortMeta !== dockerStatus!.metaTubePort)
-              || (dockerStatus!.javinizerPort >= 1024 && dockerPortJavinizer !== dockerStatus!.javinizerPort)
               || (dockerStatus!.configuredProxy || '').trim() !== UNIFIED_CONTAINER_PROXY_RELAY_URL
             )
             return (
@@ -2399,8 +2338,8 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
     )}
     {!capabilities.canManageLocalDockerScrapers && fnosScraper?.supported && (
       <SurfaceSection
-        title="一键部署 NAS 同步服务（Amane + MetaTube + Javinizer）"
-        description="在 NAS 后台独立部署 Amane（多源同步）、MetaTube（备用同步）与 Javinizer-Go（多站聚合），与 LMM 主程序隔离，完成后自动回填地址与 Token。"
+        title="一键部署 NAS 同步服务（Amane + MetaTube）"
+        description="在 NAS 后台独立部署 Amane（多源同步）与 MetaTube（备用同步），与 LMM 主程序隔离，完成后自动回填地址与 Token。"
         action={<Button size="small" variant="outlined" startIcon={<RefreshRoundedIcon/>} disabled={fnosScraperBusy} onClick={() => refreshFnosScrapers(true)}>{fnosScraperBusy ? '刷新中…' : '刷新状态'}</Button>}
       >
         <Stack spacing={1.5}>
@@ -2418,48 +2357,38 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
               tone={fnosScraper.metaTubeRunning ? 'success' : fnosScraper.metaTubeExists ? 'warning' : 'neutral'}
               label={`MetaTube：${fnosScraper.metaTubeRunning ? '运行中' : fnosScraper.metaTubeStatus || '未创建'}`}
             />
-            <StatusBadge
-              tone={fnosScraper.javinizerRunning ? 'success' : fnosScraper.javinizerExists ? 'warning' : 'neutral'}
-              label={`Javinizer：${fnosScraper.javinizerRunning ? '运行中' : fnosScraper.javinizerStatus || '未创建'}`}
-            />
             {fnosScraper.amaneTokenReady && <Chip size="small" color="success" variant="outlined" label="Amane Token 已就绪"/>}
-            {fnosScraper.javinizerTokenReady && <Chip size="small" color="success" variant="outlined" label="Javinizer Token 已就绪"/>}
             {fnosScraper.hostLanIp && <Chip size="small" variant="outlined" label={`NAS IP：${fnosScraper.hostLanIp}`}/>}
             {scraperUpdateSummary && <Chip size="small" color="warning" label={`有新版可更新：${scraperUpdateSummary}`}/>}
           </Stack>
           {(() => {
             const missingImages = fnosScraper.dockerAvailable
               ? (fnosScraper.missingImages && fnosScraper.missingImages.length > 0
-                  ? fnosScraper.missingImages
+                  ? fnosScraper.missingImages.filter(name => name !== 'Javinizer')
                   : [
                       ...(fnosScraper.amaneImageExists === false ? ['Amane'] : []),
                       ...(fnosScraper.metaTubeImageExists === false ? ['MetaTube'] : []),
-                      ...(fnosScraper.javinizerImageExists === false ? ['Javinizer'] : []),
                     ])
               : []
             const missingContainers = fnosScraper.dockerAvailable && fnosScraper.composeExists
               ? [
                   ...(!fnosScraper.amaneExists ? ['Amane'] : []),
                   ...(!fnosScraper.metaTubeExists ? ['MetaTube'] : []),
-                  ...(!fnosScraper.javinizerExists ? ['Javinizer'] : []),
                 ]
               : []
-            const missingServices = fnosScraper.missingServices ?? []
-            const javinizerNeedsToken = Boolean(fnosScraper.javinizerRunning && !fnosScraper.javinizerTokenReady)
+            const missingServices = (fnosScraper.missingServices ?? []).filter(name => name !== 'Javinizer')
             const hasGap = fnosScraper.dockerAvailable && (
               missingImages.length > 0
               || (fnosScraper.composeExists && (
                 missingContainers.length > 0
                 || missingServices.length > 0
                 || Boolean(fnosScraper.composeOutdated)
-                || javinizerNeedsToken
               ))
             )
             if (!hasGap) return null
             const imageRefs: Record<string, string> = {
               Amane: 'ghcr.io/sqzw-x/amane:latest',
               MetaTube: 'ghcr.io/metatube-community/metatube-server:latest',
-              Javinizer: 'ghcr.io/javinizer/javinizer-go:latest',
             }
             const missingImageDetail = missingImages
               .map(name => imageRefs[name] ? `${name}（${imageRefs[name]}）` : name)
@@ -2474,13 +2403,8 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
                 {missingImages.length === 0 && (missingServices.length > 0 || missingContainers.length > 0 || fnosScraper.composeOutdated) && (
                   <>
                     检测到现有 NAS 同步配置或容器不完整
-                    {missingServices.length > 0 ? `（旧配置缺少服务：${missingServices.join('、')}）` : missingContainers.length > 0 ? `（未创建容器：${missingContainers.join('、')}）` : '（需要更新受信任网段或代理绕过配置）'}
+                    {missingServices.length > 0 ? `（旧配置缺少服务：${missingServices.join('、')}）` : missingContainers.length > 0 ? `（未创建容器：${missingContainers.join('、')}）` : '（需要更新代理绕过配置）'}
                     ，请点击下方「补齐并重新部署」创建并接入。
-                  </>
-                )}
-                {missingImages.length === 0 && missingServices.length === 0 && missingContainers.length === 0 && !fnosScraper.composeOutdated && javinizerNeedsToken && (
-                  <>
-                    Javinizer 容器已运行但尚未自动生成 API Token，请点击下方「补齐并重新部署」自动完成初始化与 Token 回填。
                   </>
                 )}
               </Alert>
@@ -2500,19 +2424,12 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
               ))}
             </Alert>
           )}
-          {fnosScraper.javinizerError && (
-            <Alert severity="error">
-              <Typography variant="body2" sx={{ fontWeight: 800 }}>Javinizer 容器诊断</Typography>
-              <Typography variant="body2">{fnosScraper.javinizerError}</Typography>
-              {(fnosScraper.javinizerDiagnostic || fnosScraper.javinizerError) && <Box component="pre" sx={{ m: 0, mt: 0.5, maxHeight: 160, overflow: 'auto', whiteSpace: 'pre-wrap', fontSize: '0.68rem', lineHeight: 1.35 }}>{fnosScraper.javinizerDiagnostic || fnosScraper.javinizerError}</Box>}
-            </Alert>
-          )}
-          {!fnosScraper.composeExists && (fnosScraper.amaneExists || fnosScraper.metaTubeExists || fnosScraper.javinizerExists) && (
+          {!fnosScraper.composeExists && (fnosScraper.amaneExists || fnosScraper.metaTubeExists) && (
             <Alert severity="info">
-              检测到宿主机已存在同名容器（lmm-amane / lmm-metatube / lmm-javinizer）；如需改由此处一键托管，请先在飞牛 Docker 移除旧容器。
+              检测到宿主机已存在同名容器（lmm-amane / lmm-metatube）；如需改由此处一键托管，请先在飞牛 Docker 移除旧容器。
             </Alert>
           )}
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, minmax(0, 1fr))' }, gap: 1 }}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 1 }}>
             <TextField
               size="small"
               type="number"
@@ -2529,18 +2446,7 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
               disabled={fnosScraperBusy || fnosScraper.state === 'running' || fnosScraper.state === 'queued'}
               onChange={event => setFnosMetaTubePort(event.target.value)}
             />
-            <TextField
-              size="small"
-              type="number"
-              label="Javinizer 对外端口"
-              value={fnosJavinizerPort}
-              disabled={fnosScraperBusy || fnosScraper.state === 'running' || fnosScraper.state === 'queued'}
-              onChange={event => setFnosJavinizerPort(event.target.value)}
-            />
           </Box>
-          <Alert severity="info">
-            NAS 同步容器自动通过 LMM 统一代理中继（<code>{UNIFIED_CONTAINER_PROXY_RELAY_URL}</code>）联网，保存下方「外网刮削与更新代理」后立即热生效，无需重复填写容器代理。
-          </Alert>
           {fnosScraper.composeExists && (fnosScraper.configuredProxy || '').trim() !== UNIFIED_CONTAINER_PROXY_RELAY_URL && (
             <Alert severity="warning">
               检测到当前已部署的同步容器仍使用旧版独立代理配置（{fnosScraper.configuredProxy || '未配置/直连'}）；建议点击下方「应用配置并重新部署」切换为 LMM 统一代理中继，后续改代理无需再重建容器。
@@ -2561,21 +2467,18 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
           {(() => {
             const fnosActionRunning = fnosScraperBusy || fnosScraper.state === 'queued' || fnosScraper.state === 'running'
             const fnosDeployed = fnosScraper.composeExists
-            const fnosAnyRunning = fnosScraper.amaneRunning || fnosScraper.metaTubeRunning || Boolean(fnosScraper.javinizerRunning)
-            const fnosAllRunning = fnosScraper.amaneRunning && fnosScraper.metaTubeRunning && Boolean(fnosScraper.javinizerRunning)
+            const fnosAnyRunning = fnosScraper.amaneRunning || fnosScraper.metaTubeRunning
+            const fnosAllRunning = fnosScraper.amaneRunning && fnosScraper.metaTubeRunning
             const fnosPortAmane = Number.parseInt(fnosAmanePort, 10) || 18086
             const fnosPortMeta = Number.parseInt(fnosMetaTubePort, 10) || 8080
-            const fnosPortJavinizer = Number.parseInt(fnosJavinizerPort, 10) || 8765
             const fnosConfigDirty = fnosDeployed && (
               (fnosScraper.amanePort >= 1024 && fnosPortAmane !== fnosScraper.amanePort)
               || (fnosScraper.metaTubePort >= 1024 && fnosPortMeta !== fnosScraper.metaTubePort)
-              || (Boolean(fnosScraper.javinizerPort) && fnosScraper.javinizerPort! >= 1024 && fnosPortJavinizer !== fnosScraper.javinizerPort)
               || (fnosScraper.configuredProxy || '').trim() !== UNIFIED_CONTAINER_PROXY_RELAY_URL
             )
-            const missingImagesCount = fnosScraper.missingImages?.length ?? 0
-            const missingContainers = fnosDeployed && fnosScraper.dockerAvailable && (!fnosScraper.amaneExists || !fnosScraper.metaTubeExists || !fnosScraper.javinizerExists)
-            const javinizerNeedsToken = Boolean(fnosScraper.javinizerRunning && !fnosScraper.javinizerTokenReady)
-            const fnosNeedsRepair = fnosDeployed && (Boolean(fnosScraper.composeOutdated) || missingImagesCount > 0 || missingContainers || javinizerNeedsToken)
+            const missingImagesCount = (fnosScraper.missingImages ?? []).filter(name => name !== 'Javinizer').length
+            const missingContainers = fnosDeployed && fnosScraper.dockerAvailable && (!fnosScraper.amaneExists || !fnosScraper.metaTubeExists)
+            const fnosNeedsRepair = fnosDeployed && (Boolean(fnosScraper.composeOutdated) || missingImagesCount > 0 || missingContainers)
             return (
               <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                 {(!fnosDeployed || fnosConfigDirty || fnosNeedsRepair) && (
@@ -2627,17 +2530,17 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
     )}
     {!capabilities.canManageLocalDockerScrapers && fnosScraper !== undefined && !fnosScraper.supported && (
       <SurfaceSection
-        title="NAS 独立部署同步服务模板（Amane + MetaTube + Javinizer）"
+        title="NAS 独立部署同步服务模板（Amane + MetaTube）"
         description="如果你使用群晖 / 绿联 / 威联通等通用 NAS，或希望手工管理容器，可按下方模板在 Docker Compose 新建独立项目「lmm-scraper」。"
       >
         <Stack spacing={1.5}>
           <Paper variant="outlined" sx={{ p: 1.25, borderRadius: 2, bgcolor: 'action.hover' }}>
             <Typography variant="caption" color="text.secondary" component="div">
               • <strong>推荐项目名称：</strong>「lmm-scraper」（与 LMM 主程序完全独立，互不影响）。<br/>
-              • <strong>Amane（默认端口 18086）</strong>：多源增强同步 · <strong>MetaTube（默认端口 8080）</strong>：备用同步源 · <strong>Javinizer-Go（默认端口 8765）</strong>：多站聚合。
+              • <strong>Amane（默认端口 18086）</strong>：多源增强同步 · <strong>MetaTube（默认端口 8080）</strong>：备用同步源。
             </Typography>
           </Paper>
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(4, minmax(0, 1fr))' }, gap: 1 }}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, minmax(0, 1fr))' }, gap: 1 }}>
             <TextField
               size="small"
               label="Amane 端口"
@@ -2651,13 +2554,6 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
               type="number"
               value={composeMetaTubePort}
               onChange={event => setComposeMetaTubePort(event.target.value)}
-            />
-            <TextField
-              size="small"
-              label="Javinizer 端口"
-              type="number"
-              value={composeJavinizerPort}
-              onChange={event => setComposeJavinizerPort(event.target.value)}
             />
             <TextField
               size="small"
@@ -2692,7 +2588,7 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
             />
           )}
           <Typography variant="caption" color="text.secondary">
-            使用方法：在 NAS Docker「Compose」新建项目（项目名称建议填「lmm-scraper」）粘贴模板或导入下载的 docker-compose.yml 启动；Amane Token 保存在项目目录下的 {normalizedComposeDataDir}/amane-data/token 文件中，回到下方填入 http://&lt;NAS_IP&gt;:{composeAmanePort || '18086'}/、Token、http://&lt;NAS_IP&gt;:{composeMetaTubePort || '8080'}/ 与 http://&lt;NAS_IP&gt;:{composeJavinizerPort || '8765'}/ 并测试保存即可。
+            使用方法：在 NAS Docker「Compose」新建项目（项目名称建议填「lmm-scraper」）粘贴模板或导入下载的 docker-compose.yml 启动；Amane Token 保存在项目目录下的 {normalizedComposeDataDir}/amane-data/token 文件中，回到下方填入 http://&lt;NAS_IP&gt;:{composeAmanePort || '18086'}/、Token 与 http://&lt;NAS_IP&gt;:{composeMetaTubePort || '8080'}/ 并测试保存即可。
           </Typography>
         </Stack>
       </SurfaceSection>
@@ -2789,54 +2685,6 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
             <Button size="small" variant="text" onClick={() => openExternalLink('https://github.com/metatube-community/metatube-sdk-go')}>打开 MetaTube 项目页</Button>
           </Stack>
         </PluginRow>
-        {(() => {
-          const baseStatus = javinizer.enabled ? statusFor('Javinizer', Boolean(javinizer.baseUrl.trim())) : '未启用'
-          const javinizerStatusLabel = baseStatus === '已连接' && javinizer.apiToken.trim()
-            ? '已连接并认证'
-            : baseStatus === '认证失败' && !javinizer.apiToken.trim()
-              ? '未配置密钥'
-              : baseStatus
-          return (
-        <PluginRow title="Javinizer-Go 同步服务" description="多站聚合：影片元数据、演员、封面与预览图补充。" status={javinizerStatusLabel} tone={javinizer.enabled ? statusTone(javinizerStatusLabel) : 'neutral'} versionBadge={renderVersionBadge(scraperVersions?.javinizer)} enabled={javinizer.enabled} onEnabledChange={enabled => setJavinizer({ ...javinizer, enabled })} expanded={expandedPlugin === 'javinizer'} onToggle={() => setExpandedPlugin(expandedPlugin === 'javinizer' ? '' : 'javinizer')} onSave={onSave} actions={<Button size="small" variant="outlined" onClick={() => updateTestResult('Javinizer', bridge.testJavinizer(javinizer))}>测试同步</Button>}>
-          <TextField size="small" fullWidth label="Javinizer 服务地址" placeholder="http://127.0.0.1:8765/" helperText="支持上方飞牛 NAS 一键部署自动接入，也可填写本机或局域网 self-hosted javinizer-go 容器地址（默认端口 8765）。" value={javinizer.baseUrl} onChange={event => setJavinizer({ ...javinizer, baseUrl: event.target.value })}/>
-          <TextField
-            size="small"
-            fullWidth
-            label="API Token"
-            type={showJavinizerToken ? 'text' : 'password'}
-            autoComplete="new-password"
-            helperText="一键部署会自动初始化并填入；如为手动部署，可在容器终端执行 javinizer token create 获取。修改或清空后保存会替换或清除已保存的值。"
-            value={javinizer.apiToken}
-            onChange={event => setJavinizer({ ...javinizer, apiToken: event.target.value, apiTokenUpdateRequested: true })}
-            slotProps={{
-              input: {
-                endAdornment: (
-                  <InputAdornment position="end">
-                    <Tooltip title={showJavinizerToken ? '隐藏 API Token' : '查看明文'}>
-                      <IconButton
-                        size="small"
-                        aria-label="显示或隐藏 Javinizer API Token"
-                        onClick={() => setShowJavinizerToken(value => !value)}
-                      >
-                        {showJavinizerToken ? <VisibilityOffRoundedIcon fontSize="small"/> : <VisibilityRoundedIcon fontSize="small"/>}
-                      </IconButton>
-                    </Tooltip>
-                  </InputAdornment>
-                ),
-              },
-            }}
-          />
-          {javinizer.apiToken && (
-            <Button size="small" variant="text" color="warning" sx={{ alignSelf: 'flex-start' }} onClick={() => setJavinizer({ ...javinizer, apiToken: '', apiTokenUpdateRequested: true })}>
-              清除已保存 Token
-            </Button>
-          )}
-          <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-            <Button size="small" variant="text" onClick={() => openExternalLink('https://github.com/javinizer/javinizer-go')}>打开 Javinizer-Go 项目页</Button>
-          </Stack>
-        </PluginRow>
-          )
-        })()}
         <PluginRow title="JavBus 在线数据源" description="内置直连：影片标题、导演、系列与封面补充。" status={statusFor('JavBus', Boolean((javBus.baseUrl || 'https://www.javbus.com/').trim()))} tone={statusTone(statusFor('JavBus', Boolean((javBus.baseUrl || 'https://www.javbus.com/').trim())))} enabled={javBus.enabled} onEnabledChange={enabled => setJavBus({ ...javBus, enabled })} expanded={expandedPlugin === 'javbus'} onToggle={() => setExpandedPlugin(expandedPlugin === 'javbus' ? '' : 'javbus')} onSave={onSave} actions={<Button size="small" variant="outlined" onClick={() => updateTestResult('JavBus', bridge.testJavBus(javBus))}>测试搜索</Button>}>
           <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
             <Typography variant="caption" color="text.secondary">内置直连来源，无需额外下载服务或放入插件目录。</Typography>
@@ -2896,21 +2744,6 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
             <Button size="small" variant="outlined" onClick={() => openExternalLink(javBus.baseUrl || 'https://www.javbus.com/')}>打开网站</Button>
           </Stack>
         </PluginRow>
-        {wikipediaJp && setWikipediaJp && (
-          <PluginRow
-            showSettingsButton={false}
-            title="Wikipedia JP 日文维基百科（演员资料兜底）"
-            description="内置直连兜底：当 Amane / MetaTube 未补齐演员生日、身高、罩杯、三围或简介时自动补充。"
-            status={wikipediaJp.enabled ? '已启用（兜底）' : '未启用'}
-            tone={wikipediaJp.enabled ? 'success' : 'neutral'}
-            enabled={wikipediaJp.enabled}
-            onEnabledChange={enabled => setWikipediaJp({ ...wikipediaJp, enabled })}
-            expanded={false}
-            onToggle={() => undefined}
-          >
-            <></>
-          </PluginRow>
-        )}
       </Stack>
     </SurfaceSection>
     <Dialog open={cookieDialogOpen} onClose={() => setCookieDialogOpen(false)} fullWidth maxWidth="md">
@@ -3055,7 +2888,7 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
     </Dialog>
     <SurfaceSection
       title="外网刮削与更新代理"
-      titleExtra={<HelpTip heading="自动网络与统一代理说明" title={'• 默认「自动（推荐）」模式无需手填，按顺序自动选择：1) 直连能通就直连（兼容 TUN / 旁路由 / 海外）→ 2) 系统代理 / 环境变量 → 3) 已填备用代理 → 4) 自动扫描本机常用代理端口并填入。\n• 这是全软件唯一的代理配置入口，同时作用于本机刮削、图片下载、软件更新，以及通过 LMM 内置中继（47839 端口）联网的 Amane / MetaTube / Javinizer 容器，实时热生效，无需开启「允许局域网」。\n• 只有代理跑在局域网另一台独立设备（或自定义冷门端口/需账密）时才需填写地址；仅支持 http:// 或 https://（不支持 socks5://）。\n• 本机、局域网及国内主流网盘默认直连；「直连排除域名」用于补充必须直连的外网域名。'} />}
+      titleExtra={<HelpTip heading="自动网络与统一代理说明" title={'• 默认「自动（推荐）」模式无需手填，按顺序自动选择：1) 直连能通就直连（兼容 TUN / 旁路由 / 海外）→ 2) 系统代理 / 环境变量 → 3) 已填备用代理 → 4) 自动扫描本机常用代理端口并填入。\n• 这是全软件唯一的代理配置入口，同时作用于本机刮削、图片下载、软件更新，以及通过 LMM 内置中继（47839 端口）联网的 Amane / MetaTube 容器，实时热生效，无需开启「允许局域网」。\n• 只有代理跑在局域网另一台独立设备（或自定义冷门端口/需账密）时才需填写地址；仅支持 http:// 或 https://（不支持 socks5://）。\n• 本机、局域网及国内主流网盘默认直连；「直连排除域名」用于补充必须直连的外网域名。'} />}
       description="默认全自动探测（直连 → 系统代理 → 备用地址 → 自动查找本机端口），统一作用于本机与同步容器。"
     >
       <Stack spacing={1.5}>
@@ -3106,7 +2939,7 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
                 onClick={() => void runAutoNetworkDetect(true)}
                 sx={{ whiteSpace: 'nowrap', flexShrink: 0 }}
               >
-                {autoNetworkBusy ? '检测中…' : '自动检测网络'}
+                {autoNetworkBusy ? '检测中…' : '检测代理网络'}
               </Button>
             </Stack>
             {autoNetworkStatus && autoNetworkStatus.steps.length > 0 && (
@@ -3125,14 +2958,53 @@ function PluginsSection({ amane, setAmane, metaTube, setMetaTube, javinizer, set
             )}
           </Stack>
         </Paper>
-        <TextField
-          size="small"
-          label="直连排除域名（可选）"
-          placeholder="example.com, media.example.net"
-          value={network.directBypassDomains ?? ''}
-          onChange={event => setProviderNetwork({ ...network, directBypassDomains: event.target.value })}
-          helperText="逗号或换行分隔；命中域名始终直连，不走本页代理。"
-        />
+        {(() => {
+          const bypassCount = (network.directBypassDomains ?? '')
+            .split(/[,\n]+/)
+            .map(item => item.trim())
+            .filter(Boolean).length
+          return (
+            <Box>
+              <ButtonBase
+                onClick={() => setBypassDomainsOpen(open => !open)}
+                sx={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 0.5,
+                  px: 0.5,
+                  py: 0.25,
+                  borderRadius: 1,
+                  color: 'text.secondary',
+                  '&:hover': { color: 'text.primary', bgcolor: 'action.hover' },
+                }}
+              >
+                <ChevronRightRoundedIcon
+                  sx={{
+                    fontSize: 18,
+                    transition: 'transform 150ms ease',
+                    transform: bypassDomainsOpen ? 'rotate(90deg)' : 'rotate(0deg)',
+                  }}
+                />
+                <Typography variant="caption" sx={{ fontWeight: 600 }}>
+                  直连排除域名（可选）{bypassCount > 0 ? ` · 已填 ${bypassCount} 项` : ''}
+                </Typography>
+              </ButtonBase>
+              <Collapse in={bypassDomainsOpen} unmountOnExit>
+                <Box sx={{ mt: 1 }}>
+                  <TextField
+                    size="small"
+                    fullWidth
+                    label="直连排除域名（可选）"
+                    placeholder="example.com, media.example.net"
+                    value={network.directBypassDomains ?? ''}
+                    onChange={event => setProviderNetwork({ ...network, directBypassDomains: event.target.value })}
+                    helperText="逗号或换行分隔；命中域名始终直连，不走本页代理。"
+                  />
+                </Box>
+              </Collapse>
+            </Box>
+          )
+        })()}
       </Stack>
     </SurfaceSection>
     {diagnosticsError && <Alert severity="warning">{diagnosticsError}</Alert>}
@@ -4548,7 +4420,9 @@ function RenameSettingsSection({ value, setValue }: { value: RenameSettings; set
   }
 
   const sep = value.informationSeparator || '+'
-  const codedPreview = renderRenamePreview(value.template, sep, {})
+  const preserveCodeSuffix = value.preserveCodeSuffix ?? true
+  const sampleCodedVid = preserveCodeSuffix ? 'IPZZ-354-C' : 'IPZZ-354'
+  const codedPreview = renderRenamePreview(value.template, sep, { '{VID}': sampleCodedVid })
   const uncodedHasRating = uncodedTemplate.includes('{Rating}')
   const uncodedPreview = renderRenamePreview(uncodedTemplate, sep, {
     '{VID}': '',
@@ -4575,16 +4449,28 @@ function RenameSettingsSection({ value, setValue }: { value: RenameSettings; set
       titleExtra={<HelpTip heading="调整方式" title="点击下方按钮增删字段，可通过拖动芯片或点左右箭头自由调整顺序。" />}
       description="识别出标准番号的影片使用本模板。"
     >
-      <RenameTemplateEditor
-        label="有番号重命名规则"
-        template={value.template}
-        separator={sep}
-        tokens={codedRenameTokens}
-        inputRef={codedInputRef}
-        onChange={(template) => setValue({ ...value, template })}
-        previewLabel="有番号改名预览"
-        previewValue={`${codedPreview || 'IPZZ-354'}.mp4`}
-      />
+      <Stack spacing={1.5}>
+        <SettingRow
+          label="重命名保留番号版本后缀"
+          description="保留原文件名中的 -C / -UC / -U / -LTX / -UMR / -LEAK 等版本标记；关闭后仅保留纯净番号（分集 -cd1 / -part1 始终保留防撞车）。"
+          control={
+            <SettingSwitch
+              checked={preserveCodeSuffix}
+              onChange={event => setValue({ ...value, preserveCodeSuffix: event.target.checked })}
+            />
+          }
+        />
+        <RenameTemplateEditor
+          label="有番号重命名规则"
+          template={value.template}
+          separator={sep}
+          tokens={codedRenameTokens}
+          inputRef={codedInputRef}
+          onChange={(template) => setValue({ ...value, template })}
+          previewLabel="有番号改名预览"
+          previewValue={`${codedPreview || sampleCodedVid}.mp4`}
+        />
+      </Stack>
     </SurfaceSection>
 
     <SurfaceSection

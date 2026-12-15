@@ -1,7 +1,6 @@
 export interface ScraperComposeTemplateOptions {
   amanePort?: number
   metaTubePort?: number
-  javinizerPort?: number
   proxyUrl?: string
   dataDir?: string
 }
@@ -27,22 +26,11 @@ function normalizeProxy(value: string | undefined): string {
 export function buildScraperComposeYaml(options: ScraperComposeTemplateOptions = {}): string {
   const amanePort = normalizePort(options.amanePort, 18086)
   const metaTubePort = normalizePort(options.metaTubePort, 8080)
-  const javinizerPort = normalizePort(options.javinizerPort, 8765)
   const proxy = normalizeProxy(options.proxyUrl)
   const dataDir = (options.dataDir ?? './scraper-data').trim().replace(/[\\/]+$/, '') || './scraper-data'
   // YAML double-quoted scalar; JSON escaping keeps Windows backslashes,
   // Chinese characters, spaces and colons safe.
   const yamlQuote = (value: string) => JSON.stringify(value)
-
-  const javinizerOrigins = Array.from(
-    new Set([
-      'http://localhost:8765',
-      'http://127.0.0.1:8765',
-      `http://localhost:${javinizerPort}`,
-      `http://127.0.0.1:${javinizerPort}`,
-      `http://host.docker.internal:${javinizerPort}`,
-    ]),
-  ).join(',')
 
   const proxyLines = proxy
     ? [
@@ -107,35 +95,6 @@ export function buildScraperComposeYaml(options: ScraperComposeTemplateOptions =
     '      timeout: 5s',
     '      retries: 6',
     '      start_period: 20s',
-    '',
-    '  javinizer:',
-    '    image: ghcr.io/javinizer/javinizer-go:latest',
-    '    container_name: lmm-javinizer',
-    '    restart: unless-stopped',
-    '    labels:',
-    '      lmm.managed: "true"',
-    '    ports:',
-    `      - "${javinizerPort}:8765"`,
-    '    environment:',
-    '      JAVINIZER_HOME: /javinizer',
-    '      JAVINIZER_CONFIG: /javinizer/config.yaml',
-    '      JAVINIZER_DB: /javinizer/javinizer.db',
-    '      JAVINIZER_LOG_DIR: /javinizer/logs',
-    '      JAVINIZER_TEMP_DIR: /javinizer/temp',
-    '      JAVINIZER_SETUP_TRUSTED_CIDRS: "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,::1/128,fc00::/7,fe80::/10"',
-    `      JAVINIZER_INIT_ALLOWED_ORIGINS: "${javinizerOrigins}"`,
-    ...proxyLines,
-    '      TZ: Asia/Shanghai',
-    '    extra_hosts:',
-    '      - "host.docker.internal:host-gateway"',
-    '    volumes:',
-    `      - ${yamlQuote(`${dataDir}/javinizer-data:/javinizer`)}`,
-    '    healthcheck:',
-    '      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8765/health >/dev/null || exit 1"]',
-    '      interval: 15s',
-    '      timeout: 5s',
-    '      retries: 10',
-    '      start_period: 60s',
     '',
   ].join('\n')
 }

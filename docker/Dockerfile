@@ -21,12 +21,14 @@ RUN dotnet publish backend/LocalMediaManager.Migration/LocalMediaManager.Migrati
 FROM runtime AS final
 ARG SOURCE_REVISION=unknown
 ARG RELEASE_VERSION=unknown
+ARG DEV_BUILD_TAG=""
 ARG LMM_RUNTIME_LOCK=debian-bookworm-ffmpeg-20261028
 LABEL org.opencontainers.image.source="https://github.com/xiaoxuan19911030-commits/LocalMediaManager" \
       org.opencontainers.image.revision=$SOURCE_REVISION \
       org.opencontainers.image.version=$RELEASE_VERSION \
       org.opencontainers.image.base.version=$LMM_RUNTIME_LOCK
-ENV LMM_SOURCE_REVISION=$SOURCE_REVISION
+ENV LMM_SOURCE_REVISION=$SOURCE_REVISION \
+    LMM_DEV_BUILD_TAG=$DEV_BUILD_TAG
 WORKDIR /app
 COPY --from=build /out/ ./
 COPY --from=build /migration/ /migration/

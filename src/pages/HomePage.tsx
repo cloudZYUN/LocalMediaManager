@@ -881,7 +881,7 @@ export default function HomePage() {
       <Paper variant="outlined" sx={{ p: { xs: 2, md: 2.75 }, borderRadius: 3 }}>
         <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ alignItems: { xs: 'stretch', md: 'center' }, justifyContent: 'space-between' }}>
           <Box>
-            <Typography variant="overline" color="primary.main" sx={{ fontWeight: 850 }}>Dashboard</Typography>
+            <Typography variant="overline" color="primary.main" sx={{ fontWeight: 850 }}>总览</Typography>
             <Typography variant="h4" sx={{ fontWeight: 900, fontSize: { xs: '1.5rem', md: '2.125rem' } }}>媒体库总览</Typography>
             <Typography color="text.secondary" sx={{ mt: .75 }}>集中查看影片、资料状态与需要处理的问题。</Typography>
           </Box>
@@ -905,7 +905,7 @@ export default function HomePage() {
       </Box>
       </SurfaceSection></Box>
       <Box sx={{ gridArea: 'materials', height: '100%', '& > .MuiPaper-root': { height: '100%' } }}><SurfaceSection
-        title="资料状态"
+        title="标准媒体库资料状态"
         description={`覆盖率分母：标准库 ${dashboardView.standardMovieCount} 部`}
         action={
           <Tooltip title={`检测项 ${enabledRuleFields.length}/${ALL_METADATA_HEALTH_FIELDS.length}`}>
