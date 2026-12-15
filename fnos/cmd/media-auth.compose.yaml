@@ -17,7 +17,7 @@ name: localmediamanager
 
 services:
   localmediamanager-server:
-    image: ghcr.io/xiaoxuan19911030-commits/localmediamanager-server:3.6.5
+    image: ghcr.io/xiaoxuan19911030-commits/localmediamanager-server:3.6.6
     pull_policy: never
     restart: unless-stopped
     stop_grace_period: 30s
@@ -76,7 +76,7 @@ services:
       start_period: 20s
 
   localmediamanager-gateway-proxy:
-    image: ghcr.io/xiaoxuan19911030-commits/localmediamanager-gateway:3.6.5
+    image: ghcr.io/xiaoxuan19911030-commits/localmediamanager-gateway:3.6.6
     pull_policy: never
     restart: unless-stopped
     expose:
@@ -105,7 +105,7 @@ services:
       start_period: 5s
 
   localmediamanager-remote-edge:
-    image: ghcr.io/xiaoxuan19911030-commits/localmediamanager-remote-edge:3.6.5
+    image: ghcr.io/xiaoxuan19911030-commits/localmediamanager-remote-edge:3.6.6
     pull_policy: never
     restart: unless-stopped
     stop_grace_period: 15s
