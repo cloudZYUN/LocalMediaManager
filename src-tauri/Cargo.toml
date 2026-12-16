@@ -1,6 +1,6 @@
 [package]
 name = "local-media-manager"
-version = "3.6.6"
+version = "3.6.7"
 description = "Local Media Manager desktop application"
 authors = ["Local Media Manager contributors"]
 license = "GPL-3.0-only"
