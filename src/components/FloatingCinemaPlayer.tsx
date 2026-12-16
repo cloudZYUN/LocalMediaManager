@@ -349,9 +349,23 @@ export function FloatingCinemaPlayer({
     }
   }, [clearLoadingDebounce, playback.durationSeconds, playback.url, syncTimelineDom])
 
+  const isDiscImage = playback.extension?.trim().toLowerCase().replace(/^\./, '') === 'iso'
+  const isoHasServerHls = Boolean(
+    isDiscImage
+    && ((streamMode === 'auto-hls' && playback.hlsUrl)
+      || ((streamMode === 'auto-fallback-hls' || streamMode === 'manual-deinterlace-hls') && playback.transcodeHlsUrl)
+      || (playback.hlsUrl && playback.playbackMode && playback.playbackMode !== 'direct')),
+  )
+
   useEffect(() => {
     const video = videoRef.current
     if (!video || !activeVideoSrc) return
+    if (isDiscImage && !isoHasServerHls) {
+      clearLoadingDebounce()
+      setPaused(true)
+      onPlayerError(playback.repairReason || '当前 ISO 光盘镜像无法自动拆流（可能为加密盘或网盘只读镜像）；请点击「改用本地播放器打开 / 外部打开」使用 PotPlayer、VLC 等外部播放器播放。')
+      return
+    }
     const hlsActive = isHlsMode && Boolean(
       (streamMode === 'auto-hls' && playback.hlsUrl)
       || ((streamMode === 'auto-fallback-hls' || streamMode === 'manual-deinterlace-hls') && playback.transcodeHlsUrl),
@@ -1033,6 +1047,11 @@ export function FloatingCinemaPlayer({
   }
 
   const formatVideoError = (video: HTMLVideoElement | null) => {
+    if (isDiscImage) {
+      return isoHasServerHls
+        ? 'ISO 服务端拆流转码未能启动或已中断，请点击重试或点击「改用本地播放器打开 / 外部打开」使用 PotPlayer、VLC 播放。'
+        : (playback.repairReason || '当前 ISO 光盘镜像无法自动拆流（可能为加密盘或网盘只读镜像）；请点击「改用本地播放器打开 / 外部打开」使用 PotPlayer、VLC 等外部播放器播放。')
+    }
     const code = video?.error?.code
     if (code === 1) return '视频加载被中止，请点击重试。'
     if (code === 2) return '网络或连接中断，请检查网络后点击重试。'
@@ -1638,6 +1657,10 @@ export function FloatingCinemaPlayer({
           <Alert
             severity="warning"
             onClose={() => onPlayerError('')}
+            sx={{
+              alignItems: 'flex-start',
+              '& .MuiAlert-message': { minWidth: 0, overflowWrap: 'anywhere', wordBreak: 'break-word', whiteSpace: 'normal' },
+            }}
             action={
               <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
                 <Button

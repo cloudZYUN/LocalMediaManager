@@ -15,6 +15,7 @@ import EventAvailableRoundedIcon from '@mui/icons-material/EventAvailableRounded
 import ExpandLessRoundedIcon from '@mui/icons-material/ExpandLessRounded'
 import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded'
 import FitnessCenterRoundedIcon from '@mui/icons-material/FitnessCenterRounded'
+import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined'
 import LinkOffRoundedIcon from '@mui/icons-material/LinkOffRounded'
 import LinkRoundedIcon from '@mui/icons-material/LinkRounded'
 import LocalOfferRoundedIcon from '@mui/icons-material/LocalOfferRounded'
@@ -30,6 +31,7 @@ import StarRoundedIcon from '@mui/icons-material/StarRounded'
 import StraightenRoundedIcon from '@mui/icons-material/StraightenRounded'
 import {
   Alert,
+  Autocomplete,
   Box,
   Button,
   Card,
@@ -74,7 +76,7 @@ import { bridge, isUserStateOrPlaybackPath, LMM_DATA_CHANGED_EVENT, LMM_DELETION
 import { showToast } from '@/services/toast'
 import { commitActorAvatarSelection, pickActorAvatarForCrop, type PendingActorAvatarSelection } from '@/services/imageReplacement'
 import { actorAvatarUrl, invalidateActorAvatar, invalidateImageResource, prefetchMovieImageTickets } from '@/services/imageResources'
-import type { ActorCategory, ActorDetail, ActorProfileCandidate, ActorProfileFieldSource, EntityCard, MediaItem } from '@/types/media'
+import type { ActorCategory, ActorDetail, ActorProfileCandidate, ActorProfileFieldSource, EntityCard, LibraryFolderOption, MediaItem } from '@/types/media'
 import { copyTextToClipboard } from '@/utils/clipboard'
 import { localizeMetadataText } from '@/utils/metadataTermLabels'
 
@@ -295,6 +297,9 @@ function ActorEditDialog({
   const [categories, setCategories] = useState<ActorCategory[]>([])
   const [lockOverrides, setLockOverrides] = useState<Record<string, boolean>>({})
   const [autoLinkMatched, setAutoLinkMatched] = useState(false)
+  const [libraryFolders, setLibraryFolders] = useState<LibraryFolderOption[]>([])
+  const [foldersLoading, setFoldersLoading] = useState(false)
+  const [selectedFolders, setSelectedFolders] = useState<LibraryFolderOption[]>([])
   const [savingEdit, setSavingEdit] = useState(false)
   const [localError, setLocalError] = useState('')
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false)
@@ -321,6 +326,7 @@ function ActorEditDialog({
     setEditCategoryId(source.categoryId ? String(source.categoryId) : '')
     setLockOverrides({})
     setAutoLinkMatched(false)
+    setSelectedFolders([])
     setLocalError('')
   }
 
@@ -332,6 +338,11 @@ function ActorEditDialog({
     bridge.actorGroups()
       .then((groups) => { if (active) setCategories(groups) })
       .catch(() => { /* Category move stays optional if groups fail to load */ })
+    setFoldersLoading(true)
+    bridge.actorLibraryFolders('', 400)
+      .then((folders) => { if (active) setLibraryFolders(folders) })
+      .catch(() => { if (active) setLibraryFolders([]) })
+      .finally(() => { if (active) setFoldersLoading(false) })
     return () => { active = false }
   }, [actor, open])
 
@@ -358,6 +369,7 @@ function ActorEditDialog({
     if (editSourceUrl.trim() !== (actor.sourceUrl?.trim() || '')) changed.push('来源页')
     if (editDescription.trim() !== (actor.description?.trim() || '')) changed.push('简介')
     if (editCategoryId !== (actor.categoryId ? String(actor.categoryId) : '')) changed.push('所属分类')
+    if (selectedFolders.length > 0) changed.push('指定文件夹')
     if (Object.keys(lockOverrides).length > 0) changed.push('字段保护锁')
     return changed
   }, [
@@ -377,6 +389,7 @@ function ActorEditDialog({
     editName,
     editSourceUrl,
     lockOverrides,
+    selectedFolders,
   ])
 
   const markEditedField = (field: string, isNowEmpty: boolean) => {
@@ -485,13 +498,20 @@ function ActorEditDialog({
         await bridge.moveActorCategory(actor.id, Number(editCategoryId))
       }
 
-      let linkedMessage: string | undefined
+      const linkedMessages: string[] = []
       let linkedCount = 0
+      if (selectedFolders.length > 0) {
+        const folderBindings = selectedFolders.map(item => ({ libraryId: item.libraryId, folderPath: item.folderPath }))
+        const folderRes = await bridge.linkActorFolders(actor.id, folderBindings)
+        if (folderRes.message) linkedMessages.push(folderRes.message)
+        linkedCount += folderRes.linkedCount
+      }
       if (autoLinkMatched) {
         const linkRes = await bridge.linkActorMatchedMovies(actor.id)
-        linkedMessage = linkRes.message
-        linkedCount = linkRes.linkedCount
+        if (linkRes.message) linkedMessages.push(linkRes.message)
+        linkedCount += linkRes.linkedCount
       }
+      const linkedMessage = linkedMessages.length > 0 ? linkedMessages.join(' ') : undefined
       const refreshed = await bridge.actor(actor.id)
       onClose()
       onSaved(refreshed, linkedMessage, linkedCount)
@@ -995,6 +1015,45 @@ function ActorEditDialog({
                       setEditDescription(e.target.value)
                       markEditedField('Description', !e.target.value.trim())
                     }}
+                  />
+                </Stack>
+              </Paper>
+
+              {/* Section 4: Bind Library Folders */}
+              <Paper variant="outlined" sx={{ p: 2, borderRadius: 2.5 }}>
+                <Stack spacing={1.25}>
+                  <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
+                    <FolderOutlinedIcon fontSize="small" color="primary" />
+                    <Typography variant="subtitle2" sx={{ fontWeight: 750 }}>4. 指定媒体库内文件夹（可选）</Typography>
+                  </Stack>
+                  <Alert severity="info" sx={{ py: 0.25 }}>
+                    仅支持选择<strong>已添加媒体库内</strong>的文件夹；保存后将自动把所选文件夹及其子目录下的影片关联为该演员（不会解除已关联的影片）。
+                  </Alert>
+                  <Autocomplete<LibraryFolderOption, true, false, false>
+                    multiple
+                    size="small"
+                    loading={foldersLoading}
+                    options={libraryFolders}
+                    value={selectedFolders}
+                    onChange={(_, value) => setSelectedFolders(value)}
+                    isOptionEqualToValue={(a, b) => a.folderPath === b.folderPath && a.libraryId === b.libraryId}
+                    getOptionLabel={(option) => `${option.displayPath}（${option.movieCount} 部）`}
+                    noOptionsText={foldersLoading ? '正在读取媒体库文件夹…' : '未找到已扫描的媒体库文件夹'}
+                    renderInput={(params) => (
+                      <TextField
+                        {...params}
+                        label="选择媒体库内文件夹"
+                        placeholder="搜索媒体库名或文件夹名…"
+                      />
+                    )}
+                    renderOption={(props, option) => (
+                      <li {...props} key={`${option.libraryId}:${option.folderPath}`}>
+                        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: 1, minWidth: 0 }}>
+                          <Typography variant="body2" noWrap title={option.folderPath}>{option.displayPath}</Typography>
+                          <Chip size="small" label={`${option.movieCount} 部`} sx={{ flexShrink: 0 }} />
+                        </Box>
+                      </li>
+                    )}
                   />
                 </Stack>
               </Paper>

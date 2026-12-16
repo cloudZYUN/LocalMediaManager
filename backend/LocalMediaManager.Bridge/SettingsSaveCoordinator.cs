@@ -230,6 +230,11 @@ public sealed class SettingsSaveCoordinator(
         await StoreAsync(connection, transaction, "playback.seekForwardSeconds", clean.Playback.SeekForwardSeconds, "integer", token);
         await StoreAsync(connection, transaction, "playback.seekBackwardSeconds", clean.Playback.SeekBackwardSeconds, "integer", token);
         await StoreAsync(connection, transaction, "playback.rememberProgress", clean.Playback.RememberProgress, "boolean", token);
+        await StoreAsync(connection, transaction, "playback.playbackRate", clean.Playback.PlaybackRate, "number", token);
+        await StoreAsync(connection, transaction, "playback.autoPlayNext", clean.Playback.AutoPlayNext, "boolean", token);
+        await StoreAsync(connection, transaction, "playback.rememberVolume", clean.Playback.RememberVolume, "boolean", token);
+        await StoreAsync(connection, transaction, "playback.defaultMuted", clean.Playback.DefaultMuted, "boolean", token);
+        await StoreAsync(connection, transaction, "playback.volume", clean.Playback.Volume, "number", token);
         await StoreAsync(connection, transaction, "playback.windowX", clean.Playback.WindowX, "number", token);
         await StoreAsync(connection, transaction, "playback.windowY", clean.Playback.WindowY, "number", token);
         await StoreAsync(connection, transaction, "playback.windowWidth", clean.Playback.WindowWidth, "number", token);
@@ -426,6 +431,8 @@ public sealed class SettingsSaveCoordinator(
                 AutoPlayNext = false,
                 SeekForwardSeconds = Math.Clamp(input.Playback.SeekForwardSeconds, 1, 600),
                 SeekBackwardSeconds = Math.Clamp(input.Playback.SeekBackwardSeconds, 1, 600),
+                PlaybackRate = double.IsFinite(input.Playback.PlaybackRate) && input.Playback.PlaybackRate is >= .5 and <= 2 ? input.Playback.PlaybackRate : 1,
+                Volume = Math.Clamp(double.IsFinite(input.Playback.Volume) ? input.Playback.Volume : 1, 0, 1),
                 WindowWidth = Math.Clamp(input.Playback.WindowWidth, 480, 2400),
                 WindowHeight = Math.Clamp(input.Playback.WindowHeight, 320, 1600),
                 WindowX = double.IsFinite(input.Playback.WindowX) ? input.Playback.WindowX : 0,

@@ -834,6 +834,26 @@ export interface ActorProfileData { birthDate?: string; heightCm?: number; cup?:
 export interface ActorProfileCandidate { source: string; matchedName: string; sourceUrl: string; confidence: number; profile: ActorProfileData }
 export interface ActorProfilePreview { actorId: number; candidates: ActorProfileCandidate[]; warnings: string[] }
 export interface ActorProfileCompleteLaunchResult { taskId: number; status: string; totalItems: number; message: string }
+export interface ActorHealthAuditSummary {
+  taskId?: number | null
+  checkedAt: string
+  highConfidenceDuplicateGroups: number
+  pollutedProfileCount: number
+  mislinkedMovieCount: number
+  misclassifiedCustomCount: number
+  safeEmptyWasteCount: number
+  totalActionableCount: number
+  summary: string
+}
+export interface ActorMaintenanceTaskRecordCommand {
+  summary: string
+  processedCount?: number
+  highConfidenceDuplicateGroups?: number
+  pollutedProfileCount?: number
+  mislinkedMovieCount?: number
+  misclassifiedCustomCount?: number
+  safeEmptyWasteCount?: number
+}
 export interface MaintenancePath { kind: string; path: string; reason: string }
 export interface MaintenanceReport {
   stats: MaintenanceStats

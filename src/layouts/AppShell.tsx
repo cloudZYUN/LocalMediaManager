@@ -414,11 +414,16 @@ export default function AppShell(){
     launchExternalWebPlayer(kind, webPlayback.url)
   }
   const formatVideoError = (video: HTMLVideoElement | null) => {
+    if (webPlayback?.extension?.trim().toLowerCase().replace(/^\./, '') === 'iso') {
+      return activeMobileHls
+        ? 'ISO 服务端拆流转码播放中断，请点击重试或点击右上角「外部打开」使用 PotPlayer、VLC 播放。'
+        : (webPlayback.repairReason || '当前 ISO 光盘镜像无法自动拆流；请点击右上角「外部打开」使用 PotPlayer、VLC 等外部播放器播放。')
+    }
     const code = video?.error?.code
     if (code === 1) return '视频加载被中止，请点击重试。'
     if (code === 2) return '网络或连接中断，请检查网络后点击重试。'
     if (code === 3) return '视频解码失败：移动端浏览器可能不支持该编码（如 HEVC/AC3）。可点击右上角「外部打开」用原生窗口或 VLC/Infuse 播放。'
-    if (code === 4) return '当前浏览器不支持此视频格式（例如部分 MKV/AVI 文件），请点击右上角「外部打开」调用外部播放器或复制直链。'
+    if (code === 4) return '当前浏览器不支持此视频格式（例如部分 MKV/AVI/ISO 文件），请点击右上角「外部打开」调用外部播放器或复制直链。'
     return '视频播放中断。请点击重试或使用「外部打开」切换到系统/外部播放器。'
   }
   const inlineAttrs = isMobile ? {} : ({ playsInline: true, 'webkit-playsinline': 'true', 'x5-playsinline': 'true' } as Record<string, unknown>)

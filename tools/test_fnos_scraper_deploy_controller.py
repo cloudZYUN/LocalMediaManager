@@ -58,6 +58,7 @@ class ScraperDeployValidationTests(unittest.TestCase):
         self.assertIn('./amane-data:/data', yaml_text)
         self.assertIn('./metatube-data:/config', yaml_text)
         self.assertIn('urllib.request.urlopen', yaml_text)
+        self.assertIn('unset http_proxy HTTP_PROXY https_proxy HTTPS_PROXY all_proxy ALL_PROXY && wget -qO- http://127.0.0.1:8080/', yaml_text)
         self.assertNotIn('javinizer', yaml_text.lower())
         self.assertNotIn('wget -qO- http://127.0.0.1:8000', yaml_text)
         self.assertNotIn('flaresolverr', yaml_text.lower())

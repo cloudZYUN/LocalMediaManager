@@ -66,6 +66,18 @@ public static class MetadataSyncFailureCatalog
         if (ContainsAny(text, "图片写入失败", "nfo 写入失败", "写入失败", "unauthorizedaccess", "access to the path", "disk full", "磁盘", "权限"))
             return Make("WriteError", "资料写入失败", "远端资料已拉取，但本地保存失败，请检查媒体存储目录权限或磁盘空间。");
 
+        if (ContainsAny(text, "未提供", "没有可用图片地址", "未提供可下载的", "来源本身无数据", "暂无可自动匹配", "没有可用的现有图片", "图片下载已关闭"))
+            return Make("SourceNoData", "来源暂无该项资料",
+                "已启用来源本身未提供对应图片或资料，并非服务故障；可忽略或点击手动上传/更换。");
+
+        if (ContainsAny(text, "未完成健康或路径核查", "健康检查未通过"))
+            return Make("HealthSkipped", "来源健康检查跳过",
+                "本次执行时部分来源暂时不可达已被跳过，稍后可重试补齐。");
+
+        if (ContainsAny(text, "无法识别番号", "没有有效番号", "缺少番号"))
+            return Make("NoCode", "未识别到有效番号",
+                "当前影片未识别到标准番号，可进入详情页编辑番号后重新同步。");
+
         if (error is MetadataNoResultException
             || string.Equals(status, "NoResult", StringComparison.OrdinalIgnoreCase)
             || ContainsAny(text, "未找到", "not found", "404", "没有返回匹配结果"))

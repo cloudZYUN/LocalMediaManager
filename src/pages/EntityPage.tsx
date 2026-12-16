@@ -9,6 +9,7 @@ import LinkRoundedIcon from '@mui/icons-material/LinkRounded'
 import LocalOfferRoundedIcon from '@mui/icons-material/LocalOfferRounded'
 import MergeTypeRoundedIcon from '@mui/icons-material/MergeTypeRounded'
 import MoreVertRoundedIcon from '@mui/icons-material/MoreVertRounded'
+import PlaylistAddRoundedIcon from '@mui/icons-material/PlaylistAddRounded'
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded'
 import SettingsSuggestRoundedIcon from '@mui/icons-material/SettingsSuggestRounded'
 import StarBorderRoundedIcon from '@mui/icons-material/StarBorderRounded'
@@ -19,6 +20,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffec
 import { useNavigate, useSearchParams } from 'react-router'
 import { EmptyState } from '@/components/ProductComponents'
 import { AutoTagBackfillDialog } from '@/components/AutoTagBackfillDialog'
+import { CustomTagBatchAssignDialog, type CustomTagBatchAssignTarget } from '@/components/CustomTagBatchAssignDialog'
 import { ActorMaintenanceDialog, type ActorMaintenanceTab } from '@/components/workspace/ActorMaintenanceDialog'
 import { CustomActorsBoard, type CustomActorsBoardHandle, type CustomActorsBoardState } from '@/pages/CustomActorsPage'
 import { useMobileLayout } from '@/hooks/useMobileLayout'
@@ -105,6 +107,7 @@ export const CustomTagsBoard = forwardRef<CustomTagsBoardHandle, CustomTagsBoard
   const deletePendingRef = useRef(false)
   const [suffixBackfilling, setSuffixBackfilling] = useState(false)
   const [autoTagPromptOpen, setAutoTagPromptOpen] = useState(false)
+  const [assignMoviesTarget, setAssignMoviesTarget] = useState<CustomTagBatchAssignTarget | null>(null)
   const loadSeqRef = useRef(0)
 
   const load = useCallback((bypassCache = false, showLoading = true) => {
@@ -673,6 +676,22 @@ export const CustomTagsBoard = forwardRef<CustomTagsBoardHandle, CustomTagsBoard
                               </Typography>
                               {!mergeMode && (
                                 <Stack className="tag-card-actions" direction="row" spacing={0.15} sx={{ flexShrink: 0, mt: -0.35, mr: -0.5 }}>
+                                  {!category.isSystem && (
+                                    <Tooltip title="批量添加影片到此标签">
+                                      <IconButton
+                                        size="small"
+                                        aria-label={`为标签 ${readable(tag.name)} 批量添加影片`}
+                                        sx={{ p: 0.25 }}
+                                        onMouseDown={(event) => event.stopPropagation()}
+                                        onClick={(event) => {
+                                          event.stopPropagation()
+                                          setAssignMoviesTarget({ id: tag.id, name: readable(tag.name), movieCount: tag.movieCount })
+                                        }}
+                                      >
+                                        <PlaylistAddRoundedIcon sx={{ fontSize: 15 }}/>
+                                      </IconButton>
+                                    </Tooltip>
+                                  )}
                                   <Tooltip title="编辑标签">
                                     <IconButton
                                       size="small"
@@ -792,6 +811,13 @@ export const CustomTagsBoard = forwardRef<CustomTagsBoardHandle, CustomTagsBoard
       </Dialog>
 
       <AutoTagBackfillDialog open={autoTagPromptOpen} running={suffixBackfilling} onClose={() => setAutoTagPromptOpen(false)} onConfirm={backfillSuffixTags}/>
+      <CustomTagBatchAssignDialog
+        open={Boolean(assignMoviesTarget)}
+        tag={assignMoviesTarget}
+        initialLibraryId={libraryId}
+        onClose={() => setAssignMoviesTarget(null)}
+        onAssigned={() => load(true, false)}
+      />
     </>
   )
 })
@@ -836,6 +862,7 @@ export default function EntityPage({ type }: { type: EntityPageType }) {
   const [maintenanceOpen, setMaintenanceOpen] = useState(false)
   const [maintenanceInitialTab, setMaintenanceInitialTab] = useState<ActorMaintenanceTab>('overview')
   const [duplicateGroupCount, setDuplicateGroupCount] = useState(0)
+  const [healthAuditCount, setHealthAuditCount] = useState(0)
   const { isMobile } = useMobileLayout()
   const [mobileMoreAnchor, setMobileMoreAnchor] = useState<HTMLElement | null>(null)
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false)
@@ -989,12 +1016,14 @@ export default function EntityPage({ type }: { type: EntityPageType }) {
     if (!actorMode) return
     bridge.libraries().then(setLibraries).catch(() => undefined)
     bridge.actorDuplicates().then(groups => setDuplicateGroupCount(groups.length)).catch(() => undefined)
+    bridge.actorHealthAuditLatest().then(res => setHealthAuditCount(res?.totalActionableCount ?? 0)).catch(() => undefined)
   }, [actorMode])
   useEffect(() => {
     if (!actorMode) return
     const onDataChanged = () => {
       if (!customActorMode) load(false)
       bridge.actorDuplicates().then(groups => setDuplicateGroupCount(groups.length)).catch(() => undefined)
+      bridge.actorHealthAuditLatest().then(res => setHealthAuditCount(res?.totalActionableCount ?? 0)).catch(() => undefined)
     }
     window.addEventListener(LMM_DATA_CHANGED_EVENT, onDataChanged)
     return () => window.removeEventListener(LMM_DATA_CHANGED_EVENT, onDataChanged)
@@ -1161,7 +1190,7 @@ export default function EntityPage({ type }: { type: EntityPageType }) {
         { key: 'merge-custom', label: customActorState.mergeMode ? (customActorState.selectedCount >= 2 ? `合并已选 (${customActorState.selectedCount})` : '退出合并') : '合并演员', icon: <GroupsRoundedIcon/>, variant: customActorState.mergeMode && customActorState.selectedCount >= 2 ? 'contained' : 'outlined', disabled: !customActorState.mergeMode && customActorState.actorsCount < 1, onClick: () => customActorsRef.current?.toggleMergeMode() },
       ]
       : [
-        { key: 'actor-maintenance', label: duplicateGroupCount > 0 ? `演员整理与修复 (${duplicateGroupCount})` : '演员整理与修复', icon: <HandymanRoundedIcon/>, variant: 'outlined', onClick: () => openMaintenance('overview') },
+        { key: 'actor-maintenance', label: Math.max(duplicateGroupCount, healthAuditCount) > 0 ? `演员整理与修复 (${Math.max(duplicateGroupCount, healthAuditCount)})` : '演员整理与修复', icon: <HandymanRoundedIcon/>, variant: 'outlined', onClick: () => openMaintenance('overview') },
         { key: 'complete-profiles', label: profileCompleting ? '创建中' : '补全全部演员', icon: <GroupsRoundedIcon/>, variant: 'outlined', disabled: profileCompleting, onClick: completeActorProfiles },
       ]
     : customTagMode
@@ -1371,13 +1400,17 @@ export default function EntityPage({ type }: { type: EntityPageType }) {
         open={maintenanceOpen}
         initialTab={maintenanceInitialTab}
         initialTotalActors={total}
-        onClose={() => setMaintenanceOpen(false)}
+        onClose={() => {
+          setMaintenanceOpen(false)
+          bridge.actorHealthAuditLatest().then(res => setHealthAuditCount(res?.totalActionableCount ?? 0)).catch(() => undefined)
+        }}
         onChanged={(remaining) => {
           if (typeof remaining === 'number') {
             setDuplicateGroupCount(remaining)
           } else {
             bridge.actorDuplicates().then(groups => setDuplicateGroupCount(groups.length)).catch(() => undefined)
           }
+          bridge.actorHealthAuditLatest().then(res => setHealthAuditCount(res?.totalActionableCount ?? 0)).catch(() => undefined)
           invalidateBridgeCache('/api/entities/actors')
           invalidateBridgeCache('/api/actors/groups')
           load(false)

@@ -50,7 +50,8 @@ function resolveDisplayCoverUrl(url: string | undefined, wallImageSource: MovieW
   try {
     const parsed = new URL(url, typeof window === 'undefined' ? 'http://localhost' : window.location.href)
     const currentSource = parsed.searchParams.get('source')
-    if (currentSource === wallImageSource) return url
+    const currentVariant = parsed.searchParams.get('variant')
+    if (currentSource === wallImageSource && (wallImageSource !== 'fanart' || currentVariant === 'original')) return url
     if (!parsed.pathname.includes('/images/')) return url
     parsed.searchParams.set('source', wallImageSource)
     if (wallImageSource === 'fanart') {
@@ -392,7 +393,7 @@ export const MediaCard = memo(function MediaCard({ item, display = defaultMovieW
         </Box>
       </Box>
       <CardContent sx={isMobile ? { p: compact ? 0.4 : 0.55, flex: '1 1 auto', display: 'flex', flexDirection: 'column', '&:last-child': { pb: compact ? 0.45 : 0.6 } } : { px: compact ? 0.65 : 1, pt: compact ? 0.45 : 0.65, pb: compact ? 0.5 : 0.65, flex: '1 1 auto', display: 'flex', flexDirection: 'column', '&:last-child': { pb: compact ? 0.5 : 0.65 } }}>
-        <Tooltip title={primaryText} placement="top"><Typography align="center" sx={isMobile ? { fontWeight: 700, fontSize: compact ? '0.68rem' : '0.74rem', lineHeight: 1.25, height: '2.5em', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', whiteSpace: 'normal', wordBreak: 'break-word' } : { fontWeight: 800, fontSize: compact ? '0.8rem' : '0.94rem', lineHeight: 1.25, height: '2.5em', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', whiteSpace: 'normal', wordBreak: 'break-word' }}>{isCollection ? primaryText : (item.code || `#${item.dataId}`)}</Typography></Tooltip>
+        <Tooltip title={primaryText} placement="top"><Typography align="center" noWrap sx={isMobile ? { fontWeight: 700, fontSize: compact ? '0.68rem' : '0.74rem', lineHeight: 1.25, height: compact ? 15 : 16 } : { fontWeight: 800, fontSize: compact ? '0.8rem' : '0.94rem', lineHeight: 1.25, height: compact ? 17 : 19 }}>{isCollection ? primaryText : (item.code || `#${item.dataId}`)}</Typography></Tooltip>
         <Tooltip title={secondaryTitle || primaryText} placement="top"><Typography variant="caption" color="text.secondary" noWrap align="center" sx={{ display: 'block', mt: .1, height: isMobile ? 14 : 15, ...(isMobile ? { fontSize: '0.65rem', lineHeight: 1.2 } : { lineHeight: 1.25 }) }}>{secondaryTitle || '\u00A0'}</Typography></Tooltip>
         {isMobile ? (
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: .25, mt: .2, px: .1, height: 16 }}>

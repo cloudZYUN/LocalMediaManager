@@ -27,6 +27,7 @@ public static class AutomationSchedulerCore
     public const string CleanupPlanKey = "cleanup";
     public const string HealthCheckPlanKey = "health_check";
     public const string ActorProfileCompletePlanKey = "actor_profile_complete";
+    public const string ActorHealthAuditPlanKey = "actor_health_audit";
     public const string SmartAutoTagPlanKey = "smart_auto_tag";
     public const string OrphanResourceScanPlanKey = "orphan_resource_scan";
     public const string MissingScreenshotBackfillPlanKey = "missing_screenshot_backfill";
@@ -39,6 +40,7 @@ public static class AutomationSchedulerCore
         new(CleanupPlanKey, "自动清理", "按固定规则清理过期任务记录、30 天历史日志、过期报告及残留临时文件。", "Cleanup", true, true),
         new(HealthCheckPlanKey, "媒体库健康检查", "按顺序检查媒体、资料、图片、路径和任务状态，只记录问题。", "HealthCheck", true, true),
         new(ActorProfileCompletePlanKey, "演员资料与头像自动补全", "定期从 Amane、MetaTube 和 JavBus 补全缺失的演员资料与头像。", "ActorProfileComplete", true, true),
+        new(ActorHealthAuditPlanKey, "演员健康自动体检", "每天只读检测高置信重复演员、异常串并乱码、跨库误关联与异常废卡并记入任务中心，绝不自动修改或删除数据。", "ActorHealthAudit", true, true),
         new(SmartAutoTagPlanKey, "自定义标签自动补全", "扫描文件名后缀与同目录外挂字幕，自动补打字幕 / AI-破解 / 无码 / 有码标签，尊重人工纠错记忆。", "SmartAutoTag", true, false),
         new(OrphanResourceScanPlanKey, "孤立资源自动扫描", "定期只读扫描孤立资源与未引用文件并刷新首页统计，不自动删除任何文件。", "OrphanResourceScan", true, true),
         new(MissingScreenshotBackfillPlanKey, "缺失截图自动补全", "为缺少截图的影片自动分批抽取最佳截图；普通/文件夹库缺封面时自动设为封面，标准库不覆盖海报。", "MissingScreenshotBackfill", true, true),
@@ -54,6 +56,7 @@ public static class AutomationSchedulerCore
         new(HealthCheckPlanKey, "incremental", "增量健康检查", AutomationScheduleKind.DailyLocalTime, null, new TimeOnly(1, 40), 127),
         new(HealthCheckPlanKey, "full", "全量健康检查", AutomationScheduleKind.WeeklyLocalTime, null, new TimeOnly(1, 40), 64),
         new(ActorProfileCompletePlanKey, "default", "补全缺失演员资料与头像", AutomationScheduleKind.WeeklyLocalTime, null, new TimeOnly(1, 20), 64),
+        new(ActorHealthAuditPlanKey, "default", "只读体检演员健康状态", AutomationScheduleKind.DailyLocalTime, null, new TimeOnly(1, 32), 127),
         new(SmartAutoTagPlanKey, "default", "智能补全自定义标签", AutomationScheduleKind.DailyLocalTime, null, new TimeOnly(1, 25), 127),
         new(OrphanResourceScanPlanKey, "default", "只读扫描孤立资源", AutomationScheduleKind.WeeklyLocalTime, null, new TimeOnly(1, 15), 64),
         new(MissingScreenshotBackfillPlanKey, "default", "分批补全缺失截图与封面", AutomationScheduleKind.DailyLocalTime, null, new TimeOnly(1, 45), 127),

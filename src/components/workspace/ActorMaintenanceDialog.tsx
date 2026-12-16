@@ -570,6 +570,7 @@ export function ActorMaintenanceDialog({
     setOverviewError('')
     setOverviewDoneMessage('')
     const summaryParts: string[] = []
+    let totalProcessed = 0
     try {
       // 1. Merge ONLY 100% deterministic high-confidence duplicate groups (never touch low-confidence guesses)
       if (overviewHighDupGroups.length > 0) {
@@ -583,7 +584,10 @@ export function ActorMaintenanceDialog({
             mergedGroups++
           }
         }
-        if (mergedGroups > 0) summaryParts.push(`合并 ${mergedGroups} 组高置信重复`)
+        if (mergedGroups > 0) {
+          totalProcessed += mergedGroups
+          summaryParts.push(`合并 ${mergedGroups} 组高置信重复`)
+        }
       }
 
       // 2. Repair deterministic polluted profiles (ultra-short foreign bios, >=35 alias explosions, wiki CSS, 0001 dates)
@@ -596,7 +600,10 @@ export function ActorMaintenanceDialog({
           excludedIds: [],
           clearAutoAvatars: true,
         })
-        if (res.repairedCount > 0) summaryParts.push(`修复 ${res.repairedCount} 位异常资料`)
+        if (res.repairedCount > 0) {
+          totalProcessed += res.repairedCount
+          summaryParts.push(`修复 ${res.repairedCount} 位异常资料`)
+        }
       }
 
       // 3. Unlink ironclad cross-library Western uncoded mislinks
@@ -608,7 +615,10 @@ export function ActorMaintenanceDialog({
           allMatching: true,
           excludedPairs: [],
         })
-        if (res.unlinkedCount > 0) summaryParts.push(`解除 ${res.unlinkedCount} 条跨库误关联`)
+        if (res.unlinkedCount > 0) {
+          totalProcessed += res.unlinkedCount
+          summaryParts.push(`解除 ${res.unlinkedCount} 条跨库误关联`)
+        }
       }
 
       // 4. Demote standard-library actresses misclassified as custom (User)
@@ -616,7 +626,10 @@ export function ActorMaintenanceDialog({
       const freshMisclassified = await bridge.previewMisclassifiedCustomActors()
       if (freshMisclassified.totalAffected > 0) {
         const res = await bridge.demoteActorsToStandard(freshMisclassified.items.map(i => i.id))
-        if (res.demotedCount > 0) summaryParts.push(`还原 ${res.demotedCount} 位误入自定义`)
+        if (res.demotedCount > 0) {
+          totalProcessed += res.demotedCount
+          summaryParts.push(`还原 ${res.demotedCount} 位误入自定义`)
+        }
       }
 
       // 5. Clean strictly safe junk actors (0-movie system actors + dirty UI strings + avatarless amateur personas;
@@ -636,7 +649,10 @@ export function ActorMaintenanceDialog({
           allMatching: true,
           excludedIds: [],
         })
-        if (res.deletedCount > 0) summaryParts.push(`清理 ${res.deletedCount} 位废卡演员`)
+        if (res.deletedCount > 0) {
+          totalProcessed += res.deletedCount
+          summaryParts.push(`清理 ${res.deletedCount} 位废卡演员`)
+        }
       }
 
       const doneMsg = summaryParts.length > 0
@@ -644,6 +660,15 @@ export function ActorMaintenanceDialog({
         : '当前演员库未发现需要立即修复的确定性异常。'
       setOverviewDoneMessage(doneMsg)
       onNotice(doneMsg, summaryParts.length > 0 ? 'success' : 'info')
+      void bridge.recordActorMaintenanceTask({
+        summary: doneMsg,
+        processedCount: totalProcessed,
+        highConfidenceDuplicateGroups: 0,
+        pollutedProfileCount: 0,
+        mislinkedMovieCount: 0,
+        misclassifiedCustomCount: 0,
+        safeEmptyWasteCount: 0,
+      }).catch(() => undefined)
       bumpMutation()
     } catch (reason) {
       setOverviewError((reason as Error).message || '一键安全修复中断，请重试。')
@@ -919,7 +944,16 @@ export function ActorMaintenanceDialog({
 
             <Divider/>
             <Stack direction="row" spacing={1} sx={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap' }}>
-              <Button size="small" variant="outlined" startIcon={<RefreshRoundedIcon/>} disabled={overviewLoading || anyBusy} onClick={loadOverview}>
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={<RefreshRoundedIcon/>}
+                disabled={overviewLoading || anyBusy}
+                onClick={() => {
+                  loadOverview()
+                  void bridge.runActorHealthAudit().catch(() => undefined)
+                }}
+              >
                 重新体检
               </Button>
               <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>

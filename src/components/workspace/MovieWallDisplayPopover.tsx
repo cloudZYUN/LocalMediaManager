@@ -126,7 +126,15 @@ export function MovieWallDisplayPopover({ open, anchorEl, value, onClose, onChan
           <Typography sx={{ fontWeight: 900, fontSize: '0.92rem' }}>显示</Typography>
           <Typography variant="caption" color="text.secondary">实时预览</Typography>
         </Box>
-        <ChoiceRow label="封面方向" value={display.posterOrientation} options={orientationOptions} onChange={posterOrientation => apply({ posterOrientation })}/>
+        <ChoiceRow
+          label="封面方向"
+          value={display.posterOrientation}
+          options={orientationOptions}
+          onChange={posterOrientation => apply({
+            posterOrientation,
+            wallImageSource: posterOrientation === 'landscape' ? 'fanart' : 'thumbnail',
+          })}
+        />
         <ChoiceRow label="浏览模式" value={display.browseMode ?? 'pagination'} options={browseOptions} onChange={browseMode => apply({ browseMode })}/>
         <Stack spacing={0.55}>
           <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 1 }}>

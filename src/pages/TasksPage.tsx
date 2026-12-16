@@ -5,12 +5,14 @@ import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded'
 import DeleteSweepRoundedIcon from '@mui/icons-material/DeleteSweepRounded'
 import ErrorRoundedIcon from '@mui/icons-material/ErrorRounded'
 import HourglassTopRoundedIcon from '@mui/icons-material/HourglassTopRounded'
+import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined'
 import ListAltRoundedIcon from '@mui/icons-material/ListAltRounded'
 import MoreVertRoundedIcon from '@mui/icons-material/MoreVertRounded'
 import PauseRoundedIcon from '@mui/icons-material/PauseRounded'
 import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded'
 import ReplayRoundedIcon from '@mui/icons-material/ReplayRounded'
 import ScheduleRoundedIcon from '@mui/icons-material/ScheduleRounded'
+import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded'
 import { Alert, Box, Button, Card, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Divider, IconButton, LinearProgress, ListItemIcon, ListItemText, Menu, MenuItem, Stack, TextField, Tooltip, Typography } from '@mui/material'
 import { alpha } from '@mui/material/styles'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -38,6 +40,8 @@ const taskNames: Record<string, string> = {
   Crop: '裁切任务',
   AI: 'AI 任务',
   ActorRepair: '演员修复',
+  ActorHealthAudit: '演员健康体检',
+  ActorMaintenanceFix: '演员整理修复',
   ActorProfileComplete: '演员资料补全',
   ActorMovieRecalibration: '按番号校正演员关联',
   AiActorDuplicateScan: 'AI 演员查重',
@@ -79,6 +83,8 @@ const sourceNames: Record<string, string> = {
   ImageCacheRebuild: '图片缓存',
   GeneratedCover: 'FFmpeg / 本地 AI',
   ActorProfileComplete: '演员资料',
+  ActorHealthAudit: '演员体检',
+  ActorMaintenanceFix: '演员维护',
   ActorMovieRecalibration: '权威番号校验',
   AiActorDuplicateScan: 'AI 查重',
   AiActorRecommendFilter: 'AI 去噪',
@@ -599,6 +605,13 @@ function TaskCard({ task, busy, onMutate, onCancel, onDelete, onLogs, onOpenMovi
   const complete = task.status === 'Completed'
   const completedWithErrors = ['CompletedWithErrors', 'CompletedWithWarnings', 'NoResult', 'Blocked'].includes(task.status)
   const failedTask = task.status === 'Failed'
+  const isSoftNoData = task.failureCategory === 'SourceNoData' || task.failureCategory === 'NotFound'
+  const isHealthSkipped = task.failureCategory === 'HealthSkipped'
+  const diagnosticSeverity: 'info' | 'warning' | 'error' = isSoftNoData
+    ? 'info'
+    : (isHealthSkipped || !failedTask)
+      ? 'warning'
+      : 'error'
   const terminalCompletion = complete || completedWithErrors
   const isActive = activeStates.includes(task.status)
   const rawProgress = terminalCompletion || task.status === 'PreviewReady' ? 100 : Math.max(0, Math.min(100, task.progress))
@@ -648,7 +661,7 @@ function TaskCard({ task, busy, onMutate, onCancel, onDelete, onLogs, onOpenMovi
         <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0, fontSize: '0.68rem' }}>{progressLabel}</Typography>
       </Box>
       {task.resultSummary && !task.errorMessage && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.6 }}>{formatTaskResultSummary(task.resultSummary)}</Typography>}
-      {(task.errorMessage || task.failureLabel) && <Alert severity={failedTask ? 'error' : 'warning'} action={(failedTask || completedWithErrors) ? <Button color="inherit" size="small" onClick={onLogs} sx={{ whiteSpace: 'nowrap' }}>查看日志</Button> : undefined} sx={{ mt: 0.75 }}>{task.failureLabel ? <><Typography variant="body2" sx={{ fontWeight: 700, fontSize: '0.76rem' }}>{task.provider ? `${task.provider} · ` : ''}{task.failureLabel}</Typography>{(task.proxyMode || task.httpStatus) && <Typography variant="caption" component="div" color="text.secondary">{[task.proxyMode ? `代理模式：${task.proxyMode}` : '', task.httpStatus ? `HTTP ${task.httpStatus}` : ''].filter(Boolean).join(' · ')}</Typography>}{task.failureAdvice && <Typography variant="caption" component="div" color="text.secondary">{task.failureAdvice}</Typography>}{task.errorMessage && <Typography variant="caption" component="div" color="text.secondary" sx={{ mt: 0.25, overflowWrap: 'anywhere' }}>{task.errorMessage}</Typography>}</> : task.errorMessage}</Alert>}
+      {(task.errorMessage || task.failureLabel) && <Alert severity={diagnosticSeverity} action={(failedTask || completedWithErrors) ? <Button color="inherit" size="small" onClick={onLogs} sx={{ whiteSpace: 'nowrap' }}>查看日志</Button> : undefined} sx={{ mt: 0.75 }}>{task.failureLabel ? <><Typography variant="body2" sx={{ fontWeight: 700, fontSize: '0.76rem' }}>{task.provider ? `${task.provider} · ` : ''}{task.failureLabel}</Typography>{(task.proxyMode || task.httpStatus) && <Typography variant="caption" component="div" color="text.secondary">{[task.proxyMode ? `代理模式：${task.proxyMode}` : '', task.httpStatus ? `HTTP ${task.httpStatus}` : ''].filter(Boolean).join(' · ')}</Typography>}{task.failureAdvice && <Typography variant="caption" component="div" color="text.secondary">{task.failureAdvice}</Typography>}{task.errorMessage && <Typography variant="caption" component="div" color="text.secondary" sx={{ mt: 0.25, overflowWrap: 'anywhere' }}>{task.errorMessage}</Typography>}</> : task.errorMessage}</Alert>}
     </Card>
   }
   const inlineResultSummary = task.resultSummary && !task.errorMessage ? formatTaskResultSummary(task.resultSummary) : ''
@@ -675,7 +688,11 @@ function TaskCard({ task, busy, onMutate, onCancel, onDelete, onLogs, onOpenMovi
         <Tooltip title={diagnosticTooltipContent} arrow placement="top-start" slotProps={{ tooltip: { sx: { maxWidth: 460 } } }}>
           <Box
             sx={(theme) => {
-              const palette = failedTask ? theme.palette.error : theme.palette.warning
+              const palette = diagnosticSeverity === 'error'
+                ? theme.palette.error
+                : diagnosticSeverity === 'info'
+                  ? theme.palette.info
+                  : theme.palette.warning
               return {
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -693,7 +710,11 @@ function TaskCard({ task, busy, onMutate, onCancel, onDelete, onLogs, onOpenMovi
               }
             }}
           >
-            <ErrorRoundedIcon sx={{ fontSize: 15, flexShrink: 0 }}/>
+            {diagnosticSeverity === 'info'
+              ? <InfoOutlinedIcon sx={{ fontSize: 15, flexShrink: 0 }}/>
+              : diagnosticSeverity === 'warning'
+                ? <WarningAmberRoundedIcon sx={{ fontSize: 15, flexShrink: 0 }}/>
+                : <ErrorRoundedIcon sx={{ fontSize: 15, flexShrink: 0 }}/>}
             <Typography variant="caption" noWrap sx={{ fontWeight: 650, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {diagnosticSummaryText}
             </Typography>

@@ -477,6 +477,19 @@ public sealed class TagCatalogService(string databasePath)
         await tx.CommitAsync(); return new(true, 0, "标签已合并，重复关系已去重。", target, movieCount);
     }
 
+    public async Task<long[]> ReadTagMovieIdsAsync(long tagId, CancellationToken token = default)
+    {
+        if (tagId <= 0) return [];
+        await using var connection = await OpenAsync(SqliteOpenMode.ReadOnly);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT MovieId FROM MovieTags WHERE TagId=$id ORDER BY MovieId";
+        command.Parameters.AddWithValueSafe("$id", tagId);
+        var ids = new List<long>();
+        await using var reader = await command.ExecuteReaderAsync(token);
+        while (await reader.ReadAsync(token)) ids.Add(reader.GetInt64(0));
+        return ids.ToArray();
+    }
+
     private async Task<SqliteConnection> OpenAsync(SqliteOpenMode mode = SqliteOpenMode.ReadWrite)
     {
         var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = databasePath, Mode = mode, Cache = SqliteCacheMode.Private }.ToString());

@@ -1,7 +1,9 @@
+import PlaylistAddRoundedIcon from '@mui/icons-material/PlaylistAddRounded'
 import { Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, Typography } from '@mui/material'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { appConfirm } from '@/components/AppConfirmDialog'
+import { CustomTagBatchAssignDialog } from '@/components/CustomTagBatchAssignDialog'
 import { MovieWall, type MovieWallDefaults } from '@/components/workspace/MovieWall'
 import { MovieWallContextOverlay, useMovieWallBatchControls } from '@/components/workspace/MovieWallBatchControls'
 import { StatusBadge } from '@/components/workspace/StatusBadges'
@@ -48,6 +50,7 @@ export default function MediaPage() {
   const [reloadSignal, setReloadSignal] = useState(0)
   const [syncTaskIds, setSyncTaskIds] = useState<number[]>([])
   const [groupDialog, setGroupDialog] = useState<{ group?: MovieGroup; busy: boolean }>()
+  const [assignTagMoviesOpen, setAssignTagMoviesOpen] = useState(false)
   const refresh = useCallback(() => {
     invalidateBridgeCache('/api/search/advanced')
     invalidateBridgeCache('/api/libraries/')
@@ -70,7 +73,7 @@ export default function MediaPage() {
     onNotice: setNotice,
     onBatchUpdated: refresh,
     enableEditEscape: true,
-    hasBlockingModal: Boolean(groupDialog) || Boolean(syncLaunchSummary),
+    hasBlockingModal: Boolean(groupDialog) || Boolean(syncLaunchSummary) || assignTagMoviesOpen,
     onSyncTasksCreated: trackSyncTasks,
     onFilteredSyncLaunched: (previewCount, result) => setSyncLaunchSummary({ previewCount, result }),
     confirmFilteredSyncMessage: (count) => `当前筛选匹配 ${count} 部影片。已有任务将复用，不符合入队条件的影片会列明原因。继续提交？`,
@@ -145,7 +148,7 @@ export default function MediaPage() {
   }
 
   return <>
-    <MovieWall key={JSON.stringify(category.defaults)} collapsibleToolbar title="影片墙" description={(total) => `共 ${total} 部影片`} stateKey={Object.values(category.defaults).some((value) => value !== undefined) ? `lmm.movieWall.media:${JSON.stringify(category.defaults)}` : 'lmm.movieWall.media'} defaults={category.defaults} defaultLabel={category.label && !category.defaults.metadataStatus ? <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}><StatusBadge tone="info" label={category.label}/><Button size="small" variant="text" onClick={() => navigate('/media')} sx={{ minHeight: 22, py: 0, px: 0.75, fontSize: '0.72rem', minWidth: 0 }}>查看全部</Button></Stack> : undefined}
+    <MovieWall key={JSON.stringify(category.defaults)} collapsibleToolbar title="影片墙" description={(total) => `共 ${total} 部影片`} stateKey={Object.values(category.defaults).some((value) => value !== undefined) ? `lmm.movieWall.media:${JSON.stringify(category.defaults)}` : 'lmm.movieWall.media'} defaults={category.defaults} defaultLabel={category.label && !category.defaults.metadataStatus ? <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}><StatusBadge tone="info" label={category.label}/>{category.defaults.customTagId && <Button size="small" variant="outlined" startIcon={<PlaylistAddRoundedIcon sx={{ fontSize: 15 }}/>} onClick={() => setAssignTagMoviesOpen(true)} sx={{ minHeight: 22, py: 0, px: 0.9, fontSize: '0.72rem' }}>添加影片到此标签</Button>}<Button size="small" variant="text" onClick={() => navigate('/media')} sx={{ minHeight: 22, py: 0, px: 0.75, fontSize: '0.72rem', minWidth: 0 }}>查看全部</Button></Stack> : undefined}
       selectable={controls.editMode} selectedIds={selected} onSelect={controls.handleSelectMovie} onContextMenu={controls.openContextMenu}
       onOpenItem={controls.handleOpenMovie} reloadSignal={reloadSignal}
       primaryActions={controls.buildPrimaryActions}
@@ -179,5 +182,12 @@ export default function MediaPage() {
       </DialogContent>
       <DialogActions><Button onClick={() => setGroupDialog(undefined)} disabled={groupDialog?.busy}>关闭</Button></DialogActions>
     </Dialog>
+    <CustomTagBatchAssignDialog
+      open={assignTagMoviesOpen && Boolean(category.defaults.customTagId)}
+      tag={category.defaults.customTagId ? { id: category.defaults.customTagId, name: params.get('customTagName') || String(category.defaults.customTagId) } : null}
+      initialLibraryId={category.defaults.libraryId ?? 0}
+      onClose={() => setAssignTagMoviesOpen(false)}
+      onAssigned={refresh}
+    />
   </>
 }

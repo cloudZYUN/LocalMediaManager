@@ -1169,33 +1169,37 @@ public sealed class CompositeMetadataProvider(AmaneProvider amane, MetaTubeProvi
     private static bool NeedsJavBusSupplement(ProviderMetadata metadata) =>
         MetadataCompletenessPolicy.HasCompletableGap(metadata);
 
-    public static ProviderMetadata Merge(ProviderMetadata primary, ProviderMetadata fallback) => primary with {
-        Title = MetadataTitlePolicy.IsPlaceholderTitle(primary.Title, primary.Code)
-            ? FirstText(fallback.Title, primary.Title)
-            : FirstText(primary.Title, fallback.Title),
-        OriginalTitle = FirstText(primary.OriginalTitle, fallback.OriginalTitle),
-        Description = FirstText(primary.Description, fallback.Description),
-        Director = FirstText(primary.Director, fallback.Director),
-        Studio = FirstText(primary.Studio, fallback.Studio),
-        Publisher = FirstText(primary.Publisher, fallback.Publisher),
-        Series = FirstText(primary.Series, fallback.Series),
-        DurationSeconds = primary.DurationSeconds is > 0 ? primary.DurationSeconds : fallback.DurationSeconds,
-        ReleaseDate = FirstText(primary.ReleaseDate, fallback.ReleaseDate),
-        WebUrl = MetadataRatingNormalizer.FirstPublicUrl(primary.WebUrl, fallback.WebUrl) ?? FirstText(primary.WebUrl, fallback.WebUrl),
-        Country = FirstText(primary.Country, fallback.Country),
-        Rating = primary.Rating is > 0 ? primary.Rating : fallback.Rating,
-        Genres = UnionValues(primary.Genres, fallback.Genres),
-        Actors = MergeActorNames(primary.Actors, fallback.Actors),
-        Images = MergeImages(primary.Images, fallback.Images),
-        FallbackImages = (primary.FallbackImages ?? [])
-            .Concat(CollectUnusedFallbackImages(primary.Images, fallback.Images))
-            .Concat(fallback.FallbackImages ?? [])
-            .DistinctBy(image => $"{image.Type}\u0000{image.Url}", StringComparer.OrdinalIgnoreCase).ToArray(),
-        ActorImages = FillMissingActorImages(primary.ActorImages ?? [], fallback.ActorImages ?? []),
-        Confidence = Math.Max(primary.Confidence, fallback.Confidence),
-        FieldSources = MergeFieldSources(primary, fallback),
-        RawResponseHash = MergeHashes(primary.RawResponseHash, fallback.RawResponseHash),
-    };
+    public static ProviderMetadata Merge(ProviderMetadata primary, ProviderMetadata fallback)
+    {
+        IReadOnlyList<MetadataImage> mergedImages = MergeImages(primary.Images, fallback.Images);
+        return primary with {
+            Title = MetadataTitlePolicy.IsPlaceholderTitle(primary.Title, primary.Code)
+                ? FirstText(fallback.Title, primary.Title)
+                : FirstText(primary.Title, fallback.Title),
+            OriginalTitle = FirstText(primary.OriginalTitle, fallback.OriginalTitle),
+            Description = FirstText(primary.Description, fallback.Description),
+            Director = FirstText(primary.Director, fallback.Director),
+            Studio = FirstText(primary.Studio, fallback.Studio),
+            Publisher = FirstText(primary.Publisher, fallback.Publisher),
+            Series = FirstText(primary.Series, fallback.Series),
+            DurationSeconds = primary.DurationSeconds is > 0 ? primary.DurationSeconds : fallback.DurationSeconds,
+            ReleaseDate = FirstText(primary.ReleaseDate, fallback.ReleaseDate),
+            WebUrl = MetadataRatingNormalizer.FirstPublicUrl(primary.WebUrl, fallback.WebUrl) ?? FirstText(primary.WebUrl, fallback.WebUrl),
+            Country = FirstText(primary.Country, fallback.Country),
+            Rating = primary.Rating is > 0 ? primary.Rating : fallback.Rating,
+            Genres = UnionValues(primary.Genres, fallback.Genres),
+            Actors = MergeActorNames(primary.Actors, fallback.Actors),
+            Images = mergedImages,
+            FallbackImages = (primary.FallbackImages ?? [])
+                .Concat(CollectUnusedFallbackImages(mergedImages, primary.Images.Concat(fallback.Images).ToArray()))
+                .Concat(fallback.FallbackImages ?? [])
+                .DistinctBy(image => $"{image.Type}\u0000{image.Url}", StringComparer.OrdinalIgnoreCase).ToArray(),
+            ActorImages = FillMissingActorImages(primary.ActorImages ?? [], fallback.ActorImages ?? []),
+            Confidence = Math.Max(primary.Confidence, fallback.Confidence),
+            FieldSources = MergeFieldSources(primary, fallback),
+            RawResponseHash = MergeHashes(primary.RawResponseHash, fallback.RawResponseHash),
+        };
+    }
 
     private static bool HasImageType(IReadOnlyList<MetadataImage> images, string type) =>
         images.Any(image => image.Type.Equals(type, StringComparison.OrdinalIgnoreCase)
@@ -1223,8 +1227,22 @@ public sealed class CompositeMetadataProvider(AmaneProvider amane, MetaTubeProvi
         var result = primary.Where(image => !string.IsNullOrWhiteSpace(image.Url)).ToList();
         foreach (IGrouping<string, MetadataImage> group in fallback.Where(image => !string.IsNullOrWhiteSpace(image.Url))
                      .GroupBy(image => image.Type, StringComparer.OrdinalIgnoreCase)) {
-            if (group.Key.Equals("Preview", StringComparison.OrdinalIgnoreCase) || !HasImageType(result, group.Key))
+            if (group.Key.Equals("Preview", StringComparison.OrdinalIgnoreCase) || !HasImageType(result, group.Key)) {
                 result.AddRange(group.DistinctBy(candidate => candidate.Url, StringComparer.OrdinalIgnoreCase));
+                continue;
+            }
+            if (group.Key.Equals("Poster", StringComparison.OrdinalIgnoreCase)
+                || group.Key.Equals("Fanart", StringComparison.OrdinalIgnoreCase)) {
+                int existingIndex = result.FindIndex(image => image.Type.Equals(group.Key, StringComparison.OrdinalIgnoreCase));
+                if (existingIndex >= 0) {
+                    MetadataImage? bestCandidate = group
+                        .OrderByDescending(candidate => MetadataImageQualityRanker.Score(candidate.Url, candidate.Type, candidate.Provider))
+                        .FirstOrDefault();
+                    if (bestCandidate is not null && MetadataImageQualityRanker.ShouldReplacePrimary(result[existingIndex], bestCandidate)) {
+                        result[existingIndex] = bestCandidate;
+                    }
+                }
+            }
         }
         return result.DistinctBy(image => $"{image.Type}\u0000{image.Url}", StringComparer.OrdinalIgnoreCase).ToArray();
     }

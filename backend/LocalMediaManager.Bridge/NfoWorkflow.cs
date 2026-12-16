@@ -410,20 +410,21 @@ public sealed class NfoService(string databasePath, MediaStoragePathResolver pat
 
     public async Task<NfoEditorStatusDto> ReadEditorStatusAsync(long movieId, CancellationToken cancellationToken = default)
     {
+        NfoSettingsDto exportSettings = await ReadSettingsAsync(cancellationToken);
         string? existingPath = await ResolveExistingPathAsync(movieId, cancellationToken);
-        string? targetPath = existingPath;
-        if (string.IsNullOrWhiteSpace(targetPath)) {
-            await using SqliteConnection connection = await OpenAsync(SqliteOpenMode.ReadOnly, cancellationToken);
-            string? primary = await ScalarTextAsync(connection, "SELECT FilePath FROM MediaFiles WHERE MovieId=$id AND IsPrimary=1 ORDER BY Id LIMIT 1", cancellationToken, ("$id", movieId));
-            if (!string.IsNullOrWhiteSpace(primary)) {
-                targetPath = Path.ChangeExtension(primary, ".nfo");
-                NfoSettingsDto exportSettings = await ReadSettingsAsync(cancellationToken);
-                if (!string.IsNullOrWhiteSpace(exportSettings.OutputDirectory))
-                    targetPath = Path.Combine(exportSettings.OutputDirectory, Path.GetFileName(targetPath));
+        string? targetPath;
+        await using (SqliteConnection connection = await OpenAsync(SqliteOpenMode.ReadOnly, cancellationToken)) {
+            DatabaseMovie movie = await ReadMovieAsync(connection, movieId, cancellationToken);
+            string storagePath = (await pathResolver.ResolveForMovieAsync(
+                new MediaStorageMovie(movieId, movie.Code ?? string.Empty, movie.Title), "NFO", ".nfo", null, null, cancellationToken)).FullPath;
+            if (!string.IsNullOrWhiteSpace(exportSettings.OutputDirectory)) {
+                string? primary = await ScalarTextAsync(connection, "SELECT FilePath FROM MediaFiles WHERE MovieId=$id AND IsPrimary=1 ORDER BY Id LIMIT 1", cancellationToken, ("$id", movieId));
+                string fileName = !string.IsNullOrWhiteSpace(primary)
+                    ? Path.GetFileName(Path.ChangeExtension(primary, ".nfo"))
+                    : Path.GetFileName(storagePath);
+                targetPath = Path.Combine(exportSettings.OutputDirectory, fileName);
             } else {
-                DatabaseMovie movie = await ReadMovieAsync(connection, movieId, cancellationToken);
-                targetPath = (await pathResolver.ResolveForMovieAsync(
-                    new MediaStorageMovie(movieId, movie.Code ?? string.Empty, movie.Title), "NFO", ".nfo", null, null, cancellationToken)).FullPath;
+                targetPath = storagePath;
             }
         }
         bool hasNfo = !string.IsNullOrWhiteSpace(existingPath) && File.Exists(existingPath);
@@ -477,30 +478,40 @@ public sealed class NfoService(string databasePath, MediaStoragePathResolver pat
 
         NfoData data;
         string path;
+        NfoSettingsDto settings = await ReadSettingsAsync(cancellationToken);
+        string? existingPath = await ResolveExistingPathAsync(movieId, cancellationToken);
         await using (SqliteConnection connection = await OpenAsync(SqliteOpenMode.ReadOnly, cancellationToken)) {
+            data = await ReadMovieNfoDataAsync(connection, movieId, cancellationToken);
+            string storagePath = (await pathResolver.ResolveForMovieAsync(
+                new MediaStorageMovie(movieId, data.Code, data.Title), "NFO", ".nfo", null, null, cancellationToken)).FullPath;
             string? primary = await ScalarTextAsync(connection, "SELECT FilePath FROM MediaFiles WHERE MovieId=$id AND IsPrimary=1 ORDER BY Id LIMIT 1", cancellationToken, ("$id", movieId));
-            if (!string.IsNullOrWhiteSpace(primary)) {
-                (data, path) = await ReadDatabaseDataAsync(movieId, cancellationToken);
-                NfoSettingsDto exportSettings = await ReadSettingsAsync(cancellationToken);
-                if (!string.IsNullOrWhiteSpace(exportSettings.OutputDirectory))
-                    path = Path.Combine(exportSettings.OutputDirectory, Path.GetFileName(path));
+            string? adjacentPath = !string.IsNullOrWhiteSpace(primary) ? Path.ChangeExtension(primary, ".nfo") : null;
+            if (normalizedPolicy == "overwrite" && !string.IsNullOrWhiteSpace(adjacentPath) && File.Exists(adjacentPath)) {
+                path = adjacentPath;
+            } else if (normalizedPolicy == "overwrite" && !string.IsNullOrWhiteSpace(existingPath) && File.Exists(existingPath)) {
+                path = existingPath;
+            } else if (!string.IsNullOrWhiteSpace(settings.OutputDirectory)) {
+                string fileName = !string.IsNullOrWhiteSpace(primary)
+                    ? Path.GetFileName(Path.ChangeExtension(primary, ".nfo"))
+                    : Path.GetFileName(storagePath);
+                path = Path.Combine(settings.OutputDirectory, fileName);
             } else {
-                data = await ReadMovieNfoDataAsync(connection, movieId, cancellationToken);
-                path = (await pathResolver.ResolveForMovieAsync(
-                    new MediaStorageMovie(movieId, data.Code, data.Title), "NFO", ".nfo", null, null, cancellationToken)).FullPath;
+                path = storagePath;
             }
         }
 
-        NfoSettingsDto settings = await ReadSettingsAsync(cancellationToken);
         (string ownership, bool locked) = await ReadOwnershipAsync(movieId, path, cancellationToken);
         bool exists = File.Exists(path);
         bool isProtectedUserFile = exists && (ownership != "LMM" || locked);
         bool allowOverwriteLocked = false;
 
-        if (isProtectedUserFile) {
+        if (normalizedPolicy == "separate") {
+            path = Path.Combine(Path.GetDirectoryName(path)!, Path.GetFileNameWithoutExtension(path) + ".lmm.nfo");
+            allowOverwriteLocked = false;
+        } else if (isProtectedUserFile) {
             if (normalizedPolicy == "overwrite") {
                 allowOverwriteLocked = true;
-            } else if (normalizedPolicy == "separate" || settings.ExportPolicy == "SeparateFile") {
+            } else if (settings.ExportPolicy == "SeparateFile") {
                 path = Path.Combine(Path.GetDirectoryName(path)!, Path.GetFileNameWithoutExtension(path) + ".lmm.nfo");
                 allowOverwriteLocked = false;
             } else {

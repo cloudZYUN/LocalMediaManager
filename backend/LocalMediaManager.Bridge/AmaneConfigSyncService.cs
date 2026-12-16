@@ -149,13 +149,17 @@ public sealed class AmaneConfigSyncService(
                 || siteConfig.ValueKind != JsonValueKind.Object) {
                 return new(true, false, false, false, false, false, "Amane 未返回 site_config 结构。");
             }
+            string? watermarkHint = HasRemoteWatermarkEnabled(config)
+                ? "检测到 Amane 远端开启了封面水印功能；如需无水印原图，建议在 Amane 后台关闭封面水印。"
+                : null;
             return new(
                 true,
                 HasRemoteCookie(siteConfig, "javdb"),
                 HasRemoteCookie(siteConfig, "javbus"),
                 HasRemoteCookie(siteConfig, "javlibrary"),
                 HasRemoteCookie(siteConfig, "dmm"),
-                HasRemoteCookie(siteConfig, "fc2"));
+                HasRemoteCookie(siteConfig, "fc2"),
+                watermarkHint);
         } catch (OperationCanceledException) when (token.IsCancellationRequested) {
             throw;
         } catch (Exception error) {
@@ -1000,6 +1004,31 @@ public sealed class AmaneConfigSyncService(
         && TryGetProperty(site, "cookie", out JsonElement cookie)
         && cookie.ValueKind == JsonValueKind.Object
         && cookie.EnumerateObject().Any();
+
+    internal static bool HasRemoteWatermarkEnabled(JsonElement config)
+    {
+        if (config.ValueKind != JsonValueKind.Object) return false;
+        return ScanForEnabledWatermark(config, 0);
+
+        static bool ScanForEnabledWatermark(JsonElement node, int depth)
+        {
+            if (depth > 4 || node.ValueKind != JsonValueKind.Object) return false;
+            foreach (JsonProperty prop in node.EnumerateObject()) {
+                string name = prop.Name.ToLowerInvariant();
+                if (name.Contains("watermark", StringComparison.Ordinal)) {
+                    if (prop.Value.ValueKind == JsonValueKind.True) return true;
+                    if (prop.Value.ValueKind == JsonValueKind.Object
+                        && TryGetProperty(prop.Value, "enabled", out JsonElement enabledEl)
+                        && enabledEl.ValueKind == JsonValueKind.True) {
+                        return true;
+                    }
+                }
+                if (prop.Value.ValueKind == JsonValueKind.Object && ScanForEnabledWatermark(prop.Value, depth + 1))
+                    return true;
+            }
+            return false;
+        }
+    }
 
     private static bool TryGetProperty(JsonElement element, string name, out JsonElement value)
     {

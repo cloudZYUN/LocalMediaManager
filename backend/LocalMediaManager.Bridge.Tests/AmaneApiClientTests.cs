@@ -276,6 +276,33 @@ public sealed class AmaneApiClientTests
         Assert.False(AmaneApiClient.IsCompatibleResultNumber("2802445", "IPX-991"));
     }
 
+    [Fact]
+    public async Task ReadTaskAsync_RetriesTransientNetworkErrorAndSucceeds()
+    {
+        int calls = 0;
+        using var http = Client(_ => {
+            calls++;
+            if (calls == 1)
+                throw new HttpRequestException("An error occurred while sending the request.", new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionRefused));
+            return Task.FromResult(Json(Done));
+        });
+        var api = new AmaneApiClient(http, "http://amane.test");
+        AmaneTask task = await api.ReadTaskAsync(7, "FC2-2802445", default);
+        Assert.Equal("done", task.Status);
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public void AmaneProvider_DescribeError_UnwrapsInnerExceptionAndRedactsToken()
+    {
+        var inner = new IOException("The response ended prematurely for tok-secret-999");
+        var outer = new HttpRequestException("An error occurred while sending the request.", inner);
+        string text = AmaneProvider.DescribeError(outer, "tok-secret-999");
+        Assert.Contains("The response ended prematurely", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("tok-secret-999", text, StringComparison.Ordinal);
+        Assert.Contains("[REDACTED]", text, StringComparison.Ordinal);
+    }
+
     private static HttpClient Client(Func<HttpRequestMessage, Task<HttpResponseMessage>> handle) => new(new Handler(handle));
     private static HttpResponseMessage Json(string body) => new(HttpStatusCode.OK) {
         Content = new StringContent(body, Encoding.UTF8, "application/json"),

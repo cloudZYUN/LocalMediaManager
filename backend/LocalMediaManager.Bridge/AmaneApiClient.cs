@@ -92,7 +92,7 @@ public sealed class AmaneApiClient
     public async Task<JsonElement> ReadActorAsync(long actorId, CancellationToken cancellationToken)
     {
         RequireId(actorId);
-        JsonElement actor = await SendAsync(HttpMethod.Get, $"api/actors/{actorId}", null, cancellationToken);
+        JsonElement actor = await SendAsync(HttpMethod.Get, $"api/actors/{actorId}", null, cancellationToken, retryTransientGet: true);
         if (!TryReadInt64(actor, "id", out long actualId)
             || actualId != actorId || string.IsNullOrWhiteSpace(Text(actor, "name")))
             throw new InvalidOperationException("Amane 演员详情 ID 或名称无效，已拒绝关联。");
@@ -126,7 +126,7 @@ public sealed class AmaneApiClient
     {
         RequireId(taskId);
         RequireId(actorId);
-        JsonElement response = await SendAsync(HttpMethod.Get, $"api/tasks/{taskId}", null, cancellationToken);
+        JsonElement response = await SendAsync(HttpMethod.Get, $"api/tasks/{taskId}", null, cancellationToken, retryTransientGet: true);
         if (!TryReadInt64(response, "id", out long actualTaskId) || actualTaskId != taskId
             || Text(response, "type") != "actor_scrape"
             || !response.TryGetProperty("payload", out JsonElement payload) || payload.ValueKind != JsonValueKind.Object
@@ -209,7 +209,7 @@ public sealed class AmaneApiClient
     public async Task<AmaneTask> ReadTaskAsync(long taskId, string expectedNumber, CancellationToken cancellationToken)
     {
         RequireId(taskId);
-        AmaneTask task = ParseTask(await SendAsync(HttpMethod.Get, $"api/tasks/{taskId}", null, cancellationToken),
+        AmaneTask task = ParseTask(await SendAsync(HttpMethod.Get, $"api/tasks/{taskId}", null, cancellationToken, retryTransientGet: true),
             NormalizeNumber(expectedNumber));
         if (task.Id != taskId) throw new InvalidOperationException("Amane 返回了其他任务，已拒绝关联。");
         return task;
@@ -234,7 +234,7 @@ public sealed class AmaneApiClient
             || !TryReadPositiveInt64(completed, "metadata_id", out long metadataId))
             throw new InvalidOperationException("Amane 任务结束但没有有效元数据 ID，不能视为同步成功。");
         Stopwatch detailTimer = Stopwatch.StartNew();
-        JsonElement detail = await SendAsync(HttpMethod.Get, $"api/metadata/{metadataId}", null, cancellationToken);
+        JsonElement detail = await SendAsync(HttpMethod.Get, $"api/metadata/{metadataId}", null, cancellationToken, retryTransientGet: true);
         detailTimer.Stop();
         if (!detail.TryGetProperty("metadata", out JsonElement metadata) || metadata.ValueKind != JsonValueKind.Object
             || !TryReadInt64(metadata, "id", out long actualId)
@@ -416,21 +416,35 @@ public sealed class AmaneApiClient
     public Task<JsonElement> PatchConfigAsync(object patch, CancellationToken cancellationToken) =>
         SendAsync(HttpMethod.Patch, "api/config", patch, cancellationToken);
 
-    private async Task<JsonElement> SendAsync(HttpMethod method, string path, object? body, CancellationToken cancellationToken)
+    private async Task<JsonElement> SendAsync(HttpMethod method, string path, object? body, CancellationToken cancellationToken, bool retryTransientGet = false)
     {
-        using var request = new HttpRequestMessage(method, new Uri(root, path));
-        if (token.Length > 0) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        if (body is not null) request.Content = JsonContent.Create(body);
-        using HttpResponseMessage response = await client.SendAsync(request, cancellationToken);
-        if (!response.IsSuccessStatusCode)
-            throw new HttpRequestException($"Amane 请求失败：HTTP {(int)response.StatusCode}。", null, response.StatusCode);
-        try {
-            using JsonDocument json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken),
-                cancellationToken: cancellationToken);
-            return json.RootElement.Clone();
+        int maxAttempts = retryTransientGet && method == HttpMethod.Get && body is null ? 3 : 1;
+        for (int attempt = 1; ; attempt++) {
+            try {
+                using var request = new HttpRequestMessage(method, new Uri(root, path));
+                if (token.Length > 0) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                if (body is not null) request.Content = JsonContent.Create(body);
+                using HttpResponseMessage response = await client.SendAsync(request, cancellationToken);
+                if (!response.IsSuccessStatusCode)
+                    throw new HttpRequestException($"Amane 请求失败：HTTP {(int)response.StatusCode}。", null, response.StatusCode);
+                try {
+                    using JsonDocument json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken),
+                        cancellationToken: cancellationToken);
+                    return json.RootElement.Clone();
+                }
+                catch (JsonException) { throw new InvalidOperationException("Amane 返回内容不是有效 JSON。"); }
+            }
+            catch (HttpRequestException error) when (attempt < maxAttempts && IsTransientGetError(error) && !cancellationToken.IsCancellationRequested) {
+                await Task.Delay(TimeSpan.FromMilliseconds(attempt == 1 ? 300 : 900), cancellationToken);
+            }
         }
-        catch (JsonException) { throw new InvalidOperationException("Amane 返回内容不是有效 JSON。"); }
     }
+
+    private static bool IsTransientGetError(HttpRequestException error) =>
+        error.StatusCode is null
+        || error.StatusCode is System.Net.HttpStatusCode.BadGateway
+            or System.Net.HttpStatusCode.ServiceUnavailable
+            or System.Net.HttpStatusCode.GatewayTimeout;
 
     private string? SafeError(string? error) => string.IsNullOrEmpty(token) ? error : error?.Replace(token, "[REDACTED]", StringComparison.Ordinal);
     private static string? Text(JsonElement source, string key) => source.ValueKind == JsonValueKind.Object

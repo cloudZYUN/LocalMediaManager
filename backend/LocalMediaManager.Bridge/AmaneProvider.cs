@@ -516,10 +516,30 @@ public sealed class AmaneProvider(
         return ProviderHttpClients.Create(settings.Amane.TimeoutSeconds, effectiveNetwork);
     }
 
-    private static string DescribeError(Exception error, string token = "") => error is HttpRequestException http && http.StatusCode is HttpStatusCode status
-        ? $"HTTP {(int)status}"
-        : error is OperationCanceledException or TimeoutException ? "请求超时"
-        : $"{error.GetType().Name}: {Sanitize(error.Message, token)}";
+    internal static string DescribeError(Exception error, string token = "")
+    {
+        if (error is HttpRequestException http && http.StatusCode is HttpStatusCode status)
+            return $"HTTP {(int)status}";
+        if (error is OperationCanceledException or TimeoutException)
+            return "请求超时";
+        string baseMsg = Sanitize(error.Message, token);
+        var details = new List<string>();
+        Exception? inner = error.InnerException;
+        int depth = 0;
+        while (inner is not null && depth < 4) {
+            string innerMsg = Sanitize(inner.Message, token);
+            if (!string.IsNullOrWhiteSpace(innerMsg)
+                && !baseMsg.Contains(innerMsg, StringComparison.OrdinalIgnoreCase)
+                && !details.Any(d => d.Equals(innerMsg, StringComparison.OrdinalIgnoreCase))) {
+                details.Add(innerMsg);
+            }
+            inner = inner.InnerException;
+            depth++;
+        }
+        return details.Count > 0
+            ? $"{error.GetType().Name}: {baseMsg} ({string.Join(" -> ", details)})"
+            : $"{error.GetType().Name}: {baseMsg}";
+    }
 
     private static string Sanitize(string value, string token) => string.IsNullOrWhiteSpace(token)
         ? value
@@ -613,13 +633,7 @@ public sealed class AmaneProvider(
         string? value = Text(source, key);
         if (string.IsNullOrWhiteSpace(value)) return;
         if (value.StartsWith('/')) value = baseUrl.TrimEnd('/') + value;
-        bool hasPrimary = images.Any(existing => existing.Type.Equals(type, StringComparison.OrdinalIgnoreCase));
-        if (!hasPrimary) {
-            images.Add(new(type, value, "Amane"));
-        } else if (!images.Any(existing => existing.Type.Equals(type, StringComparison.OrdinalIgnoreCase) && existing.Url.Equals(value, StringComparison.OrdinalIgnoreCase))
-            && !fallbackImages.Any(existing => existing.Type.Equals(type, StringComparison.OrdinalIgnoreCase) && existing.Url.Equals(value, StringComparison.OrdinalIgnoreCase))) {
-            fallbackImages.Add(new(type, value, "Amane"));
-        }
+        AddRankedImageCandidate(images, fallbackImages, type, value);
     }
 
     private static void AddSiteGroupedImages(List<MetadataImage> images, JsonElement source, string key, string type, string baseUrl, int maxCount = int.MaxValue)
@@ -707,18 +721,37 @@ public sealed class AmaneProvider(
         JsonElement source, string key, string type, string baseUrl)
     {
         if (!source.TryGetProperty(key, out JsonElement values) || values.ValueKind != JsonValueKind.Array) return;
+        var resolvedUrls = new List<string>();
         foreach (JsonElement item in values.EnumerateArray()) {
             if (item.ValueKind != JsonValueKind.String) continue;
             string? value = item.GetString(); if (string.IsNullOrWhiteSpace(value)) continue;
             if (value.StartsWith('/')) value = baseUrl.TrimEnd('/') + value;
-            bool hasPrimary = images.Any(existing => existing.Type.Equals(type, StringComparison.OrdinalIgnoreCase));
-            if (!hasPrimary) {
-                images.Add(new(type, value, "Amane"));
-            } else if (!images.Any(existing => existing.Type.Equals(type, StringComparison.OrdinalIgnoreCase) && existing.Url.Equals(value, StringComparison.OrdinalIgnoreCase))
-                && !fallbackImages.Any(existing => existing.Type.Equals(type, StringComparison.OrdinalIgnoreCase) && existing.Url.Equals(value, StringComparison.OrdinalIgnoreCase))) {
-                fallbackImages.Add(new(type, value, "Amane"));
-            }
+            resolvedUrls.Add(value);
         }
+        foreach (string value in MetadataImageQualityRanker.RankUrls(resolvedUrls, type, "Amane")) {
+            AddRankedImageCandidate(images, fallbackImages, type, value);
+        }
+    }
+
+    private static void AddRankedImageCandidate(List<MetadataImage> images, List<MetadataImage> fallbackImages,
+        string type, string value)
+    {
+        int existingIndex = images.FindIndex(existing => existing.Type.Equals(type, StringComparison.OrdinalIgnoreCase));
+        var candidate = new MetadataImage(type, value, "Amane");
+        if (existingIndex < 0) {
+            images.Add(candidate);
+            return;
+        }
+        MetadataImage existing = images[existingIndex];
+        if (existing.Url.Equals(value, StringComparison.OrdinalIgnoreCase)) return;
+        if (MetadataImageQualityRanker.ShouldReplacePrimary(existing, candidate)) {
+            images[existingIndex] = candidate;
+            if (!fallbackImages.Any(f => f.Type.Equals(type, StringComparison.OrdinalIgnoreCase) && f.Url.Equals(existing.Url, StringComparison.OrdinalIgnoreCase)))
+                fallbackImages.Add(existing);
+            return;
+        }
+        if (!fallbackImages.Any(f => f.Type.Equals(type, StringComparison.OrdinalIgnoreCase) && f.Url.Equals(value, StringComparison.OrdinalIgnoreCase)))
+            fallbackImages.Add(candidate);
     }
 
     private static void AddImages(List<MetadataImage> images, JsonElement source, string key, string type, string baseUrl, int maxCount = int.MaxValue)

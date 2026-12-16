@@ -277,7 +277,7 @@ def render_scraper_compose(
         '    volumes:\n'
         '      - "./metatube-data:/config"\n'
         '    healthcheck:\n'
-        '      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null || exit 1"]\n'
+        '      test: ["CMD-SHELL", "unset http_proxy HTTP_PROXY https_proxy HTTPS_PROXY all_proxy ALL_PROXY && wget -qO- http://127.0.0.1:8080/ >/dev/null || exit 1"]\n'
         '      interval: 15s\n'
         '      timeout: 5s\n'
         '      retries: 6\n'

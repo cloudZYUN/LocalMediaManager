@@ -280,6 +280,21 @@ server {
     proxy_set_header Connection "";
     proxy_pass http://lmm_server/api/;
   }
+  location = /app/localmediamanager {
+    return 301 /;
+  }
+  # FPK static assets are built with Vite --base /app/localmediamanager/; rewrite
+  # that prefix to root so direct access on :47832 serves JS/CSS/API instead of
+  # falling through to /index.html with a text/html MIME mismatch.
+  location ~* ^/app/localmediamanager/assets/.+\.(?:js|css|json|svg|woff2?)$ {
+    rewrite ^/app/localmediamanager/(.*)$ /$1 last;
+  }
+  location = /app/localmediamanager/webview-bootstrap.js {
+    rewrite ^/app/localmediamanager/(.*)$ /$1 last;
+  }
+  location /app/localmediamanager/ {
+    rewrite ^/app/localmediamanager/(.*)$ /$1 last;
+  }
   location = /webview-bootstrap.js {
     root /usr/share/nginx/html;
     add_header Cache-Control "no-store, no-cache, must-revalidate, max-age=0" always;

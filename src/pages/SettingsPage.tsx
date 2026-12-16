@@ -373,7 +373,9 @@ function AutomationSection() {
     ? (draft.name.includes('增量') ? '仅执行数据库关联、路径与任务状态轻量检查，扫描只记录问题，不自动修改任何数据。' : '执行完整只读健康检查并刷新快照，按媒体库类型区分检查口径，不自动修复或删除数据。')
     : editingPlan?.planKey === 'actor_profile_complete'
       ? '按批次补全缺失头像或基础资料的演员（优先使用 Amane / MetaTube 缓存头像），不会覆盖已手动编辑的字段。'
-      : editingPlan?.planKey === 'smart_auto_tag'
+      : editingPlan?.planKey === 'actor_health_audit'
+        ? '每天只读扫描高置信重复演员、异常串并/维基乱码、欧美跨库误关联、误入自定义与安全废卡，记录到任务中心并更新演员页角标，绝不自动修改或删除任何演员与影片。'
+        : editingPlan?.planKey === 'smart_auto_tag'
         ? '扫描文件名后缀与同目录外挂字幕，自动补打字幕 / AI-破解 / 无码 / 有码标签；尊重人工纠错记忆且绝不自动打评分标签。'
         : editingPlan?.planKey === 'orphan_resource_scan'
           ? '定期只读扫描磁盘孤立资源并刷新统计，不会自动删除任何文件。'

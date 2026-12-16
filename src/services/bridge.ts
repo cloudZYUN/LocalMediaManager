@@ -12,6 +12,8 @@ import type {
   AiActorRecommendFilterLatestState,
   AiActorRecommendFilterStartResult,
   ActorLinkFoldersResult,
+  ActorHealthAuditSummary,
+  ActorMaintenanceTaskRecordCommand,
   DirectWebAccessStatus,
   LibraryFolderOption,
   SyncBatchLaunchResult,
@@ -989,6 +991,7 @@ export const bridge = {
     return result
   },
   tagGroups: () => cachedGet('/api/tags/groups', 30_000, () => request<import('@/types/media').TagCategory[]>('/api/tags/groups')),
+  tagMovieIds: (tagId: number) => request<{ tagId: number; movieIds: number[] }>(`/api/tags/${tagId}/movie-ids`),
   createTagCategory: (name: string) => request<MutationResult & { id: number }>('/api/tag-categories', { method: 'POST', body: JSON.stringify({ name }) }),
   updateTagCategory: (id: number, name: string) => request<MutationResult>(`/api/tag-categories/${id}`, { method: 'PUT', body: JSON.stringify({ name }) }),
   reorderTagCategory: (id: number, sortOrder: number) => request<MutationResult>(`/api/tag-categories/${id}/order`, { method: 'PUT', body: JSON.stringify({ sortOrder }) }),
@@ -1082,6 +1085,12 @@ export const bridge = {
     request<MisclassifiedCustomActorPreview>('/api/actors/maintenance/misclassified-custom/preview', undefined, true, 60_000, undefined, false),
   demoteActorsToStandard: (actorIds: number[]) =>
     request<ActorDemoteResult>('/api/actors/demote-to-standard', { method: 'POST', body: JSON.stringify({ actorIds }) }, true, 60_000),
+  actorHealthAuditLatest: () =>
+    request<ActorHealthAuditSummary | null>('/api/actors/maintenance/health-audit/latest', undefined, true, 30_000, undefined, false),
+  runActorHealthAudit: () =>
+    request<ActorHealthAuditSummary>('/api/actors/maintenance/health-audit/run', { method: 'POST' }, true, 120_000),
+  recordActorMaintenanceTask: (command: ActorMaintenanceTaskRecordCommand) =>
+    request<{ taskId: number }>('/api/actors/maintenance/record-task', { method: 'POST', body: JSON.stringify(command) }, true, 30_000),
   actorRecommendations: (movieId?: number, limit = 80) => {
     const query = new URLSearchParams({ limit: String(limit) })
     if (movieId) query.set('movieId', String(movieId))

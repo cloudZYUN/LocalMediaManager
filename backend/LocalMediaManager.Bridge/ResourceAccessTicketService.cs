@@ -82,16 +82,27 @@ public sealed class ResourceAccessTicketService : BackgroundService
             ["api", "videos", string movieId, "stream"]
                 when long.TryParse(movieId, out long id)
                 => Validate(token, id, "stream", "video"),
+            ["api", "videos", string movieId, "stream", string fileName]
+                when long.TryParse(movieId, out long id)
+                && !fileName.Equals("hls", StringComparison.OrdinalIgnoreCase)
+                => Validate(token, id, "stream", "video"),
             ["api", "videos", string movieId, "stream", "hls", _]
                 when long.TryParse(movieId, out long id)
                 => Validate(token, id, "stream", "video"),
             ["api", "videos", _, "media-files", string mediaFileId, "stream"]
                 when long.TryParse(mediaFileId, out long id)
                 => Validate(token, id, "stream", "video"),
+            ["api", "videos", _, "media-files", string mediaFileId, "stream", string fileName]
+                when long.TryParse(mediaFileId, out long id)
+                && !fileName.Equals("hls", StringComparison.OrdinalIgnoreCase)
+                => Validate(token, id, "stream", "video"),
             ["api", "videos", _, "media-files", string mediaFileId, "stream", "hls", _]
                 when long.TryParse(mediaFileId, out long id)
                 => Validate(token, id, "stream", "video"),
             ["api", "media", string mediaId, "stream"]
+                when long.TryParse(mediaId, out long id)
+                => Validate(token, id, "stream", "video"),
+            ["api", "media", string mediaId, "stream", _]
                 when long.TryParse(mediaId, out long id)
                 => Validate(token, id, "stream", "video"),
             _ => false,

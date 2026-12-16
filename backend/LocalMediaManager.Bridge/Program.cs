@@ -375,6 +375,11 @@ builder.Services.AddSingleton(serviceProvider => new ActorMovieRecalibrationTask
     serviceProvider.GetRequiredService<TaskLogService>(),
     serviceProvider.GetRequiredService<IMovieNumberExtractor>()));
 builder.Services.AddHostedService(serviceProvider => serviceProvider.GetRequiredService<ActorMovieRecalibrationTaskService>());
+builder.Services.AddSingleton(serviceProvider => new ActorHealthAuditTaskService(
+    databasePath,
+    serviceProvider.GetRequiredService<ActorCatalogService>(),
+    serviceProvider.GetRequiredService<TaskLogService>(),
+    bridgeUrl));
 builder.Services.AddSingleton(serviceProvider => new ProviderDiagnosticsService(
     serviceProvider.GetRequiredService<MetadataProviderSettingsService>(),
     serviceProvider.GetRequiredService<MetaTubeProvider>(),
@@ -538,6 +543,8 @@ var app = builder.Build();
     ActorProfileCompleteTaskService actorComplete = app.Services.GetRequiredService<ActorProfileCompleteTaskService>();
     scheduler.RegisterHandler("ActorProfileComplete", async (_, _, token) =>
         (await actorComplete.EnqueueAsync(new ActorProfileCompleteCommand("", 24, AllActors: true), token)).TaskId);
+    ActorHealthAuditTaskService actorHealthAudit = app.Services.GetRequiredService<ActorHealthAuditTaskService>();
+    scheduler.RegisterHandler("ActorHealthAudit", actorHealthAudit.ExecuteScheduledAsync);
     scheduler.RegisterHandler("SmartAutoTag", async (_, _, token) => {
         await FilenameSuffixTagService.BackfillAllMoviesAsync(databasePath, null, token, background: true);
         return null;
@@ -640,9 +647,10 @@ app.Use(async (context, next) => {
     string path = context.Request.Path.Value ?? string.Empty;
     bool isVideoStream = (path.StartsWith("/api/videos/", StringComparison.OrdinalIgnoreCase)
             && (path.EndsWith("/stream", StringComparison.OrdinalIgnoreCase)
-                || path.Contains("/stream/hls/", StringComparison.OrdinalIgnoreCase)))
+                || path.Contains("/stream/", StringComparison.OrdinalIgnoreCase)))
         || (path.StartsWith("/api/media/", StringComparison.OrdinalIgnoreCase)
-            && path.EndsWith("/stream", StringComparison.OrdinalIgnoreCase));
+            && (path.EndsWith("/stream", StringComparison.OrdinalIgnoreCase)
+                || path.Contains("/stream/", StringComparison.OrdinalIgnoreCase)));
     if (isVideoStream) {
         IHttpMinResponseDataRateFeature? minRate = context.Features.Get<IHttpMinResponseDataRateFeature>();
         if (minRate is not null) minRate.MinDataRate = null;
@@ -793,7 +801,10 @@ app.Use(async (context, next) => {
                 context.Items["LMM.HasSessionAuth"] = true;
             }
         }
-        bool playbackStream = context.Request.Path.Value?.Contains("/api/videos/", StringComparison.OrdinalIgnoreCase) == true && context.Request.Path.Value.EndsWith("/stream", StringComparison.OrdinalIgnoreCase);
+        bool playbackStream = context.Request.Path.Value?.Contains("/api/videos/", StringComparison.OrdinalIgnoreCase) == true
+            && (context.Request.Path.Value.EndsWith("/stream", StringComparison.OrdinalIgnoreCase)
+                || (context.Request.Path.Value.Contains("/stream/", StringComparison.OrdinalIgnoreCase)
+                    && !context.Request.Path.Value.Contains("/stream/hls/", StringComparison.OrdinalIgnoreCase)));
         if (playbackStream && desktopTestMode) {
             string videoId = context.Request.RouteValues.TryGetValue("dataId", out var routeId) ? routeId?.ToString() ?? "?" : context.Request.Path.Value ?? "?";
             Console.WriteLine($"PlaybackStreamRequest time={DateTimeOffset.UtcNow:O} video={videoId} range={context.Request.Headers.Range.ToString() ?? "none"}");
@@ -1898,6 +1909,8 @@ app.MapPost("/api/videos/batch/favorite", async (BatchFavoriteCommand command, P
 app.MapPost("/api/videos/batch/rating", async (BatchRatingCommand command, ProductWriter writer) => Results.Ok(await writer.SetRatingsAsync(command)));
 
 app.MapGet("/api/tags/groups", async (TagCatalogService catalog) => Results.Ok(await catalog.ReadGroupsAsync()));
+app.MapGet("/api/tags/{tagId:long}/movie-ids", async (long tagId, TagCatalogService catalog, CancellationToken token) =>
+    Results.Ok(new { tagId, movieIds = await catalog.ReadTagMovieIdsAsync(tagId, token) }));
 app.MapPost("/api/tag-categories", async (TagCategoryCommand command, TagCatalogService catalog) => { var result = await catalog.CreateCategoryAsync(command); return Results.Ok(new { id = result.Id, result.Result.Changed, result.Result.AuditId, result.Result.Message }); });
 app.MapPut("/api/tag-categories/{categoryId:long}", async (long categoryId, TagCategoryCommand command, TagCatalogService catalog) => Results.Ok(await catalog.UpdateCategoryAsync(categoryId, command)));
 app.MapPost("/api/tag-categories/{categoryId:long}/move", async (long categoryId, TagCategoryMoveCommand command, TagCatalogService catalog) => Results.Ok(await catalog.MoveCategoryAsync(categoryId, command)));
@@ -1987,6 +2000,12 @@ app.MapGet("/api/actors/maintenance/recalibrate-movies/latest", async (ActorMovi
     Results.Ok(await service.GetLatestAsync(token)));
 app.MapGet("/api/actors/maintenance/misclassified-custom/preview", async (ActorCatalogService catalog, CancellationToken token) =>
     Results.Ok(await catalog.PreviewMisclassifiedCustomActorsAsync(bridgeUrl, token)));
+app.MapGet("/api/actors/maintenance/health-audit/latest", async (ActorHealthAuditTaskService service, CancellationToken token) =>
+    Results.Ok(await service.ReadLatestAsync(token)));
+app.MapPost("/api/actors/maintenance/health-audit/run", async (ActorHealthAuditTaskService service, CancellationToken token) =>
+    Results.Ok(await service.RunAuditAsync("Manual", token)));
+app.MapPost("/api/actors/maintenance/record-task", async (ActorMaintenanceTaskRecordCommand command, ActorHealthAuditTaskService service, CancellationToken token) =>
+    Results.Ok(new { taskId = await service.RecordManualFixAsync(command, token) }));
 app.MapPost("/api/actors/demote-to-standard", async (ActorDemoteCommand command, ActorCatalogService catalog, CancellationToken token) =>
     Results.Ok(await catalog.DemoteToStandardAsync(command, token)));
 app.MapGet("/api/actors/recommendations", async (long? movieId, int? limit, ActorCatalogService catalog) =>
@@ -2306,7 +2325,8 @@ app.MapGet("/api/videos/{dataId:long}/media-files/{mediaFileId:long}/play-source
         : Results.Ok(new PlaybackSourceDto("LocalFile", Path: path, MediaFileId: selectedFileId, Extension: Path.GetExtension(path)));
 });
 
-app.MapMethods("/api/videos/{dataId:long}/stream", new[] { "GET", "HEAD" }, async (long dataId, HttpContext context, ResourceAccessTicketService tickets, CompatVideoStreamService compatStream) => {
+async Task<IResult> HandlePrimaryVideoStreamAsync(long dataId, HttpContext context, ResourceAccessTicketService tickets, CompatVideoStreamService compatStream)
+{
     string suppliedTicket = context.Items["LMM.ResourceTicket"] as string ?? string.Empty;
     if (!tickets.Validate(suppliedTicket, dataId, "stream"))
         return Results.Unauthorized();
@@ -2330,9 +2350,14 @@ app.MapMethods("/api/videos/{dataId:long}/stream", new[] { "GET", "HEAD" }, asyn
         tickets.SetStreamFile(suppliedTicket, dataId, path, contentType);
     }
     return await HandleVideoStreamResultAsync(context, tickets, dataId, suppliedTicket, path, contentType, compatStream);
-});
+}
 
-app.MapMethods("/api/videos/{dataId:long}/media-files/{mediaFileId:long}/stream", new[] { "GET", "HEAD" }, async (long dataId, long mediaFileId, HttpContext context, ResourceAccessTicketService tickets, CompatVideoStreamService compatStream, RemoteMediaStreamService remoteStream) => {
+app.MapMethods("/api/videos/{dataId:long}/stream", new[] { "GET", "HEAD" }, HandlePrimaryVideoStreamAsync);
+app.MapMethods("/api/videos/{dataId:long}/stream/{fileName}", new[] { "GET", "HEAD" }, (long dataId, string fileName, HttpContext context, ResourceAccessTicketService tickets, CompatVideoStreamService compatStream) =>
+    HandlePrimaryVideoStreamAsync(dataId, context, tickets, compatStream));
+
+async Task<IResult> HandleSelectedVideoStreamAsync(long dataId, long mediaFileId, HttpContext context, ResourceAccessTicketService tickets, CompatVideoStreamService compatStream, RemoteMediaStreamService remoteStream)
+{
     string suppliedTicket = context.Items["LMM.ResourceTicket"] as string ?? string.Empty;
     if (!tickets.Validate(suppliedTicket, mediaFileId, "stream")) return Results.Unauthorized();
     string? path;
@@ -2376,7 +2401,11 @@ app.MapMethods("/api/videos/{dataId:long}/media-files/{mediaFileId:long}/stream"
         tickets.SetStreamFile(suppliedTicket, mediaFileId, path, contentType);
     }
     return await HandleVideoStreamResultAsync(context, tickets, mediaFileId, suppliedTicket, path, contentType, compatStream);
-});
+}
+
+app.MapMethods("/api/videos/{dataId:long}/media-files/{mediaFileId:long}/stream", new[] { "GET", "HEAD" }, HandleSelectedVideoStreamAsync);
+app.MapMethods("/api/videos/{dataId:long}/media-files/{mediaFileId:long}/stream/{fileName}", new[] { "GET", "HEAD" }, (long dataId, long mediaFileId, string fileName, HttpContext context, ResourceAccessTicketService tickets, CompatVideoStreamService compatStream, RemoteMediaStreamService remoteStream) =>
+    HandleSelectedVideoStreamAsync(dataId, mediaFileId, context, tickets, compatStream, remoteStream));
 
 static async Task<IResult> HandleVideoStreamResultAsync(
     HttpContext context,
@@ -2410,6 +2439,10 @@ static async Task<IResult> HandleVideoStreamResultAsync(
             ? parsedStart : 0d;
         await compatStream.StreamAsync(context, suppliedTicket, path, startSeconds, context.RequestAborted);
         return Results.Empty;
+    }
+    string ext = Path.GetExtension(path).ToLowerInvariant();
+    if (ext is ".iso" or ".rmvb" or ".vob" or ".m2ts" or ".ts") {
+        context.Response.Headers.ContentDisposition = $"inline; filename=\"video{ext}\"";
     }
     return Results.File(path, contentType, lastModified: streamFile.LastWriteTimeUtc,
         entityTag: new EntityTagHeaderValue($"\"lmm-s-{streamFile.Length:x}-{streamFile.LastWriteTimeUtc.Ticks:x}\""),
@@ -2549,10 +2582,11 @@ app.MapGet("/api/videos/{dataId:long}/stream-ticket", async (long dataId, Resour
     }
     string escapedTicket = Uri.EscapeDataString(ticket.Token);
     string hlsBase = $"/api/videos/{dataId}/stream/hls/index.m3u8";
+    string streamBase = BuildStreamEndpointPath($"/api/videos/{dataId}/stream", path);
     return Results.Ok(new {
         token = ticket.Token,
         expiresAt = ticket.ExpiresAt,
-        url = $"/api/videos/{dataId}/stream?ticket={escapedTicket}",
+        url = $"{streamBase}?ticket={escapedTicket}",
         playbackMode = plan.Mode,
         hlsUrl = plan.Mode != "direct" ? $"{hlsBase}?ticket={escapedTicket}" : null,
         transcodeHlsUrl = $"{hlsBase}?ticket={escapedTicket}&mode=transcode",
@@ -2579,10 +2613,11 @@ app.MapGet("/api/videos/{dataId:long}/media-files/{mediaFileId:long}/stream-tick
     }
     string escapedTicket = Uri.EscapeDataString(ticket.Token);
     string hlsBase = $"/api/videos/{dataId}/media-files/{mediaFileId}/stream/hls/index.m3u8";
+    string streamBase = BuildStreamEndpointPath($"/api/videos/{dataId}/media-files/{mediaFileId}/stream", path);
     return Results.Ok(new {
         token = ticket.Token,
         expiresAt = ticket.ExpiresAt,
-        url = $"/api/videos/{dataId}/media-files/{mediaFileId}/stream?ticket={escapedTicket}",
+        url = $"{streamBase}?ticket={escapedTicket}",
         playbackMode = plan.Mode,
         hlsUrl = plan.Mode != "direct" ? $"{hlsBase}?ticket={escapedTicket}" : null,
         transcodeHlsUrl = $"{hlsBase}?ticket={escapedTicket}&mode=transcode",
@@ -2851,6 +2886,14 @@ async Task<bool> MovieHasCloudMediaFileAsync(long movieId, CancellationToken tok
     return Convert.ToInt64(value ?? 0) != 0;
 }
 
+static string BuildStreamEndpointPath(string baseStreamPath, string? filePath)
+{
+    string ext = string.IsNullOrWhiteSpace(filePath) ? string.Empty : Path.GetExtension(filePath).ToLowerInvariant();
+    return ext is ".iso" or ".rmvb" or ".vob" or ".m2ts" or ".ts"
+        ? $"{baseStreamPath}/video{ext}"
+        : baseStreamPath;
+}
+
 static bool IsVideoFile(string path) => MediaFileExtensions.IsPlayableVideoFile(path);
 
 static string VideoContentType(string path) => Path.GetExtension(path).ToLowerInvariant() switch {
@@ -2863,6 +2906,8 @@ static string VideoContentType(string path) => Path.GetExtension(path).ToLowerIn
     ".wmv" => "video/x-ms-wmv",
     ".flv" => "video/x-flv",
     ".mpg" or ".mpeg" or ".vob" => "video/mpeg",
+    ".rmvb" => "application/vnd.rn-realmedia-vbr",
+    ".iso" => "application/x-iso9660-image",
     _ => "application/octet-stream",
 };
 

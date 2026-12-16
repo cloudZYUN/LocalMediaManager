@@ -28,11 +28,11 @@ internal static class MediaResourceTypes
 internal static class MediaFileExtensions
 {
     public static readonly HashSet<string> PlayableVideoExtensions = new(StringComparer.OrdinalIgnoreCase) {
-        ".mp4", ".m4v", ".mkv", ".avi", ".wmv", ".mov", ".ts", ".m2ts", ".flv", ".webm", ".vob", ".mpg", ".mpeg",
+        ".mp4", ".m4v", ".mkv", ".avi", ".wmv", ".mov", ".ts", ".m2ts", ".flv", ".webm", ".vob", ".mpg", ".mpeg", ".iso", ".rmvb",
     };
 
     public static readonly HashSet<string> LibraryVideoExtensions = new(
-        PlayableVideoExtensions.Concat([".iso", ".rmvb"]),
+        PlayableVideoExtensions,
         StringComparer.OrdinalIgnoreCase);
 
     public static readonly HashSet<string> FilenameStripExtensions = new(
@@ -44,6 +44,9 @@ internal static class MediaFileExtensions
 
     public static bool IsLibraryVideoFile(string path) =>
         LibraryVideoExtensions.Contains(Path.GetExtension(path));
+
+    public static bool IsDiscImageFile(string path) =>
+        Path.GetExtension(path).Equals(".iso", StringComparison.OrdinalIgnoreCase);
 
     public static string StripKnownExtension(string value)
     {

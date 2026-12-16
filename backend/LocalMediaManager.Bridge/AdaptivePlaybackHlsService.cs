@@ -148,6 +148,51 @@ internal sealed partial class AdaptivePlaybackHlsService : IDisposable
             }
         }
 
+        string effectiveInput = fullPath;
+        if (ext == ".iso") {
+            IsoFeatureDescriptor? isoFeature = IsoDiscStreamExtractor.TryExtractMainFeature(fullPath);
+            if (isoFeature is null) {
+                // Fallback: some .iso files are renamed MP4/MKV/TS/VOB streams or single-track images FFmpeg can demux directly.
+                ProbeStreamDetails? directProbe = await RunFfprobeAsync(fullPath, token);
+                if (directProbe is not null && directProbe.DurationSeconds > 0) {
+                    bool isInterlaced = directProbe.FieldOrder is "tt" or "bb" or "tb" or "bt";
+                    bool isBrowserH264 = string.Equals(directProbe.VideoCodec, "h264", StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(directProbe.PixFmt, "yuv420p", StringComparison.OrdinalIgnoreCase)
+                        && !isInterlaced;
+                    plan = isBrowserH264 && fileInfo.Length <= MaxFullRemuxFileBytes
+                        ? new("hls-remux", directProbe.DurationSeconds, "ISO 直读视频流切片", false, true)
+                        : new("hls-transcode", directProbe.DurationSeconds, isInterlaced ? "ISO 直读反交错转码" : "ISO 直读兼容转码", isInterlaced, false);
+                    StorePlanCache(key, new(plan, directProbe));
+                    return (plan, directProbe);
+                }
+                plan = new("direct", 0, "ISO 光盘镜像无法自动提取正片流（可能为加密盘或非标准光盘镜像），请使用外部播放器（如 PotPlayer / VLC）打开", false, false);
+                StorePlanCache(key, new(plan, null));
+                return (plan, null);
+            }
+            effectiveInput = IsoLoopbackRangeServer.Shared.Register(fullPath, isoFeature);
+            probeDetails = await RunFfprobeAsync(effectiveInput, token);
+            if (probeDetails is not null && probeDetails.DurationSeconds > 0) {
+                bool isInterlaced = probeDetails.FieldOrder is "tt" or "bb" or "tb" or "bt";
+                bool isBrowserH264 = string.Equals(probeDetails.VideoCodec, "h264", StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(probeDetails.PixFmt, "yuv420p", StringComparison.OrdinalIgnoreCase)
+                    && !isInterlaced;
+                if (isBrowserH264 && isoFeature.TotalLength <= MaxFullRemuxFileBytes) {
+                    plan = new("hls-remux", probeDetails.DurationSeconds, $"ISO 正片直通切片（{isoFeature.DisplayName}）", false, true);
+                } else {
+                    plan = new(
+                        "hls-transcode",
+                        probeDetails.DurationSeconds,
+                        isInterlaced ? $"ISO 正片反交错转码（{isoFeature.DisplayName}）" : $"ISO 正片兼容转码（{isoFeature.DisplayName}）",
+                        isInterlaced,
+                        false);
+                }
+            } else {
+                plan = new("direct", 0, "ISO 光盘镜像无法解析视频轨道（可能为加密盘），请使用外部播放器（如 PotPlayer / VLC）打开", false, false);
+            }
+            StorePlanCache(key, new(plan, probeDetails));
+            return (plan, probeDetails);
+        }
+
         if (ext == ".webm") {
             plan = new("direct", 0, null, false, true);
             StorePlanCache(key, new(plan, null));
@@ -270,11 +315,26 @@ internal sealed partial class AdaptivePlaybackHlsService : IDisposable
             return;
         }
 
+        string effectiveVideoInput = videoPath;
+        if (Path.GetExtension(videoPath).Equals(".iso", StringComparison.OrdinalIgnoreCase)) {
+            IsoFeatureDescriptor? isoFeature = IsoDiscStreamExtractor.TryExtractMainFeature(videoPath);
+            if (isoFeature is not null) {
+                effectiveVideoInput = IsoLoopbackRangeServer.Shared.Register(videoPath, isoFeature);
+            } else if (details is null || details.DurationSeconds <= 0) {
+                context.Response.StatusCode = StatusCodes.Status422UnprocessableEntity;
+                await context.Response.WriteAsJsonAsync(new {
+                    code = "ISO_EXTRACT_UNSUPPORTED",
+                    message = "无法从该 ISO 光盘镜像自动提取正片流，请点击「外部打开」使用 PotPlayer 或 VLC 播放。",
+                }, token);
+                return;
+            }
+        }
+
         bool isMp4Container = Path.GetExtension(videoPath).ToLowerInvariant() is ".mp4" or ".m4v" or ".mov" or ".mkv";
         bool copyAudio = details?.AudioCodec is null || details.AudioCodec is "aac" or "mp3";
 
         if (effectiveMode == "hls-remux") {
-            string? remuxDir = await EnsureFullRemuxReadyAsync(ffmpegPath, sessionKey, videoPath, copyAudio, isMp4Container, token);
+            string? remuxDir = await EnsureFullRemuxReadyAsync(ffmpegPath, sessionKey, effectiveVideoInput, copyAudio, isMp4Container, token);
             if (remuxDir is not null) {
                 if (kind == "playlist") {
                     string livePlaylist = await File.ReadAllTextAsync(Path.Combine(remuxDir, "live.m3u8"), token);
@@ -304,7 +364,7 @@ internal sealed partial class AdaptivePlaybackHlsService : IDisposable
 
         double duration = plan.DurationSeconds;
         if (duration <= 0) {
-            details ??= await RunFfprobeAsync(videoPath, token);
+            details ??= await RunFfprobeAsync(effectiveVideoInput, token);
             duration = details?.DurationSeconds ?? 0;
         }
         if (duration <= 0) duration = SegmentDurationSeconds;
@@ -337,7 +397,7 @@ internal sealed partial class AdaptivePlaybackHlsService : IDisposable
         string? segmentFilePath = await EnsureTsSegmentReadyAsync(
             ffmpegPath,
             sessionKey,
-            videoPath,
+            effectiveVideoInput,
             segIndex,
             deinterlace,
             copyAudio,

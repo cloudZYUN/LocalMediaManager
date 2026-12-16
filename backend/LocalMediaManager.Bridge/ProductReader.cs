@@ -1456,7 +1456,9 @@ public static class ProductReader
             if (normalizedStatus == "CompletedWithErrors" && stage == "Completed") stage = normalizedStatus;
             payloads[reader.GetInt64(0)] = payload;
             string? errorMessage = Text(reader, 6);
-            SyncFailureSummary? failure = type == "Sync" && normalizedStatus is "Failed" or "NoResult" or "Blocked" or "CompletedWithErrors"
+            SyncFailureSummary? failure = type is "Sync" or "Poster" or "Preview" or "ActorProfileComplete"
+                && normalizedStatus is "Failed" or "NoResult" or "Blocked" or "CompletedWithErrors" or "CompletedWithWarnings"
+                && !string.IsNullOrWhiteSpace(errorMessage)
                 ? MetadataSyncFailureCatalog.Classify(normalizedStatus, errorMessage)
                 : ClassifyTaskFailure(type, normalizedStatus, errorMessage);
             tasks.Add(new(reader.GetInt64(0),type,normalizedStatus,type,reader.GetDouble(3),

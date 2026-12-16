@@ -176,7 +176,7 @@ async function dispatchBuiltInPlayback(
 }
 
 function isPreAuthorizedRemoteUrl(url: string): boolean {
-  return /^\/api\/media\/\d+\/stream\?ticket=/.test(url)
+  return /^\/api\/media\/\d+\/stream(?:\/[^/?]+)?\?ticket=/.test(url)
 }
 
 export async function resolveWebPlaybackStream(movieId: number, mediaFileId?: number): Promise<{

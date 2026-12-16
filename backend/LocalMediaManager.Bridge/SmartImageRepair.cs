@@ -308,6 +308,7 @@ public sealed partial class MetadataSyncExecutor
             var missing = await assets.MissingRepairImagesAsync(movie.Id, operation, includePreview);
             var repairedTypes = new List<string>();
             var errors = new List<string>();
+            bool hadUncheckedSources = false;
             if (missing.Length > 0) {
                 await using var db = await OpenAsync();
                 var protectedTypes = new HashSet<string>(StringComparer.Ordinal);
@@ -434,14 +435,29 @@ public sealed partial class MetadataSyncExecutor
 
                         if (requested.Count > 0 && uncheckedSources.Count == 0 && string.IsNullOrWhiteSpace(settings.PreferredSource) && errors.Count == 0)
                             errors.Add($"找到候选，但当前来源未提供可下载的 {string.Join("、", requested)} 图片。");
-                        if (requested.Count > 0 && uncheckedSources.Count > 0)
+                        if (requested.Count > 0 && uncheckedSources.Count > 0) {
+                            hadUncheckedSources = true;
                             errors.Add($"来源 {string.Join("、", uncheckedSources)} 未完成健康或路径核查，不能认定全部来源均无可用图片。");
+                        }
                     }
                 } else if (localOnly) errors.Add("普通媒体库没有可用的现有图片，不执行番号同步。");
             }
             var remaining = await assets.MissingRepairImagesAsync(movie.Id, operation, includePreview);
             await EnsureRunnableAsync(taskId, operation);
-            string status = remaining.Length == 0 ? "Completed" : remaining.Length < missing.Length ? "CompletedWithErrors" : "Failed";
+            bool onlySourceNoData = remaining.Length > 0
+                && !hadUncheckedSources
+                && errors.Count > 0
+                && errors.All(e => e.Contains("未提供", StringComparison.Ordinal)
+                    || e.Contains("没有可用图片地址", StringComparison.Ordinal)
+                    || e.Contains("未提供可下载", StringComparison.Ordinal)
+                    || e.Contains("图片下载已关闭", StringComparison.Ordinal));
+            string status = remaining.Length == 0
+                ? "Completed"
+                : remaining.Length < missing.Length
+                    ? "CompletedWithErrors"
+                    : onlySourceNoData
+                        ? "CompletedWithWarnings"
+                        : "Failed";
             // Local restoration may have repaired one type before the first missing snapshot.
             if (status == "Failed" && notes.Any(note => note.Contains("已恢复"))) status = "CompletedWithErrors";
             static string Label(string t) => MetadataHealthRules.UserLabelFor(t);

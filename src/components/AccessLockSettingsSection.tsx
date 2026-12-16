@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react'
 import { accessLock, ACCESS_LOCK_CHANGED_EVENT, type AccessLockStatus } from '@/services/accessLock'
 import { bridge } from '@/services/bridge'
 import type { DirectWebAccessStatus } from '@/types/media'
+import { copyTextToClipboard } from '@/utils/clipboard'
 
 const presets = [
   '你最喜欢的一部电影是？',
@@ -76,12 +77,8 @@ export function AccessLockSettingsSection() {
 
   const copyDirectWebUrl = async () => {
     if (!directWebUrl) return
-    try {
-      await navigator.clipboard.writeText(directWebUrl)
-      setDirectWebNotice(`已复制直连地址：${directWebUrl}`)
-    } catch {
-      setDirectWebNotice(`直连地址：${directWebUrl}`)
-    }
+    const copied = await copyTextToClipboard(directWebUrl)
+    setDirectWebNotice(copied ? `已复制直连地址：${directWebUrl}` : `当前浏览器限制自动复制，请手动复制：${directWebUrl}`)
   }
 
   const save = async () => {
