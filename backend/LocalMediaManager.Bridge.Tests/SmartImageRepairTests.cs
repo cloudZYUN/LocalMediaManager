@@ -37,7 +37,7 @@ public sealed partial class MetadataSyncWorkflowTests
             await Task.Delay(30, timeout.Token);
             await using var db = await Open();
             var state = await Text(db, $"SELECT Status FROM Tasks WHERE Id={taskId}");
-            if (state is "Completed" or "CompletedWithErrors" or "Failed" or "Cancelled") return state;
+            if (state is "Completed" or "CompletedWithErrors" or "CompletedWithWarnings" or "Failed" or "Cancelled") return state;
         }
     }
 
@@ -135,7 +135,7 @@ public sealed partial class MetadataSyncWorkflowTests
         ImageRepairTask task = Assert.Single(await executor.EnqueueImageRepairAsync(new([1])));
         await executor.StartAsync(default);
         try {
-            Assert.Equal("Failed", await AwaitRepair(task.TaskId));
+            Assert.Equal("CompletedWithWarnings", await AwaitRepair(task.TaskId));
             ImageRepairTask state = Assert.Single(await executor.ReadImageRepairStatesAsync([task.TaskId]));
             Assert.Contains("来源 MetaTube 未提供", state.Message);
             Assert.DoesNotContain("没有可用于图片同步的番号", state.Message);
@@ -254,7 +254,7 @@ public sealed partial class MetadataSyncWorkflowTests
         ImageRepairTask task = Assert.Single(await executor.EnqueueImageRepairAsync(new([1])));
         await executor.StartAsync(default);
         try {
-            Assert.Equal("Failed", await AwaitRepair(task.TaskId));
+            Assert.Equal("CompletedWithWarnings", await AwaitRepair(task.TaskId));
             ImageRepairTask state = Assert.Single(await executor.ReadImageRepairStatesAsync([task.TaskId]));
             Assert.Contains("来源 MetaTube 未提供 Fanart 图片地址", state.Message);
             await using var db = await Open();
@@ -691,7 +691,7 @@ public sealed partial class MetadataSyncWorkflowTests
 
         await executor.StartAsync(default);
         try {
-            Assert.Equal("Failed", await AwaitRepair(taskId));
+            Assert.Equal("CompletedWithWarnings", await AwaitRepair(taskId));
         } finally { await executor.StopAsync(default); }
 
         Assert.True(sawUseCacheEmpty);
